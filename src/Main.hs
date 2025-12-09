@@ -9,10 +9,11 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
 import Options.Applicative
-import Hledger.Read (readJournalFile, defaultInputOpts)
-import Hledger.Data
+import Hledger.Read (readJournalFile)
+import Hledger.Read.InputOptions (definputopts)
 import Hledger.Query (matchesAccount)
-import Hledger.Data.Valuation (journalPriceOracle, marketPrice, PriceOracle)
+import Hledger.Data (PriceOracle, MarketPrice, Transaction)
+import Hledger.Data.Valuation (journalPriceOracle)
 import System.Exit (die)
 import Text.Printf (printf)
 
@@ -55,7 +56,7 @@ main = do
   Options{..} <- execParser (info (opts <**> helper) fullDesc)
   
   -- Load Journal
-  jRes <- readJournalFile defaultInputOpts journalFile
+  jRes <- readJournalFile definputopts journalFile
   j <- either (die . show) return jRes
 
   -- Build Price Oracle (Process P directives)
@@ -137,6 +138,6 @@ processTxn oracle targetComm targetAcct (currentBal, rows) t =
 -- Helper: Get Price from Oracle
 getMarketValue :: PriceOracle -> Day -> Text -> Double
 getMarketValue oracle date comm = 
-    case marketPrice oracle comm date of
+    case MarketPrice oracle comm date of
         Nothing -> 0.0
         Just amount -> quantity amount
