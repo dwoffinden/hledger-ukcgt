@@ -5,6 +5,7 @@ https://gemini.google.com/app/7a93017196ebbbeb
 TODO:
 
 - disclaimers
+- https://cgtcalculator.com CSV output and tests
 - actual calculations:
   - S104
   - B&B
