@@ -1,0 +1,32 @@
+cabal-version: 1.12
+name:           hledger-ukcgt
+version:        0.1.0.0
+build-type:     Simple
+
+library
+  exposed-modules: Main
+  hs-source-dirs: src
+  build-depends:
+      base >=4.7 && <5
+    , hledger-lib
+    , text
+    , time
+    , optparse-applicative
+    , containers
+    , Decimal
+  default-language: Haskell2010
+
+-- Test Suite
+test-suite hledger-ukcgt-test
+  type: exitcode-stdio-1.0
+  main-is: TestMain.hs
+  hs-source-dirs: test
+  build-depends:
+      base
+    , hledger-ukcgt
+    , hledger-lib
+    , tasty
+    , tasty-hunit
+    , text
+    , time
+  default-language: Haskell2010
