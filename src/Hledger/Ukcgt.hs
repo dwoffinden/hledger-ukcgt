@@ -9,11 +9,10 @@ module Hledger.Ukcgt
 where
 
 import Control.Monad.Trans.Except (runExceptT)
-import Data.Decimal
 import Data.List (sortBy)
 import Data.Text (Text)
-import qualified Data.Text as T
-import qualified Data.Text.IO as TIO
+import qualified Data.Text as T (pack, isInfixOf)
+import qualified Data.Text.IO as TIO (putStrLn)
 import Data.Time (Day)
 import Hledger.Data.Amount (amountsRaw)
 import Hledger.Data.Types
@@ -37,6 +36,19 @@ import Hledger.Read (readJournalFile)
 import Hledger.Read.InputOptions (definputopts)
 import Hledger.Utils.Regex (Regexp, toRegexCI)
 import Options.Applicative
+  ( Parser,
+    execParser,
+    fullDesc,
+    header,
+    help,
+    helper,
+    info,
+    long,
+    progDesc,
+    short,
+    strOption,
+    (<**>),
+  )
 import System.Exit (die)
 import Text.Printf (printf)
 

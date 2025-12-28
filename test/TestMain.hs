@@ -1,24 +1,24 @@
 {-# LANGUAGE OverloadedStrings #-}
 module TestMain where
 
+import Control.Monad (unless)
 import Data.Text (Text)
-import qualified Data.Text as T
+import qualified Data.Text as T (pack)
 import Data.Time (Day, fromGregorian)
 import Hledger.Data.Amount (mixedAmount, nullamt)
+import Hledger.Data.Journal (nulljournal)
 import Hledger.Data.Posting (nullposting)
 import Hledger.Data.Transaction (nulltransaction)
-import Hledger.Data.Journal (nulljournal)
-import Hledger.Data.Valuation (PriceOracle, journalPriceOracle)
 import Hledger.Data.Types
   ( Amount (acommodity, aquantity),
     Posting (paccount, pamount, ptransaction),
     Transaction (tdate, tdescription, tpostings),
   )
-import Hledger.Utils.Regex (Regexp, toRegexCI)
+import Hledger.Data.Valuation (PriceOracle, journalPriceOracle)
 import Hledger.Ukcgt (CsvRow (..), processTxn)
-import Test.Tasty
-import Test.Tasty.HUnit
-import Control.Monad (unless)
+import Hledger.Utils.Regex (Regexp, toRegexCI)
+import Test.Tasty (TestTree, defaultMain, testGroup)
+import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 -- Helper function to make an Amount
 a :: Text -> Double -> Amount
@@ -71,12 +71,13 @@ testBuyTransaction = testCase "Correctly identifies a Buy and calculates cost/pr
 
     assertEqual "Final balance should be 10.0" 10.0 finalBal
     -- Cost is $100 (bank). Price is 100 / 10 = $10.00
-    unless (null rows) $ do
-        let row = head rows
-        assertEqual "Transaction type is Buy" (rType expectedRow) (rType row)
-        assertEqual "Total cost is correct" 100.0 (rCost row)
-        -- Using assertBool with a small delta for floating point comparison
-        assertBool "Unit price is correct (10.00)" (abs (10.00 - rPrice row) < 0.0001)
+    case rows of
+        [row] -> do
+            assertEqual "Transaction type is Buy" (rType expectedRow) (rType row)
+            assertEqual "Total cost is correct" 100.0 (rCost row)
+            -- Using assertBool with a small delta for floating point comparison
+            assertBool "Unit price is correct (10.00)" (abs (10.00 - rPrice row) < 0.0001)
+        _ -> assertFailure $ "Expected exactly one row, but got " ++ show (length rows)
 
 testSellTransaction :: TestTree
 testSellTransaction = testCase "Correctly identifies a Sell and calculates proceeds/price" $ do
@@ -90,12 +91,13 @@ testSellTransaction = testCase "Correctly identifies a Sell and calculates proce
         -- Proceeds are $75.00. Qty sold is 5. Price is 75/5 = $15.00
         
     assertEqual "Final balance should be 5.0" 5.0 finalBal
-    unless (null rows) $ do
-        let row = head rows
-        assertEqual "Transaction type is Sell" "Sell" (rType row)
-        assertEqual "Quantity sold is 5.0" 5.0 (rQty1 row)
-        assertEqual "Proceeds are 75.0" 75.0 (rCost row)
-        assertBool "Unit price is correct (15.00)" (abs (15.00 - rPrice row) < 0.0001)
+    case rows of
+        [row] -> do
+            assertEqual "Transaction type is Sell" "Sell" (rType row)
+            assertEqual "Quantity sold is 5.0" 5.0 (rQty1 row)
+            assertEqual "Proceeds are 75.0" 75.0 (rCost row)
+            assertBool "Unit price is correct (15.00)" (abs (15.00 - rPrice row) < 0.0001)
+        _ -> assertFailure $ "Expected exactly one row, but got " ++ show (length rows)
 
 testSplitTransaction :: TestTree
 testSplitTransaction = testCase "Correctly identifies a Split (using running balance)" $ do
@@ -109,11 +111,12 @@ testSplitTransaction = testCase "Correctly identifies a Split (using running bal
         -- Change is +10.0. Old: 100, New: 110
         
     assertEqual "Final balance should be 110.0" 110.0 finalBal
-    unless (null rows) $ do
-        let row = head rows
-        assertEqual "Transaction type is Split" "Split" (rType row)
-        assertEqual "Old Qty (rQty1) is 100.0" 100.0 (rQty1 row)
-        assertEqual "New Qty (rQty2) is 110.0" 110.0 (rQty2 row)
+    case rows of
+        [row] -> do
+            assertEqual "Transaction type is Split" "Split" (rType row)
+            assertEqual "Old Qty (rQty1) is 100.0" 100.0 (rQty1 row)
+            assertEqual "New Qty (rQty2) is 110.0" 110.0 (rQty2 row)
+        _ -> assertFailure $ "Expected exactly one row, but got " ++ show (length rows)
 
 main :: IO ()
 main = defaultMain tests
