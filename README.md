@@ -2,6 +2,14 @@
 
 https://gemini.google.com/app/7a93017196ebbbeb
 
+Calculate Capital Gains Tax due from a hledger journal according to UK rules.
+
+See https://gov.uk/capital-gains-tax.
+
+This is for educational purposes only, get professional tax advice before filing your Self Assessment.
+
+Initial version just outputs a CSV for use with https://cgtcalculator.com/example.htm
+
 TODO:
 
 - disclaimers
@@ -10,6 +18,7 @@ TODO:
   - S104
   - B&B
   - same-day
+  - allowances per tax year
 - multi-commodity
 - splits and spinoffs
 
