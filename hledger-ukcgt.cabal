@@ -3,7 +3,7 @@ name:           hledger-ukcgt
 version:        0.1.0.0
 build-type:     Simple
 
-library
+library hledger-ukcgt-lib
   exposed-modules: Hledger.Ukcgt
   hs-source-dirs: src
   build-depends:
@@ -17,12 +17,12 @@ library
     , transformers
   default-language: Haskell2010
 
-executable hledger-ukcgt-exe
+executable hledger-ukcgt
   main-is: Main.hs
   hs-source-dirs: app
   build-depends:
       base >=4.7 && <5
-    , hledger-ukcgt
+    , hledger-ukcgt-lib
   default-language: Haskell2010
 
 -- Test Suite
@@ -32,7 +32,7 @@ test-suite hledger-ukcgt-test
   hs-source-dirs: test
   build-depends:
       base
-    , hledger-ukcgt
+    , hledger-ukcgt-lib
     , hledger-lib
     , tasty
     , tasty-hunit
