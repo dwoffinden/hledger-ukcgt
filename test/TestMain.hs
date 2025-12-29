@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RecordWildCards #-}
 
 module TestMain where
 
@@ -18,13 +19,22 @@ import Hledger.Data.Types
   )
 import Hledger.Data.Valuation (PriceOracle, journalPriceOracle)
 import qualified Hledger.Ukcgt as Lib
+import Hledger.Ukcgt (CgtRow (..))
 import Hledger.Utils.Regex (Regexp, toRegexCI')
 import System.Directory (createDirectoryIfMissing, getCurrentDirectory, removeDirectoryRecursive)
 import System.Environment (lookupEnv, setEnv, unsetEnv)
 import System.FilePath ((</>))
-import System.IO.Silently (capture_)
+import Data.IORef
 import Test.Tasty (TestTree, defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
+
+-- Helper to mock output for runApp
+withMockedOutput :: ( (Text -> IO ()) -> IO a ) -> IO (IORef [Text], a)
+withMockedOutput action = do
+  ref <- newIORef []
+  let mockPutStrLn text = modifyIORef ref (\ls -> ls ++ [text])
+  result <- action mockPutStrLn
+  return (ref, result)
 
 -- Helper function to make an Amount
 a :: Text -> Double -> Amount
@@ -65,7 +75,7 @@ splitTxn = t (fromGregorian 2023 3 1) "2-for-1 Split"
 
 -- Test Cases
 testBuyTransaction :: TestTree
-testBuyTransaction = testCase "Correctly identifies a Buy and calculates cost/price" $ do
+testBuyTransaction = testCase "Correctly identifies a Buy and creates a TradeRow" $ do
     let emptyJournal = nulljournal
         oracle = journalPriceOracle False emptyJournal
         comm = T.pack "GOOG"
@@ -75,21 +85,19 @@ testBuyTransaction = testCase "Correctly identifies a Buy and calculates cost/pr
     let accountRegex = toRegexCI' acctStr
     let feesAcctRegex = toRegexCI' feesStr
     let (finalBal, rows) = Lib.processTxn oracle comm accountRegex feesAcctRegex (initialBal, []) buyTxn
-        expectedRow = Lib.CsvRow (fromGregorian 2023 1 10) "Buy" 10.0 10.50 0.0 105.0 5.0 "Stock purchase"
 
     assertEqual "Final balance should be 10.0" 10.0 finalBal
-    -- Cost is $100 (bank) + $5 (fees) = $105. Price is 105 / 10 = $10.50
+    -- Cost is $105. Price is 105 / 10 = $10.50
     case rows of
-        [row] -> do
-            assertEqual "Transaction type is Buy" (Lib.rType expectedRow) (Lib.rType row)
-            assertEqual "Total cost is correct" 105.0 (Lib.rCost row)
-            assertEqual "Total fees are correct" 5.0 (Lib.rExpenses row)
-            -- Using assertBool with a small delta for floating point comparison
-            assertBool "Unit price is correct (10.50)" (abs (10.50 - Lib.rPrice row) < 0.0001)
-        _ -> assertFailure $ "Expected exactly one row, but got " ++ show (length rows)
+        [TradeRow{..}] -> do
+            assertEqual "Transaction type is Buy" "Buy" trType
+            assertEqual "Quantity is correct" 10.0 trQty
+            assertBool "Unit price is correct (10.50)" (abs (10.50 - trPrice) < 0.0001)
+            assertEqual "Total fees are correct" 5.0 trExpenses
+        _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
 
 testSellTransaction :: TestTree
-testSellTransaction = testCase "Correctly identifies a Sell and calculates proceeds/price" $ do
+testSellTransaction = testCase "Correctly identifies a Sell and creates a TradeRow" $ do
     let emptyJournal = nulljournal
         oracle = journalPriceOracle False emptyJournal
         comm = T.pack "GOOG"
@@ -99,20 +107,18 @@ testSellTransaction = testCase "Correctly identifies a Sell and calculates proce
     let accountRegex = toRegexCI' acctStr
     let feesAcctRegex = toRegexCI' feesStr
     let (finalBal, rows) = Lib.processTxn oracle comm accountRegex feesAcctRegex (initialBal, []) sellTxn
-        -- Proceeds are $75.00. Qty sold is 5. Price is 75/5 = $15.00
         
     assertEqual "Final balance should be 5.0" 5.0 finalBal
     case rows of
-        [row] -> do
-            assertEqual "Transaction type is Sell" "Sell" (Lib.rType row)
-            assertEqual "Quantity sold is 5.0" 5.0 (Lib.rQty1 row)
-            assertEqual "Proceeds are 75.0" 75.0 (Lib.rCost row)
-            assertEqual "Total fees are correct" 0.0 (Lib.rExpenses row) -- No fees in this transaction
-            assertBool "Unit price is correct (15.00)" (abs (15.00 - Lib.rPrice row) < 0.0001)
-        _ -> assertFailure $ "Expected exactly one row, but got " ++ show (length rows)
+        [TradeRow{..}] -> do
+            assertEqual "Transaction type is Sell" "Sell" trType
+            assertEqual "Quantity sold is 5.0" 5.0 trQty
+            assertBool "Unit price is correct (15.00)" (abs (15.00 - trPrice) < 0.0001)
+            assertEqual "Total fees are correct" 0.0 trExpenses -- No fees in this transaction
+        _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
 
 testSplitTransaction :: TestTree
-testSplitTransaction = testCase "Correctly identifies a Split (using running balance)" $ do
+testSplitTransaction = testCase "Correctly identifies a Split and creates a RestructuringRow" $ do
     let emptyJournal = nulljournal
         oracle = journalPriceOracle False emptyJournal
         comm = T.pack "GOOG"
@@ -122,19 +128,16 @@ testSplitTransaction = testCase "Correctly identifies a Split (using running bal
     let accountRegex = toRegexCI' acctStr
     let feesAcctRegex = toRegexCI' feesStr
     let (finalBal, rows) = Lib.processTxn oracle comm accountRegex feesAcctRegex (initialBal, []) splitTxn
-        -- Change is +10.0. Old: 100, New: 110
         
     assertEqual "Final balance should be 110.0" 110.0 finalBal
     case rows of
-        [row] -> do
-            assertEqual "Transaction type is Split" "Split" (Lib.rType row)
-            assertEqual "Old Qty (rQty1) is 100.0" 100.0 (Lib.rQty1 row)
-            assertEqual "New Qty (rQty2) is 110.0" 110.0 (Lib.rQty2 row)
-            assertEqual "Total fees are correct" 0.0 (Lib.rExpenses row) -- No fees in this transaction
-        _ -> assertFailure $ "Expected exactly one row, but got " ++ show (length rows)
+        [RestructuringRow{..}] -> do
+            assertEqual "Old Qty is 100.0" 100.0 rrOldQty
+            assertEqual "New Qty is 110.0" 110.0 rrNewQty
+        _ -> assertFailure $ "Expected exactly one RestructuringRow, but got " ++ show (length rows)
 
 testLedgerFileEnvVar :: TestTree
-testLedgerFileEnvVar = testCase "Finds journal file from LEDGER_FILE env var" $
+testLedgerFileEnvVar = testCase "Finds journal file from LEDGER_FILE env var and formats Buy correctly" $
   inTempDirectory "test-env-var" $ \tmpDir -> do
     let journalPath = tmpDir </> "test.journal"
         journalContent = T.unlines [
@@ -154,16 +157,17 @@ testLedgerFileEnvVar = testCase "Finds journal file from LEDGER_FILE env var" $
           , Lib.accountRegex = accountRegex
           , Lib.feesAcctRegex = feesAcctRegex
           }
-    output <- capture_ $ Lib.runApp opts
+    (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+    output <- readIORef outputRef
     let expectedOutput = T.unlines [
-            "Date,Type,Amount,Price,Amount2,Price2,Expenses,Notes",
-            "2025-01-15,Buy,1.0000,10.5000,0.0000,,0.5000,buy goog"
+            "Type,Date,Company,Shares,Price,Charges,Tax",
+            "BUY,15/01/2025,GOOG,1.0000,10.5000,0.5000,0.0000"
             ]
-    assertEqual "Output should match expected CSV" expectedOutput (T.pack output)
+    assertEqual "Output should match expected cgtcalculator CSV format for a Buy" expectedOutput (T.unlines output)
     unsetEnv "LEDGER_FILE"
 
 testDefaultJournalFile :: TestTree
-testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal" $
+testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal and formats Sell correctly" $
   inTempDirectory "test-default-journal" $ \tmpDir -> do
     -- Note: inTempDirectory sets HOME to tmpDir
     let journalPath = tmpDir </> ".hledger.journal"
@@ -185,13 +189,36 @@ testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal" $
           , Lib.accountRegex = accountRegex
           , Lib.feesAcctRegex = feesAcctRegex
           }
-    output <- capture_ $ Lib.runApp opts
+    (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+    output <- readIORef outputRef
     
     let expectedOutput = T.unlines [
-            "Date,Type,Amount,Price,Amount2,Price2,Expenses,Notes",
-            "2025-02-20,Sell,10.0000,199.8000,0.0000,,2.0000,sell msft"
+            "Type,Date,Company,Shares,Price,Charges,Tax",
+            "SELL,20/02/2025,MSFT,10.0000,199.8000,2.0000,0.0000"
             ]
-    assertEqual "Output should match expected CSV" expectedOutput (T.pack output)
+    assertEqual "Output should match expected cgtcalculator CSV format for a Sell" expectedOutput (T.unlines output)
+
+testSplitTransactionOutput :: TestTree
+testSplitTransactionOutput = testCase "Correctly formats a Split transaction for output" $ do
+    let opts = Lib.Options
+          { Lib.journalFile = Nothing
+          , Lib.commodity = "GOOG"
+          , Lib.accountRegex = toRegexCI' "assets:broker:GOOG"
+          , Lib.feesAcctRegex = toRegexCI' "^expenses"
+          }
+    let emptyJournal = nulljournal
+    let oracle = journalPriceOracle False emptyJournal
+    let initialBal = 100.0
+    -- Manually process the transaction
+    let (_, rows) = Lib.processTxn oracle (Lib.commodity opts) (Lib.accountRegex opts) (Lib.feesAcctRegex opts) (initialBal, []) splitTxn
+    
+    let output = case rows of
+                   [row] -> Lib.rowToLine row
+                   _ -> ""
+        -- Expected factor = new/old = 110/100 = 1.1
+        expectedOutput = "R,01/03/2023,GOOG,1.100000"
+    
+    assertEqual "Split transaction output format is correct" expectedOutput output
 
 inTempDirectory :: FilePath -> (FilePath -> IO ()) -> IO ()
 inTempDirectory name action = do
@@ -214,4 +241,5 @@ tests = testGroup "hledger-ukcgt Core Tests"
   , testSplitTransaction
   , testLedgerFileEnvVar
   , testDefaultJournalFile
+  , testSplitTransactionOutput
   ]

@@ -5,17 +5,19 @@ module Hledger.Ukcgt
   ( main,
     runApp,
     processTxn,
-    CsvRow (..),
+    CgtRow (..),
     Options (..),
+    rowToLine
   )
 where
 
 import Control.Monad.Trans.Except (runExceptT)
 import Data.List (sortBy)
 import Data.Text (Text)
-import qualified Data.Text as T (pack, isInfixOf)
+import qualified Data.Text as T (pack, isInfixOf, unpack, toUpper)
 import qualified Data.Text.IO as TIO (putStrLn)
 import Data.Time (Day)
+import Data.Time.Format (defaultTimeLocale, formatTime)
 import Hledger.Data.Amount (amountsRaw)
 import Hledger.Data.Types
   ( Amount,
@@ -89,40 +91,53 @@ opts = Options
 
 -- 2. Data Structure for Calculator
 -- https://cgtcalculator.com/instructions.htm
-data CsvRow = CsvRow
-  { rDate :: Day,
-    rType :: Text,
-    rQty1 :: Double, -- Primary Amount / Old Qty
-    rPrice :: Double, -- Unit Price
-    rQty2 :: Double, -- Secondary Amount / New Qty
-    rCost :: Double, -- Total Value/Cost (Absolute)
-    rExpenses :: Double, -- Fees/Charges
-    rNotes :: Text
-  }
+data CgtRow
+  = TradeRow
+      { trDate :: Day,
+        trType :: Text,
+        trCommodity :: Text,
+        trQty :: Double,
+        trPrice :: Double,
+        trExpenses :: Double,
+        trNotes :: Text
+      }
+  | RestructuringRow
+      { rrDate :: Day,
+        rrCommodity :: Text,
+        rrOldQty :: Double,
+        rrNewQty :: Double
+      }
 
--- https://cgtcalculator.com/instructions.htm
--- B/S, Date dd/mm/yyyy, Company, # Shares, £ Price, £ Charges, £ Tax
-rowToLine :: CsvRow -> Text
-rowToLine CsvRow {..} =
+-- Format the CgtRow into the required string format
+rowToLine :: CgtRow -> Text
+rowToLine (TradeRow {..}) =
   T.pack $
     printf
-      "%s,%s,%.4f,%.4f,%.4f,,%.4f,%s"
-      (show rDate)
-      rType
-      rQty1
-      rPrice
-      (if rType `elem` ["Split", "Consolidation"] then rQty2 else 0)
-      rExpenses
-      rNotes
+      "%s,%s,%s,%.4f,%.4f,%.4f,%.4f"
+      (T.unpack $ T.toUpper trType)
+      (formatTime defaultTimeLocale "%d/%m/%Y" trDate)
+      (T.unpack trCommodity)
+      trQty
+      trPrice
+      trExpenses
+      (0.0 :: Double) -- Tax, hardcoded to 0.0 for now
+rowToLine (RestructuringRow {..}) =
+  let factor = if rrOldQty > 0 then rrNewQty / rrOldQty else 0
+   in T.pack $
+        printf
+          "R,%s,%s,%.6f"
+          (formatTime defaultTimeLocale "%d/%m/%Y" rrDate)
+          (T.unpack rrCommodity)
+          factor
 
 -- 3. Main Execution
 main :: IO ()
 main = do
   opts_parsed <- execParser (info (opts <**> helper) fullDesc)
-  runApp opts_parsed
+  runApp TIO.putStrLn opts_parsed
 
-runApp :: Options -> IO ()
-runApp Options {..} = do
+runApp :: (Text -> IO ()) -> Options -> IO ()
+runApp outputFn Options {..} = do
   -- Determine journal file
   journalPath <- case journalFile of
     Just path -> return path
@@ -149,12 +164,12 @@ runApp Options {..} = do
       relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns j
   -- Process with running balance
   let (_, rows) = foldl (processTxn oracle commText accountRegex feesAcctRegex) (0, []) relevantTxns
-  -- Output (reversing list to keep it chronological, as foldl reverses order)
-  TIO.putStrLn "Date,Type,Amount,Price,Amount2,Price2,Expenses,Notes"
-  mapM_ (TIO.putStrLn . rowToLine) (reverse rows)
+  -- Output
+  outputFn "Type,Date,Company,Shares,Price,Charges,Tax"
+  mapM_ (outputFn . rowToLine) (reverse rows)
 
 -- 4. Transaction Processor
-processTxn :: PriceOracle -> Text -> Regexp -> Regexp -> (Double, [CsvRow]) -> Transaction -> (Double, [CsvRow])
+processTxn :: PriceOracle -> Text -> Regexp -> Regexp -> (Double, [CgtRow]) -> Transaction -> (Double, [CgtRow])
 processTxn oracle targetComm targetAcctRegex feesAcctRegex (currentBal, rows) t =
   let targetAcct = Acct targetAcctRegex
       -- A. Identify the Asset Posting (The Share Change)
@@ -193,31 +208,29 @@ processTxn oracle targetComm targetAcctRegex feesAcctRegex (currentBal, rows) t 
       -- C. Market Price Lookup (Fallback if no Cash Cost)
       mktPrice = getMarketValue oracle (tdate t) targetComm
       estValue = abs netChangeD * mktPrice
-      -- D. Determine Row Logic
-      (rType, qty1, qty2, finalCost, finalPrice, note)
+      -- D. Create the new row based on transaction type
+      maybeNewRow
         -- 1. Split / Consolidation (Quantity changes, no value change)
-        -- Qty1 is Old Qty (currentBal), Qty2 is New Qty (newBal)
-        | isSplit && netChangeD > 0 = ("Split", currentBal, newBal, 0, 0, "Stock Split")
-        | isSplit && netChangeD < 0 = ("Consolidation", currentBal, newBal, 0, 0, "Consolidation")
+        | isSplit = Just $ RestructuringRow (tdate t) targetComm currentBal newBal
         -- 2. Spin-off / Grant (Positive Change, No Cash Cost)
         | netChangeD > 0 && realCost < 0.01 && isEquity =
-            ("Buy", netChangeD, 0, estValue, mktPrice, "Spin-off/Grant (Mkt Val Est)")
+            Just $ TradeRow (tdate t) "Buy" targetComm netChangeD mktPrice totalFeesD "Spin-off/Grant (Mkt Val Est)"
         -- 3. Standard Buy (Positive Change, Paid Cash)
         | netChangeD > 0 =
-            let cost = if realCost > 0 then realCost else estValue
-                price = if netChangeD /= 0 then cost / netChangeD else 0
-             in ("Buy", netChangeD, 0, cost, price, tdescription t)
+            let price = if netChangeD /= 0 then realCost / netChangeD else 0
+             in Just $ TradeRow (tdate t) "Buy" targetComm netChangeD price totalFeesD (tdescription t)
         -- 4. Standard Sell (Negative Change)
         | netChangeD < 0 =
             let proceeds = if realCost > 0 then realCost else estValue
                 price = if netChangeD /= 0 then proceeds / abs netChangeD else 0
-             in ("Sell", abs netChangeD, 0, proceeds, price, tdescription t)
-        -- 5. Fallback
-        | otherwise = ("Transfer", netChangeD, 0, 0, 0, "Transfer")
-      newRow = CsvRow (tdate t) rType qty1 finalPrice qty2 finalCost totalFeesD note
+             in Just $ TradeRow (tdate t) "Sell" targetComm (abs netChangeD) price totalFeesD (tdescription t)
+        -- 5. Fallback (ignore)
+        | otherwise = Nothing
    in if null assetPostings
         then (currentBal, rows)
-        else (newBal, newRow : rows)
+        else case maybeNewRow of
+               Just newRow -> (newBal, newRow : rows)
+               Nothing -> (currentBal, rows)
 
 -- Helper: Get Price from Oracle
 getMarketValue :: PriceOracle -> Day -> Text -> Double
