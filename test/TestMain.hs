@@ -135,16 +135,40 @@ testLedgerFileEnvVar = testCase "Finds journal file from LEDGER_FILE env var" $
           ]
     TIO.writeFile journalPath journalContent
     setEnv "LEDGER_FILE" journalPath
-    -- The Options record here must match the journal content
-    let opts = Hledger.Ukcgt.Options
-          { Hledger.Ukcgt.journalFile = Nothing -- Rely on LEDGER_FILE
-          , Hledger.Ukcgt.commodity = "GOOG"
-          , Hledger.Ukcgt.account = "assets:broker:goog"
+    -- The commodity and account args here must match the journal content
+    let opts = Options
+          { journalFile = Nothing -- Rely on LEDGER_FILE
+          , commodity = "GOOG"
+          , account = "assets:broker:goog"
           }
-    output <- capture_ $ Hledger.Ukcgt.runApp opts
+    output <- capture_ $ runApp opts
     let expectedRow = "2025-01-15,Buy,1.0000,10.0000,0.0000,,0,buy goog"
     assertBool ("Output contains the correct row: " ++ T.unpack expectedRow) (expectedRow `T.isInfixOf` T.pack output)
     unsetEnv "LEDGER_FILE"
+
+testDefaultJournalFile :: TestTree
+testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal" $
+  inTempDirectory "test-default-journal" $ \tmpDir -> do
+    -- Note: inTempDirectory sets HOME to tmpDir
+    let journalPath = tmpDir </> ".hledger.journal"
+        journalContent = T.unlines [
+          "2025-02-20 sell msft",
+          "  assets:broker:msft  -10 MSFT @ $200",
+          "  assets:cash         $2000"
+          ]
+    TIO.writeFile journalPath journalContent
+    -- Make sure LEDGER_FILE is not set, so it falls back to the default path
+    unsetEnv "LEDGER_FILE"
+    
+    let opts = Options
+          { journalFile = Nothing
+          , commodity = "MSFT"
+          , account = "assets:broker:msft"
+          }
+    output <- capture_ $ runApp opts
+    
+    let expectedRow = "2025-02-20,Sell,10.0000,200.0000,0.0000,,0,sell msft"
+    assertBool ("Output contains the correct row from default journal: " ++ T.unpack expectedRow) (expectedRow `T.isInfixOf` T.pack output)
 
 inTempDirectory :: FilePath -> (FilePath -> IO ()) -> IO ()
 inTempDirectory name action = do
@@ -166,5 +190,6 @@ tests = testGroup "hledger-ukcgt Core Tests"
   , testSellTransaction
   , testSplitTransaction
   , testLedgerFileEnvVar
+  , testDefaultJournalFile
   ]
 
