@@ -35,6 +35,12 @@ nix develop --command cabal test hledger-ukcgt-test
 ```
 ## Run
 
+The `--file` option is optional. If not provided, the application will look for the journal file in the following order:
+1. The `LEDGER_FILE` environment variable.
+2. `~/.hledger.journal`.
+
 ```
 nix develop --command cabal run hledger-ukcgt -- --file your.journal --commodity GOOG --account assets:broker
+# Or, relying on defaults
+nix develop --command cabal run hledger-ukcgt -- --commodity GOOG --account assets:broker
 ```

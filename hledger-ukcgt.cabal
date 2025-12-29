@@ -15,6 +15,8 @@ library hledger-ukcgt-lib
     , containers
     , Decimal
     , transformers
+    , directory
+    , filepath
   default-language: Haskell2010
 
 executable hledger-ukcgt
@@ -38,5 +40,8 @@ test-suite hledger-ukcgt-test
     , tasty-hunit
     , text
     , time
+    , directory
+    , filepath
+    , silently
   ghc-options: -main-is TestMain
   default-language: Haskell2010

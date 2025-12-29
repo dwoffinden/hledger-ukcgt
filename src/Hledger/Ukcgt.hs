@@ -3,8 +3,10 @@
 
 module Hledger.Ukcgt
   ( main,
+    runApp,
     processTxn,
     CsvRow (..),
+    Options (..),
   )
 where
 
@@ -39,22 +41,24 @@ import Options.Applicative
   ( Parser,
     execParser,
     fullDesc,
-    header,
     help,
     helper,
     info,
     long,
-    progDesc,
+    optional,
     short,
     strOption,
     (<**>),
   )
+import System.Directory (doesFileExist, getHomeDirectory)
+import System.Environment (lookupEnv)
 import System.Exit (die)
+import System.FilePath ((</>))
 import Text.Printf (printf)
 
 -- 1. Configuration & CLI
 data Options = Options
-  { journalFile :: String,
+  { journalFile :: Maybe String,
     commodity :: String,
     account :: String
   }
@@ -62,7 +66,7 @@ data Options = Options
 opts :: Parser Options
 opts =
   Options
-    <$> strOption (long "file" <> short 'f' <> help "Path to hledger journal")
+    <$> optional (strOption (long "file" <> short 'f' <> help "Path to hledger journal (optional, defaults to LEDGER_FILE or ~/.hledger.journal)"))
     <*> strOption (long "commodity" <> short 'c' <> help "Commodity symbol (e.g. GOOG)")
     <*> strOption (long "account" <> short 'a' <> help "Account regex (e.g. assets:broker)")
 
@@ -93,8 +97,27 @@ rowToLine CsvRow {..} =
 main :: IO ()
 main = do
   Options {..} <- execParser (info (opts <**> helper) fullDesc)
+  runApp Options {..}
+
+runApp :: Options -> IO ()
+runApp Options {..} = do
+  -- Determine journal file
+  journalPath <- case journalFile of
+    Just path -> return path
+    Nothing -> do
+      mledgerFile <- lookupEnv "LEDGER_FILE"
+      case mledgerFile of
+        Just path -> return path
+        Nothing -> do
+          home <- getHomeDirectory
+          let defaultPath = home </> ".hledger.journal"
+          exists <- doesFileExist defaultPath
+          if exists
+            then return defaultPath
+            else die "Could not find a journal file. Please specify one with -f, set LEDGER_FILE, or create ~/.hledger.journal."
+
   -- Load Journal
-  jRes <- runExceptT $ readJournalFile definputopts journalFile
+  jRes <- runExceptT $ readJournalFile definputopts journalPath
   j <- either (die . show) return jRes
   -- Build Price Oracle (Process P directives)
   let oracle = journalPriceOracle True j

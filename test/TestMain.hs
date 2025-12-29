@@ -1,9 +1,11 @@
 {-# LANGUAGE OverloadedStrings #-}
+
 module TestMain where
 
-import Control.Monad (unless)
+import Control.Exception (finally)
 import Data.Text (Text)
-import qualified Data.Text as T (pack)
+import qualified Data.Text as T
+import qualified Data.Text.IO as TIO
 import Data.Time (Day, fromGregorian)
 import Hledger.Data.Amount (mixedAmount, nullamt)
 import Hledger.Data.Journal (nulljournal)
@@ -15,8 +17,12 @@ import Hledger.Data.Types
     Transaction (tdate, tdescription, tpostings),
   )
 import Hledger.Data.Valuation (PriceOracle, journalPriceOracle)
-import Hledger.Ukcgt (CsvRow (..), processTxn)
+import Hledger.Ukcgt (CsvRow (..), Options(..), processTxn, runApp)
 import Hledger.Utils.Regex (Regexp, toRegexCI)
+import System.Directory (createDirectoryIfMissing, getCurrentDirectory, removeDirectoryRecursive)
+import System.Environment (lookupEnv, setEnv, unsetEnv, withArgs)
+import System.FilePath ((</>))
+import System.IO.Silently (capture_)
 import Test.Tasty (TestTree, defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
@@ -35,7 +41,7 @@ t date desc postings = txn
     txn = nulltransaction {tdate = date, tdescription = desc, tpostings = map setTxn postings}
     setTxn p' = p' {ptransaction = Just txn}
 
--- Mock Transaction for Buy (10 shares at $10.00 each)
+-- Mock Transaction for Buy (10 shares at 0.00 each)
 buyTxn :: Transaction
 buyTxn = t (fromGregorian 2023 1 10) "Stock purchase"
     [ p "assets:broker:GOOG" 10.0 "GOOG"
@@ -43,7 +49,7 @@ buyTxn = t (fromGregorian 2023 1 10) "Stock purchase"
     , p "expenses:fees"    (-5.0)   "$"
     ]
 
--- Mock Transaction for Sell (5 shares at $15.00 each)
+-- Mock Transaction for Sell (5 shares at 5.00 each)
 sellTxn :: Transaction
 sellTxn = t (fromGregorian 2023 2 15) "Stock sale"
     [ p "assets:broker:GOOG" (-5.0) "GOOG"
@@ -70,7 +76,7 @@ testBuyTransaction = testCase "Correctly identifies a Buy and calculates cost/pr
         expectedRow = CsvRow (fromGregorian 2023 1 10) "Buy" 10.0 10.0 0.0 100.0 "Stock purchase"
 
     assertEqual "Final balance should be 10.0" 10.0 finalBal
-    -- Cost is $100 (bank). Price is 100 / 10 = $10.00
+    -- Cost is 00 (bank). Price is 100 / 10 = 0.00
     case rows of
         [row] -> do
             assertEqual "Transaction type is Buy" (rType expectedRow) (rType row)
@@ -88,7 +94,7 @@ testSellTransaction = testCase "Correctly identifies a Sell and calculates proce
         initialBal = 10.0 -- Start with 10 shares
     accountRegex <- either (assertFailure . show) return $ toRegexCI acct
     let (finalBal, rows) = processTxn oracle comm accountRegex (initialBal, []) sellTxn
-        -- Proceeds are $75.00. Qty sold is 5. Price is 75/5 = $15.00
+        -- Proceeds are $75.00. Qty sold is 5. Price is 75/5 = 5.00
         
     assertEqual "Final balance should be 5.0" 5.0 finalBal
     case rows of
@@ -118,6 +124,39 @@ testSplitTransaction = testCase "Correctly identifies a Split (using running bal
             assertEqual "New Qty (rQty2) is 110.0" 110.0 (rQty2 row)
         _ -> assertFailure $ "Expected exactly one row, but got " ++ show (length rows)
 
+testLedgerFileEnvVar :: TestTree
+testLedgerFileEnvVar = testCase "Finds journal file from LEDGER_FILE env var" $
+  inTempDirectory "test-env-var" $ \tmpDir -> do
+    let journalPath = tmpDir </> "test.journal"
+        journalContent = T.unlines [
+          "2025-01-15 buy goog",
+          "  assets:broker:goog  1 GOOG @ $10",
+          "  assets:cash        $-10"
+          ]
+    TIO.writeFile journalPath journalContent
+    setEnv "LEDGER_FILE" journalPath
+    -- The Options record here must match the journal content
+    let opts = Hledger.Ukcgt.Options
+          { Hledger.Ukcgt.journalFile = Nothing -- Rely on LEDGER_FILE
+          , Hledger.Ukcgt.commodity = "GOOG"
+          , Hledger.Ukcgt.account = "assets:broker:goog"
+          }
+    output <- capture_ $ Hledger.Ukcgt.runApp opts
+    let expectedRow = "2025-01-15,Buy,1.0000,10.0000,0.0000,,0,buy goog"
+    assertBool ("Output contains the correct row: " ++ T.unpack expectedRow) (expectedRow `T.isInfixOf` T.pack output)
+    unsetEnv "LEDGER_FILE"
+
+inTempDirectory :: FilePath -> (FilePath -> IO ()) -> IO ()
+inTempDirectory name action = do
+  currentDir <- getCurrentDirectory
+  let tmpDir = currentDir </> name
+  createDirectoryIfMissing True tmpDir
+  oldHome <- lookupEnv "HOME"
+  setEnv "HOME" tmpDir -- Temporarily set HOME to the temp directory
+  action tmpDir `finally` do
+    removeDirectoryRecursive tmpDir
+    maybe (return ()) (setEnv "HOME") oldHome
+
 main :: IO ()
 main = defaultMain tests
 
@@ -126,4 +165,6 @@ tests = testGroup "hledger-ukcgt Core Tests"
   [ testBuyTransaction
   , testSellTransaction
   , testSplitTransaction
+  , testLedgerFileEnvVar
   ]
+
