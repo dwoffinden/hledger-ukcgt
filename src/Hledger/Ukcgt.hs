@@ -48,7 +48,13 @@ import Options.Applicative
     optional,
     short,
     strOption,
+    value,
+    showDefault,
     (<**>),
+    ReadM,
+    eitherReader,
+    option,
+    metavar
   )
 import System.Directory (doesFileExist, getHomeDirectory)
 import System.Environment (lookupEnv)
@@ -56,21 +62,33 @@ import System.Exit (die)
 import System.FilePath ((</>))
 import Text.Printf (printf)
 
+-- Custom ReadM for Regexp from String
+regexpReader :: ReadM Regexp
+regexpReader = eitherReader $ toRegexCI . T.pack
+
+-- Default fees regex
+defaultFeesRegex :: Regexp
+defaultFeesRegex = case toRegexCI "^expenses" of
+  Left err -> error $ "Invalid default fees regex: " ++ err
+  Right r -> r
+
 -- 1. Configuration & CLI
 data Options = Options
   { journalFile :: Maybe String,
-    commodity :: String,
-    account :: String
+    commodity :: Text,
+    accountRegex :: Regexp,
+    feesAcctRegex :: Regexp
   }
 
 opts :: Parser Options
-opts =
-  Options
-    <$> optional (strOption (long "file" <> short 'f' <> help "Path to hledger journal (optional, defaults to LEDGER_FILE or ~/.hledger.journal)"))
-    <*> strOption (long "commodity" <> short 'c' <> help "Commodity symbol (e.g. GOOG)")
-    <*> strOption (long "account" <> short 'a' <> help "Account regex (e.g. assets:broker)")
+opts = Options
+  <$> optional (strOption (long "file" <> short 'f' <> help "Path to hledger journal (optional, defaults to LEDGER_FILE or ~/.hledger.journal)"))
+  <*> (T.pack <$> strOption (long "commodity" <> short 'c' <> help "Commodity symbol (e.g. GOOG)"))
+  <*> option regexpReader (long "account" <> short 'a' <> help "Account regex (e.g. assets:broker)" <> metavar "ACCOUNT_REGEX")
+  <*> option regexpReader (long "fees" <> help "Regex for fees accounts" <> value defaultFeesRegex <> showDefault <> metavar "FEES_REGEX")
 
 -- 2. Data Structure for Calculator
+-- https://cgtcalculator.com/instructions.htm
 data CsvRow = CsvRow
   { rDate :: Day,
     rType :: Text,
@@ -78,26 +96,30 @@ data CsvRow = CsvRow
     rPrice :: Double, -- Unit Price
     rQty2 :: Double, -- Secondary Amount / New Qty
     rCost :: Double, -- Total Value/Cost (Absolute)
+    rExpenses :: Double, -- Fees/Charges
     rNotes :: Text
   }
 
+-- https://cgtcalculator.com/instructions.htm
+-- B/S, Date dd/mm/yyyy, Company, # Shares, £ Price, £ Charges, £ Tax
 rowToLine :: CsvRow -> Text
 rowToLine CsvRow {..} =
   T.pack $
     printf
-      "%s,%s,%.4f,%.4f,%.4f,,0,%s"
+      "%s,%s,%.4f,%.4f,%.4f,,%.4f,%s"
       (show rDate)
       rType
       rQty1
       rPrice
       (if rType `elem` ["Split", "Consolidation"] then rQty2 else 0)
+      rExpenses
       rNotes
 
 -- 3. Main Execution
 main :: IO ()
 main = do
-  Options {..} <- execParser (info (opts <**> helper) fullDesc)
-  runApp Options {..}
+  opts_parsed <- execParser (info (opts <**> helper) fullDesc)
+  runApp opts_parsed
 
 runApp :: Options -> IO ()
 runApp Options {..} = do
@@ -122,19 +144,18 @@ runApp Options {..} = do
   -- Build Price Oracle (Process P directives)
   let oracle = journalPriceOracle True j
   -- Filter & Sort Transactions
-  let commText = T.pack commodity
+  let commText = commodity
       -- We now process all historical transactions in order
       relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns j
   -- Process with running balance
-  accountRegex <- either die return $ toRegexCI $ T.pack account
-  let (_, rows) = foldl (processTxn oracle commText accountRegex) (0, []) relevantTxns
+  let (_, rows) = foldl (processTxn oracle commText accountRegex feesAcctRegex) (0, []) relevantTxns
   -- Output (reversing list to keep it chronological, as foldl reverses order)
   TIO.putStrLn "Date,Type,Amount,Price,Amount2,Price2,Expenses,Notes"
   mapM_ (TIO.putStrLn . rowToLine) (reverse rows)
 
 -- 4. Transaction Processor
-processTxn :: PriceOracle -> Text -> Regexp -> (Double, [CsvRow]) -> Transaction -> (Double, [CsvRow])
-processTxn oracle targetComm targetAcctRegex (currentBal, rows) t =
+processTxn :: PriceOracle -> Text -> Regexp -> Regexp -> (Double, [CsvRow]) -> Transaction -> (Double, [CsvRow])
+processTxn oracle targetComm targetAcctRegex feesAcctRegex (currentBal, rows) t =
   let targetAcct = Acct targetAcctRegex
       -- A. Identify the Asset Posting (The Share Change)
       assetPostings =
@@ -158,6 +179,11 @@ processTxn oracle targetComm targetAcctRegex (currentBal, rows) t =
       totalCashValue :: Quantity
       totalCashValue = sum $ map (sum . map aquantity . amountsRaw . pamount) cashPostings
       realCost = abs $ qToDouble totalCashValue
+      -- Identify fees
+      feePostings = filter (matchesAccount (Acct feesAcctRegex) . paccount) (tpostings t)
+      totalFees :: Quantity
+      totalFees = sum $ map (sum . map aquantity . amountsRaw . pamount) feePostings
+      totalFeesD = abs $ qToDouble totalFees
       -- Heuristics for Event Type
       isEquity = any (\p -> "equity" `T.isInfixOf` paccount p) (tpostings t)
       isSplit =
@@ -188,7 +214,7 @@ processTxn oracle targetComm targetAcctRegex (currentBal, rows) t =
              in ("Sell", abs netChangeD, 0, proceeds, price, tdescription t)
         -- 5. Fallback
         | otherwise = ("Transfer", netChangeD, 0, 0, 0, "Transfer")
-      newRow = CsvRow (tdate t) rType qty1 finalPrice qty2 finalCost note
+      newRow = CsvRow (tdate t) rType qty1 finalPrice qty2 finalCost totalFeesD note
    in if null assetPostings
         then (currentBal, rows)
         else (newBal, newRow : rows)
