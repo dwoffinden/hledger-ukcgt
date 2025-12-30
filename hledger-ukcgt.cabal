@@ -1,30 +1,32 @@
 cabal-version: 3.0
-name:           hledger-ukcgt
-version:        0.1.0.0
-build-type:     Simple
+name: hledger-ukcgt
+version: 0.1.0.0
+build-type: Simple
 
 library hledger-ukcgt-lib
   exposed-modules: Hledger.Ukcgt
   hs-source-dirs: src
   build-depends:
-      base >=4.7 && <5
-    , hledger-lib
-    , text
-    , time
-    , optparse-applicative
-    , containers
-    , Decimal
-    , transformers
-    , directory
-    , filepath
+    Decimal,
+    base >=4.7 && <5,
+    containers,
+    directory,
+    filepath,
+    hledger-lib,
+    optparse-applicative,
+    text,
+    time,
+    transformers,
+
   default-language: Haskell2010
 
 executable hledger-ukcgt
   main-is: Main.hs
   hs-source-dirs: app
   build-depends:
-      base >=4.7 && <5
-    , hledger-ukcgt-lib
+    base >=4.7 && <5,
+    hledger-ukcgt-lib,
+
   default-language: Haskell2010
 
 -- Test Suite
@@ -33,15 +35,19 @@ test-suite hledger-ukcgt-test
   main-is: TestMain.hs
   hs-source-dirs: test
   build-depends:
-      base
-    , hledger-ukcgt-lib
-    , hledger-lib
-    , tasty
-    , tasty-hunit
-    , text
-    , time
-    , directory
-    , filepath
-    , silently
-  ghc-options: -main-is TestMain
+    base,
+    directory,
+    filepath,
+    hledger-lib,
+    hledger-ukcgt-lib,
+    silently,
+    tasty,
+    tasty-hunit,
+    text,
+    time,
+
+  ghc-options:
+    -main-is
+    TestMain
+
   default-language: Haskell2010

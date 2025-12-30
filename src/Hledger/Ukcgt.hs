@@ -7,14 +7,14 @@ module Hledger.Ukcgt
     processTxn,
     CgtRow (..),
     Options (..),
-    rowToLine
+    rowToLine,
   )
 where
 
 import Control.Monad.Trans.Except (runExceptT)
 import Data.List (sortBy)
 import Data.Text (Text)
-import qualified Data.Text as T (pack, isInfixOf, unpack, toUpper)
+import qualified Data.Text as T (isInfixOf, pack, toUpper, unpack)
 import qualified Data.Text.IO as TIO (putStrLn)
 import Data.Time (Day)
 import Data.Time.Format (defaultTimeLocale, formatTime)
@@ -41,22 +41,22 @@ import Hledger.Read.InputOptions (definputopts)
 import Hledger.Utils.Regex (Regexp, toRegexCI)
 import Options.Applicative
   ( Parser,
+    ReadM,
+    eitherReader,
     execParser,
     fullDesc,
     help,
     helper,
     info,
     long,
+    metavar,
+    option,
     optional,
     short,
+    showDefault,
     strOption,
     value,
-    showDefault,
     (<**>),
-    ReadM,
-    eitherReader,
-    option,
-    metavar
   )
 import System.Directory (doesFileExist, getHomeDirectory)
 import System.Environment (lookupEnv)
@@ -83,11 +83,12 @@ data Options = Options
   }
 
 opts :: Parser Options
-opts = Options
-  <$> optional (strOption (long "file" <> short 'f' <> help "Path to hledger journal (optional, defaults to LEDGER_FILE or ~/.hledger.journal)"))
-  <*> (T.pack <$> strOption (long "commodity" <> short 'c' <> help "Commodity symbol (e.g. GOOG)"))
-  <*> option regexpReader (long "account" <> short 'a' <> help "Account regex (e.g. assets:broker)" <> metavar "ACCOUNT_REGEX")
-  <*> option regexpReader (long "fees" <> help "Regex for fees accounts" <> value defaultFeesRegex <> showDefault <> metavar "FEES_REGEX")
+opts =
+  Options
+    <$> optional (strOption (long "file" <> short 'f' <> help "Path to hledger journal (optional, defaults to LEDGER_FILE or ~/.hledger.journal)"))
+    <*> (T.pack <$> strOption (long "commodity" <> short 'c' <> help "Commodity symbol (e.g. GOOG)"))
+    <*> option regexpReader (long "account" <> short 'a' <> help "Account regex (e.g. assets:broker)" <> metavar "ACCOUNT_REGEX")
+    <*> option regexpReader (long "fees" <> help "Regex for fees accounts" <> value defaultFeesRegex <> showDefault <> metavar "FEES_REGEX")
 
 -- 2. Data Structure for Calculator
 -- https://cgtcalculator.com/instructions.htm
@@ -176,8 +177,8 @@ processTxn oracle targetComm targetAcctRegex feesAcctRegex (currentBal, rows) t 
       assetPostings =
         filter
           ( \p ->
-              (matchesAccount targetAcct (paccount p))
-                && (any ((== targetComm) . acommodity) (amountsRaw $ pamount p))
+              matchesAccount targetAcct (paccount p)
+                && any ((== targetComm) . acommodity) (amountsRaw $ pamount p)
           )
           (tpostings t)
       qToDouble :: Quantity -> Double
@@ -229,8 +230,8 @@ processTxn oracle targetComm targetAcctRegex feesAcctRegex (currentBal, rows) t 
    in if null assetPostings
         then (currentBal, rows)
         else case maybeNewRow of
-               Just newRow -> (newBal, newRow : rows)
-               Nothing -> (currentBal, rows)
+          Just newRow -> (newBal, newRow : rows)
+          Nothing -> (currentBal, rows)
 
 -- Helper: Get Price from Oracle
 getMarketValue :: PriceOracle -> Day -> Text -> Double

@@ -30,6 +30,9 @@
           src = ./.;
           hooks = {
             nixfmt-rfc-style.enable = true;
+            cabal-gild.enable = true;
+            hlint.enable = true;
+            ormolu.enable = true;
           };
         };
       });
