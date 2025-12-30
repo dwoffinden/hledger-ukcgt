@@ -3,24 +3,72 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    flake-utils.url = "github:numtide/flake-utils";
+    systems.url = "github:nix-systems/default";
+    git-hooks.url = "github:cachix/git-hooks.nix";
   };
 
-  outputs = { self, nixpkgs, flake-utils }:
-    flake-utils.lib.eachDefaultSystem (system:
-      let
-        pkgs = nixpkgs.legacyPackages.${system};
-        haskellPackages = pkgs.haskellPackages;
-        packageName = "hledger-ukcgt";
-      in {
-        packages.default = haskellPackages.callCabal2nix packageName ./. {};
-        devShells.default = pkgs.mkShell {
-          buildInputs = with haskellPackages; [
-            haskell-language-server
-            cabal-install
-            ghcid
-          ];
-          inputsFrom = [ self.packages.${system}.default.env ];
+  outputs =
+    {
+      self,
+      nixpkgs,
+      systems,
+      git-hooks,
+      ...
+    }:
+    let
+      forEachSystem = nixpkgs.lib.genAttrs (import systems);
+      haskellPackagesFor = system: nixpkgs.legacyPackages.${system}.haskellPackages;
+      packageName = "hledger-ukcgt";
+    in
+    {
+      packages = forEachSystem (system: {
+        default = (haskellPackagesFor system).callCabal2nix packageName ./. { };
+      });
+
+      checks = forEachSystem (system: {
+        pre-commit-check = git-hooks.lib.${system}.run {
+          src = ./.;
+          hooks = {
+            nixfmt-rfc-style.enable = true;
+          };
         };
       });
+
+      formatter = forEachSystem (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          config = self.checks.${system}.pre-commit-check.config;
+          inherit (config) package configFile;
+          script = ''
+            ${pkgs.lib.getExe package} run --all-files --config ${configFile}
+          '';
+        in
+        pkgs.writeShellScriptBin "pre-commit-run" script
+      );
+
+      devShells = forEachSystem (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          haskellPackages = haskellPackagesFor system;
+          inherit (self.checks.${system}.pre-commit-check) shellHook enabledPackages;
+        in
+        {
+          default = pkgs.mkShell {
+            inherit shellHook;
+
+            buildInputs =
+              (with haskellPackages; [
+                haskell-language-server
+                cabal-install
+                ghcid
+              ])
+              ++ enabledPackages;
+
+            inputsFrom = [ self.packages.${system}.default.env ];
+          };
+        }
+      );
+    };
 }
