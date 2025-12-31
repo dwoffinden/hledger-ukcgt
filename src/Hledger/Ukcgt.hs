@@ -23,6 +23,7 @@ import Hledger.Data.Types
   ( Amount,
     MarketPrice,
     MixedAmount,
+    Posting,
     Quantity,
     Transaction,
     acommodity,
@@ -133,9 +134,7 @@ rowToLine (RestructuringRow {..}) =
 
 -- 3. Main Execution
 main :: IO ()
-main = do
-  opts_parsed <- execParser (info (opts <**> helper) fullDesc)
-  runApp TIO.putStrLn opts_parsed
+main = execParser (info (opts <**> helper) fullDesc) >>= runApp TIO.putStrLn
 
 runApp :: (Text -> IO ()) -> Options -> IO ()
 runApp outputFn Options {..} = do
@@ -156,13 +155,14 @@ runApp outputFn Options {..} = do
 
   -- Load Journal
   jRes <- runExceptT $ readJournalFile definputopts journalPath
-  j <- either (die . show) return jRes
+  journal <- either (die . show) return jRes
   -- Build Price Oracle (Process P directives)
-  let oracle = journalPriceOracle True j
+  let oracle = journalPriceOracle True journal
   -- Filter & Sort Transactions
   let commText = commodity
       -- We now process all historical transactions in order
-      relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns j
+      relevantTxns :: [Transaction]
+      relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns journal
   -- Process with running balance
   let (_, rows) = foldl (processTxn oracle commText accountRegex feesAcctRegex) (0, []) relevantTxns
   -- Output
@@ -174,6 +174,7 @@ processTxn :: PriceOracle -> Text -> Regexp -> Regexp -> (Double, [CgtRow]) -> T
 processTxn oracle targetComm targetAcctRegex feesAcctRegex (currentBal, rows) t =
   let targetAcct = Acct targetAcctRegex
       -- A. Identify the Asset Posting (The Share Change)
+      assetPostings :: [Posting]
       assetPostings =
         filter
           ( \p ->

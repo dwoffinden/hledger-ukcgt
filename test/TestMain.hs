@@ -4,7 +4,7 @@
 module TestMain where
 
 import Control.Exception (finally)
-import Data.IORef
+import Data.IORef (IORef, modifyIORef, newIORef, readIORef)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
