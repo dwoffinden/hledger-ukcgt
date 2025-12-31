@@ -42,9 +42,8 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           config = self.checks.${system}.pre-commit-check.config;
-          inherit (config) package configFile;
           script = ''
-            ${pkgs.lib.getExe package} run --all-files --config ${configFile}
+            ${pkgs.lib.getExe config.package} run --all-files --config ${config.configFile}
           '';
         in
         pkgs.writeShellScriptBin "pre-commit-run" script
@@ -55,11 +54,11 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           haskellPackages = haskellPackagesFor system;
-          inherit (self.checks.${system}.pre-commit-check) shellHook enabledPackages;
+          checks = self.checks.${system}.pre-commit-check;
         in
         {
           default = pkgs.mkShell {
-            inherit shellHook;
+            inherit (checks) shellHook;
 
             buildInputs =
               (with haskellPackages; [
@@ -67,7 +66,7 @@
                 cabal-install
                 ghcid
               ])
-              ++ enabledPackages;
+              ++ checks.enabledPackages;
 
             inputsFrom = [ self.packages.${system}.default.env ];
           };
