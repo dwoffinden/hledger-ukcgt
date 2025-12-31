@@ -100,11 +100,45 @@ showRegexDefault = showDefaultWith (T.unpack . reString)
 opts :: Parser Options
 opts =
   Options
-    <$> optional (strOption (long "file" <> short 'f' <> help "Path to hledger journal (optional, defaults to LEDGER_FILE or ~/.hledger.journal)"))
-    <*> (T.pack <$> strOption (long "commodity" <> short 'c' <> help "Commodity symbol (e.g. GOOG)"))
-    <*> option regexpReader (long "account" <> short 'a' <> help "Account regex for asset" <> value defaultAccountRegex <> showRegexDefault <> metavar "ACCOUNT_REGEX")
-    <*> option regexpReader (long "fees" <> help "Regex for fees accounts" <> value defaultFeesRegex <> showRegexDefault <> metavar "FEES_REGEX")
-    <*> option regexpReader (long "stamp-duty" <> help "Regex for stamp duty accounts" <> value defaultStampDutyRegex <> showRegexDefault <> metavar "STAMP_DUTY_REGEX")
+    <$> optional
+      ( strOption
+          ( long "file"
+              <> short 'f'
+              <> help "Path to hledger journal (optional, defaults to LEDGER_FILE or ~/.hledger.journal)"
+          )
+      )
+    <*> ( T.pack
+            <$> strOption
+              ( long "commodity"
+                  <> short 'c'
+                  <> help "Commodity symbol (e.g. GOOG)"
+              )
+        )
+    <*> option
+      regexpReader
+      ( long "account"
+          <> short 'a'
+          <> help "Account regex for asset"
+          <> value defaultAccountRegex
+          <> showRegexDefault
+          <> metavar "ACCOUNT_REGEX"
+      )
+    <*> option
+      regexpReader
+      ( long "fees"
+          <> help "Regex for fees accounts"
+          <> value defaultFeesRegex
+          <> showRegexDefault
+          <> metavar "FEES_REGEX"
+      )
+    <*> option
+      regexpReader
+      ( long "stamp-duty"
+          <> help "Regex for stamp duty accounts"
+          <> value defaultStampDutyRegex
+          <> showRegexDefault
+          <> metavar "STAMP_DUTY_REGEX"
+      )
 
 -- 2. Data Structure for Calculator
 -- https://cgtcalculator.com/instructions.htm
