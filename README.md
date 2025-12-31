@@ -22,25 +22,37 @@ TODO:
 - multi-commodity
 - splits and spinoffs
 
-## Build the project
+## Development
 
-```
-nix develop --command cabal build
-```
+There are two primary ways to build and run this project: with a local Cabal installation or with Nix.
 
-## Run the unit tests
+### Using Cabal
 
-```
-nix develop --command cabal test hledger-ukcgt-test
-```
-## Run
+If you have a local Haskell toolchain (GHC and Cabal) installed, you can use the standard commands:
 
-The `--file` option is optional. If not provided, the application will look for the journal file in the following order:
-1. The `LEDGER_FILE` environment variable.
-2. `~/.hledger.journal`.
+- **Build**: `cabal build`
+- **Test**: `cabal test`
+- **Run**: `cabal run hledger-ukcgt -- --file your.journal --commodity GOOG --account assets:broker`
 
-```
-nix develop --command cabal run hledger-ukcgt -- --file your.journal --commodity GOOG --account assets:broker
-# Or, relying on defaults
-nix develop --command cabal run hledger-ukcgt -- --commodity GOOG --account assets:broker
-```
+### Using Nix
+
+The provided `flake.nix` defines a complete development environment.
+
+#### With `direnv` (Recommended)
+
+If you have `nix` and `direnv` installed (specifically, [nix-direnv](https://github.com/nix-community/nix-direnv) for seamless Nix integration), run `direnv allow` in the project root. This will automatically load the development environment whenever you enter the directory. You can then use the standard Cabal commands as shown above.
+
+#### With `nix` commands
+
+If you prefer to use `nix` commands directly:
+
+- **Build**: `nix build`
+- **Test**: `nix develop --command cabal test`
+- **Run**: The `--file` option is optional. If not provided, the application will look for the journal file in the `LEDGER_FILE` environment variable or at `~/.hledger.journal`.
+  ```shell
+  # With all options
+  nix run . -- --file your.journal --commodity GOOG --account assets:broker
+
+  # Relying on default journal file location
+  nix run . -- --commodity GOOG --account assets:broker
+  ```
