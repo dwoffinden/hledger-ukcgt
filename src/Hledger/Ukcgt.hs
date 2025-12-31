@@ -41,7 +41,7 @@ import Hledger.Data.Valuation (PriceOracle, journalPriceOracle)
 import Hledger.Query (Query (Acct), matchesAccount)
 import Hledger.Read (readJournalFile)
 import Hledger.Read.InputOptions (definputopts)
-import Hledger.Utils.Regex (Regexp, toRegexCI)
+import Hledger.Utils.Regex (Regexp, toRegexCI, toRegexCI')
 import Options.Applicative
   ( Parser,
     ReadM,
@@ -71,18 +71,25 @@ import Text.Printf (PrintfArg (..), formatRealFloat, printf)
 regexpReader :: ReadM Regexp
 regexpReader = eitherReader $ toRegexCI . T.pack
 
+-- Default account regex
+defaultAccountRegex :: Regexp
+defaultAccountRegex = toRegexCI' "^assets"
+
 -- Default fees regex
 defaultFeesRegex :: Regexp
-defaultFeesRegex = case toRegexCI "^expenses" of
-  Left err -> error $ "Invalid default fees regex: " ++ err
-  Right r -> r
+defaultFeesRegex = toRegexCI' "^expenses:fees"
+
+-- Default stamp duty regex
+defaultStampDutyRegex :: Regexp
+defaultStampDutyRegex = toRegexCI' "^expenses:taxes"
 
 -- 1. Configuration & CLI
 data Options = Options
   { journalFile :: Maybe String,
     commodity :: Text,
     accountRegex :: Regexp,
-    feesAcctRegex :: Regexp
+    feesAcctRegex :: Regexp,
+    stampDutyAcctRegex :: Regexp
   }
 
 opts :: Parser Options
@@ -90,8 +97,9 @@ opts =
   Options
     <$> optional (strOption (long "file" <> short 'f' <> help "Path to hledger journal (optional, defaults to LEDGER_FILE or ~/.hledger.journal)"))
     <*> (T.pack <$> strOption (long "commodity" <> short 'c' <> help "Commodity symbol (e.g. GOOG)"))
-    <*> option regexpReader (long "account" <> short 'a' <> help "Account regex (e.g. assets:broker)" <> metavar "ACCOUNT_REGEX")
+    <*> option regexpReader (long "account" <> short 'a' <> help "Account regex for asset" <> value defaultAccountRegex <> showDefault <> metavar "ACCOUNT_REGEX")
     <*> option regexpReader (long "fees" <> help "Regex for fees accounts" <> value defaultFeesRegex <> showDefault <> metavar "FEES_REGEX")
+    <*> option regexpReader (long "stamp-duty" <> help "Regex for stamp duty accounts" <> value defaultStampDutyRegex <> showDefault <> metavar "STAMP_DUTY_REGEX")
 
 -- 2. Data Structure for Calculator
 -- https://cgtcalculator.com/instructions.htm
@@ -103,6 +111,7 @@ data CgtRow
         trQty :: Quantity,
         trPrice :: Quantity,
         trExpenses :: Quantity,
+        trTax :: Quantity,
         trNotes :: Text
       }
   | RestructuringRow
@@ -129,7 +138,7 @@ rowToLine (TradeRow {..}) =
       trQty
       trPrice
       trExpenses
-      (0.0 :: Double) -- Tax, hardcoded to 0.0 for now
+      trTax
 rowToLine (RestructuringRow {..}) =
   let factor = if rrOldQty > 0 then rrNewQty / rrOldQty else 0
    in T.pack $
@@ -171,14 +180,14 @@ runApp outputFn Options {..} = do
       relevantTxns :: [Transaction]
       relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns journal
   -- Process with running balance
-  let (_, rows) = foldl (processTxn oracle commText accountRegex feesAcctRegex) (0, []) relevantTxns
+  let (_, rows) = foldl (processTxn oracle commText accountRegex feesAcctRegex stampDutyAcctRegex) (0, []) relevantTxns
   -- Output
   outputFn "Type,Date,Company,Shares,Price,Charges,Tax"
   mapM_ (outputFn . rowToLine) (reverse rows)
 
 -- 4. Transaction Processor
-processTxn :: PriceOracle -> Text -> Regexp -> Regexp -> (Quantity, [CgtRow]) -> Transaction -> (Quantity, [CgtRow])
-processTxn oracle targetComm targetAcctRegex feesAcctRegex (currentBal, rows) t =
+processTxn :: PriceOracle -> Text -> Regexp -> Regexp -> Regexp -> (Quantity, [CgtRow]) -> Transaction -> (Quantity, [CgtRow])
+processTxn oracle targetComm targetAcctRegex feesAcctRegex stampDutyAcctRegex (currentBal, rows) t =
   let targetAcct = Acct targetAcctRegex
       -- A. Identify the Asset Posting (The Share Change)
       assetPostings :: [Posting]
@@ -204,6 +213,10 @@ processTxn oracle targetComm targetAcctRegex feesAcctRegex (currentBal, rows) t 
       feePostings = filter (matchesAccount (Acct feesAcctRegex) . paccount) (tpostings t)
       totalFees :: Quantity
       totalFees = abs $ sum $ map (sum . map aquantity . amountsRaw . pamount) feePostings
+      -- Identify stamp duty
+      stampDutyPostings = filter (matchesAccount (Acct stampDutyAcctRegex) . paccount) (tpostings t)
+      totalStampDuty :: Quantity
+      totalStampDuty = abs $ sum $ map (sum . map aquantity . amountsRaw . pamount) stampDutyPostings
       -- Heuristics for Event Type
       isEquity = any (\p -> "equity" `T.isInfixOf` paccount p) (tpostings t)
       isSplit =
@@ -219,16 +232,17 @@ processTxn oracle targetComm targetAcctRegex feesAcctRegex (currentBal, rows) t 
         | isSplit = Just $ RestructuringRow (tdate t) targetComm currentBal newBal
         -- 2. Spin-off / Grant (Positive Change, No Cash Cost)
         | netChange > 0 && realCost < 0.01 && isEquity =
-            Just $ TradeRow (tdate t) "Buy" targetComm netChange mktPrice totalFees "Spin-off/Grant (Mkt Val Est)"
+            Just $ TradeRow (tdate t) "Buy" targetComm netChange mktPrice totalFees totalStampDuty "Spin-off/Grant (Mkt Val Est)"
         -- 3. Standard Buy (Positive Change, Paid Cash)
         | netChange > 0 =
-            let price = if netChange /= 0 then realCost / netChange else 0
-             in Just $ TradeRow (tdate t) "Buy" targetComm netChange price totalFees (tdescription t)
+            let adjustedCost = realCost - totalFees - totalStampDuty
+                price = if netChange /= 0 then adjustedCost / netChange else 0
+             in Just $ TradeRow (tdate t) "Buy" targetComm netChange price totalFees totalStampDuty (tdescription t)
         -- 4. Standard Sell (Negative Change)
         | netChange < 0 =
-            let proceeds = if realCost > 0 then realCost else estValue
-                price = if netChange /= 0 then proceeds / abs netChange else 0
-             in Just $ TradeRow (tdate t) "Sell" targetComm (abs netChange) price totalFees (tdescription t)
+            let adjustedProceeds = realCost + totalFees + totalStampDuty
+                price = if netChange /= 0 then adjustedProceeds / abs netChange else 0
+             in Just $ TradeRow (tdate t) "Sell" targetComm (abs netChange) price totalFees totalStampDuty (tdescription t)
         -- 5. Fallback (ignore)
         | otherwise = Nothing
    in if null assetPostings
