@@ -1,3 +1,4 @@
+{-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
 
@@ -12,6 +13,7 @@ module Hledger.Ukcgt
 where
 
 import Control.Monad.Trans.Except (runExceptT)
+import Data.Decimal (Decimal)
 import Data.List (sortBy)
 import Data.Text (Text)
 import qualified Data.Text as T (isInfixOf, pack, toUpper, unpack)
@@ -63,7 +65,7 @@ import System.Directory (doesFileExist, getHomeDirectory)
 import System.Environment (lookupEnv)
 import System.Exit (die)
 import System.FilePath ((</>))
-import Text.Printf (printf)
+import Text.Printf (PrintfArg (..), formatRealFloat, printf)
 
 -- Custom ReadM for Regexp from String
 regexpReader :: ReadM Regexp
@@ -98,17 +100,22 @@ data CgtRow
       { trDate :: Day,
         trType :: Text,
         trCommodity :: Text,
-        trQty :: Double,
-        trPrice :: Double,
-        trExpenses :: Double,
+        trQty :: Quantity,
+        trPrice :: Quantity,
+        trExpenses :: Quantity,
         trNotes :: Text
       }
   | RestructuringRow
       { rrDate :: Day,
         rrCommodity :: Text,
-        rrOldQty :: Double,
-        rrNewQty :: Double
+        rrOldQty :: Quantity,
+        rrNewQty :: Quantity
       }
+
+-- Allow using Quantity/Decimal in printf.
+-- TODO: can we do this without losing any precision?
+instance PrintfArg Quantity where
+  formatArg d = formatRealFloat (realToFrac d :: Double)
 
 -- Format the CgtRow into the required string format
 rowToLine :: CgtRow -> Text
@@ -170,7 +177,7 @@ runApp outputFn Options {..} = do
   mapM_ (outputFn . rowToLine) (reverse rows)
 
 -- 4. Transaction Processor
-processTxn :: PriceOracle -> Text -> Regexp -> Regexp -> (Double, [CgtRow]) -> Transaction -> (Double, [CgtRow])
+processTxn :: PriceOracle -> Text -> Regexp -> Regexp -> (Quantity, [CgtRow]) -> Transaction -> (Quantity, [CgtRow])
 processTxn oracle targetComm targetAcctRegex feesAcctRegex (currentBal, rows) t =
   let targetAcct = Acct targetAcctRegex
       -- A. Identify the Asset Posting (The Share Change)
@@ -182,25 +189,21 @@ processTxn oracle targetComm targetAcctRegex feesAcctRegex (currentBal, rows) t 
                 && any ((== targetComm) . acommodity) (amountsRaw $ pamount p)
           )
           (tpostings t)
-      qToDouble :: Quantity -> Double
-      qToDouble = fromRational . toRational
       netChange :: Quantity
       netChange = sum $ map (sum . map aquantity . filter ((== targetComm) . acommodity) . amountsRaw . pamount) assetPostings
-      netChangeD :: Double
-      netChangeD = qToDouble netChange
-      newBal = currentBal + netChangeD
+      newBal = currentBal + netChange
       -- B. Identify the "Funding" Posting (Cash or Equity)
       isCashAccount p = any (`T.isInfixOf` paccount p) ["cash", "bank", "liabilities"]
       cashPostings = [p | p <- filter isCashAccount (tpostings t), p `notElem` assetPostings]
       -- Calculate "Real" Cost (Cash movement)
       totalCashValue :: Quantity
       totalCashValue = sum $ map (sum . map aquantity . amountsRaw . pamount) cashPostings
-      realCost = abs $ qToDouble totalCashValue
+      realCost :: Quantity
+      realCost = abs totalCashValue
       -- Identify fees
       feePostings = filter (matchesAccount (Acct feesAcctRegex) . paccount) (tpostings t)
       totalFees :: Quantity
-      totalFees = sum $ map (sum . map aquantity . amountsRaw . pamount) feePostings
-      totalFeesD = abs $ qToDouble totalFees
+      totalFees = abs $ sum $ map (sum . map aquantity . amountsRaw . pamount) feePostings
       -- Heuristics for Event Type
       isEquity = any (\p -> "equity" `T.isInfixOf` paccount p) (tpostings t)
       isSplit =
@@ -209,23 +212,23 @@ processTxn oracle targetComm targetAcctRegex feesAcctRegex (currentBal, rows) t 
           Right r -> any (matchesAccount (Acct r) . paccount) (tpostings t)
       -- C. Market Price Lookup (Fallback if no Cash Cost)
       mktPrice = getMarketValue oracle (tdate t) targetComm
-      estValue = abs netChangeD * mktPrice
+      estValue = abs netChange * mktPrice
       -- D. Create the new row based on transaction type
       maybeNewRow
         -- 1. Split / Consolidation (Quantity changes, no value change)
         | isSplit = Just $ RestructuringRow (tdate t) targetComm currentBal newBal
         -- 2. Spin-off / Grant (Positive Change, No Cash Cost)
-        | netChangeD > 0 && realCost < 0.01 && isEquity =
-            Just $ TradeRow (tdate t) "Buy" targetComm netChangeD mktPrice totalFeesD "Spin-off/Grant (Mkt Val Est)"
+        | netChange > 0 && realCost < 0.01 && isEquity =
+            Just $ TradeRow (tdate t) "Buy" targetComm netChange mktPrice totalFees "Spin-off/Grant (Mkt Val Est)"
         -- 3. Standard Buy (Positive Change, Paid Cash)
-        | netChangeD > 0 =
-            let price = if netChangeD /= 0 then realCost / netChangeD else 0
-             in Just $ TradeRow (tdate t) "Buy" targetComm netChangeD price totalFeesD (tdescription t)
+        | netChange > 0 =
+            let price = if netChange /= 0 then realCost / netChange else 0
+             in Just $ TradeRow (tdate t) "Buy" targetComm netChange price totalFees (tdescription t)
         -- 4. Standard Sell (Negative Change)
-        | netChangeD < 0 =
+        | netChange < 0 =
             let proceeds = if realCost > 0 then realCost else estValue
-                price = if netChangeD /= 0 then proceeds / abs netChangeD else 0
-             in Just $ TradeRow (tdate t) "Sell" targetComm (abs netChangeD) price totalFeesD (tdescription t)
+                price = if netChange /= 0 then proceeds / abs netChange else 0
+             in Just $ TradeRow (tdate t) "Sell" targetComm (abs netChange) price totalFees (tdescription t)
         -- 5. Fallback (ignore)
         | otherwise = Nothing
    in if null assetPostings
@@ -234,9 +237,7 @@ processTxn oracle targetComm targetAcctRegex feesAcctRegex (currentBal, rows) t 
           Just newRow -> (newBal, newRow : rows)
           Nothing -> (currentBal, rows)
 
--- Helper: Get Price from Oracle
-getMarketValue :: PriceOracle -> Day -> Text -> Double
+-- Get Price from Oracle, or 0
+getMarketValue :: PriceOracle -> Day -> Text -> Quantity
 getMarketValue oracle date comm =
-  case oracle (date, comm, Nothing) of
-    Nothing -> 0.0
-    Just (_, rate) -> fromRational . toRational $ rate
+  maybe 0 snd (oracle (date, comm, Nothing))

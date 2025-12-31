@@ -16,6 +16,7 @@ import Hledger.Data.Transaction (nulltransaction)
 import Hledger.Data.Types
   ( Amount (acommodity, aquantity),
     Posting (paccount, pamount, ptransaction),
+    Quantity,
     Transaction (tdate, tdescription, tpostings),
   )
 import Hledger.Data.Valuation (PriceOracle, journalPriceOracle)
