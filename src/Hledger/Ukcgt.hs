@@ -41,9 +41,10 @@ import Hledger.Data.Valuation (PriceOracle, journalPriceOracle)
 import Hledger.Query (Query (Acct), matchesAccount)
 import Hledger.Read (readJournalFile)
 import Hledger.Read.InputOptions (definputopts)
-import Hledger.Utils.Regex (Regexp, toRegexCI, toRegexCI')
+import Hledger.Utils.Regex (Regexp, reString, toRegexCI, toRegexCI')
 import Options.Applicative
-  ( Parser,
+  ( Mod,
+    Parser,
     ReadM,
     eitherReader,
     execParser,
@@ -57,6 +58,7 @@ import Options.Applicative
     optional,
     short,
     showDefault,
+    showDefaultWith,
     strOption,
     value,
     (<**>),
@@ -92,14 +94,17 @@ data Options = Options
     stampDutyAcctRegex :: Regexp
   }
 
+showRegexDefault :: Mod f Regexp
+showRegexDefault = showDefaultWith (T.unpack . reString)
+
 opts :: Parser Options
 opts =
   Options
     <$> optional (strOption (long "file" <> short 'f' <> help "Path to hledger journal (optional, defaults to LEDGER_FILE or ~/.hledger.journal)"))
     <*> (T.pack <$> strOption (long "commodity" <> short 'c' <> help "Commodity symbol (e.g. GOOG)"))
-    <*> option regexpReader (long "account" <> short 'a' <> help "Account regex for asset" <> value defaultAccountRegex <> showDefault <> metavar "ACCOUNT_REGEX")
-    <*> option regexpReader (long "fees" <> help "Regex for fees accounts" <> value defaultFeesRegex <> showDefault <> metavar "FEES_REGEX")
-    <*> option regexpReader (long "stamp-duty" <> help "Regex for stamp duty accounts" <> value defaultStampDutyRegex <> showDefault <> metavar "STAMP_DUTY_REGEX")
+    <*> option regexpReader (long "account" <> short 'a' <> help "Account regex for asset" <> value defaultAccountRegex <> showRegexDefault <> metavar "ACCOUNT_REGEX")
+    <*> option regexpReader (long "fees" <> help "Regex for fees accounts" <> value defaultFeesRegex <> showRegexDefault <> metavar "FEES_REGEX")
+    <*> option regexpReader (long "stamp-duty" <> help "Regex for stamp duty accounts" <> value defaultStampDutyRegex <> showRegexDefault <> metavar "STAMP_DUTY_REGEX")
 
 -- 2. Data Structure for Calculator
 -- https://cgtcalculator.com/instructions.htm
