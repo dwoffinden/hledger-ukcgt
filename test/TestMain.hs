@@ -27,7 +27,7 @@ import System.Directory (createDirectoryIfMissing, getCurrentDirectory, removeDi
 import System.Environment (lookupEnv, setEnv, unsetEnv)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, defaultMain, testGroup)
-import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
+import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase)
 
 -- Helper to mock output for runApp
 withMockedOutput :: ((Text -> IO ()) -> IO a) -> IO (IORef [Text], a)
@@ -36,6 +36,13 @@ withMockedOutput action = do
   let mockPutStrLn text = modifyIORef ref (\ls -> ls ++ [text])
   result <- action mockPutStrLn
   return (ref, result)
+
+-- Helper for approximate equality assertions
+assertApproxEqual :: (Show a, Ord a, Num a) => String -> a -> a -> a -> Assertion
+assertApproxEqual msg expected actual delta =
+  assertBool
+    (msg ++ ": expected " ++ show expected ++ ", got " ++ show actual)
+    (abs (expected - actual) < delta)
 
 -- Helper function to make an Amount
 a :: Text -> Double -> Amount
@@ -116,7 +123,7 @@ testBuyTransaction = testCase "Correctly identifies a Buy and creates a TradeRow
     [TradeRow {..}] -> do
       assertEqual "Transaction type is Buy" "Buy" trType
       assertEqual "Quantity is correct" 10.0 trQty
-      assertBool "Unit price is correct (10.0)" (abs (10.0 - trPrice) < 0.0001)
+      assertApproxEqual "Unit price is correct (10.0)" 10.0 trPrice 0.0001
       assertEqual "Total fees are correct" 5.0 trExpenses
       assertEqual "Total tax is correct" 0 trTax -- No explicit tax in buyTxn
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
@@ -140,7 +147,7 @@ testSellTransaction = testCase "Correctly identifies a Sell and creates a TradeR
     [TradeRow {..}] -> do
       assertEqual "Transaction type is Sell" "Sell" trType
       assertEqual "Quantity sold is 5.0" 5.0 trQty
-      assertBool "Unit price is correct (15.00)" (abs (15.00 - trPrice) < 0.0001)
+      assertApproxEqual "Unit price is correct (15.00)" 15.00 trPrice 0.0001
       assertEqual "Total fees are correct" 0.0 trExpenses -- No fees in this transaction
       assertEqual "Total tax is correct" 0 trTax -- No explicit tax in sellTxn
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
@@ -185,7 +192,7 @@ testStampDutyTransaction = testCase "Correctly identifies a Buy with Stamp Duty"
     [TradeRow {..}] -> do
       assertEqual "Transaction type is Buy" "Buy" trType
       assertEqual "Quantity is correct" 10.0 trQty
-      assertBool "Unit price is correct (10.0)" (abs (10.0 - trPrice) < 0.0001) -- (105.25 - 5.0 - 0.25) / 10.0 = 10.0
+      assertApproxEqual "Unit price is correct (10.0)" 10.0 trPrice 0.0001
       assertEqual "Total fees are correct" 5.0 trExpenses
       assertEqual "Total tax is correct" 0.25 trTax -- Explicit tax from transaction
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
