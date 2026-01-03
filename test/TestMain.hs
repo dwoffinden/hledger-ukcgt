@@ -271,26 +271,22 @@ testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal an
 
 testSplitTransactionOutput :: TestTree
 testSplitTransactionOutput = testCase "Correctly formats a Split transaction for output" $ do
-  let opts =
-        Lib.Options
-          { Lib.journalFile = Nothing,
-            Lib.commodity = "GOOG",
-            Lib.accountRegex = toRegexCI' "assets:broker:GOOG",
-            Lib.feesAcctRegex = toRegexCI' "^expenses:fees",
-            Lib.stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
-          }
+  let commodity = "GOOG"
+      accountRegex = toRegexCI' "assets:broker:GOOG"
+      feesAcctRegex = toRegexCI' "^expenses:fees"
+      stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
+
   let emptyJournal = nulljournal
   let oracle = journalPriceOracle False emptyJournal
   let initialBal = 100.0
   -- Manually process the transaction
-  let (_, rows) = Lib.processTxn oracle (Lib.commodity opts) (Lib.accountRegex opts) (Lib.feesAcctRegex opts) (Lib.stampDutyAcctRegex opts) (initialBal, []) splitTxn
+  let (_, rows) = Lib.processTxn oracle commodity accountRegex feesAcctRegex stampDutyAcctRegex (initialBal, []) splitTxn
 
-  let output = case rows of
-        [row] -> Lib.rowToLine row
-        _ -> ""
-      -- Expected factor = new/old = 110/100 = 1.1
-      expectedOutput = "R,01/03/2023,GOOG,1.100000"
-
+  output <- case rows of
+    [row] -> return $ Lib.rowToLine row
+    _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
+  -- Expected factor = new/old = 110/100 = 1.1
+  let expectedOutput = "R,01/03/2023,GOOG,1.100000"
   assertEqual "Split transaction output format is correct" expectedOutput output
 
 withHomeDirectory :: FilePath -> IO () -> IO ()
