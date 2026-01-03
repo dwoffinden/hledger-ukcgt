@@ -23,9 +23,9 @@ import Hledger.Data.Valuation (PriceOracle, journalPriceOracle)
 import Hledger.Ukcgt (CgtRow (..))
 import qualified Hledger.Ukcgt as Lib
 import Hledger.Utils.Regex (Regexp, toRegexCI')
-import System.Directory (createDirectoryIfMissing, getCurrentDirectory, removeDirectoryRecursive)
 import System.Environment (lookupEnv, setEnv, unsetEnv)
 import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, defaultMain, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase)
 
@@ -199,7 +199,7 @@ testStampDutyTransaction = testCase "Correctly identifies a Buy with Stamp Duty"
 
 testLedgerFileEnvVar :: TestTree
 testLedgerFileEnvVar = testCase "Finds journal file from LEDGER_FILE env var and formats Buy correctly" $
-  inTempDirectory "test-env-var" $ \tmpDir -> do
+  withSystemTempDirectory "test-env-var" $ \tmpDir -> do
     let journalPath = tmpDir </> "test.journal"
         journalContent =
           T.unlines
@@ -234,40 +234,40 @@ testLedgerFileEnvVar = testCase "Finds journal file from LEDGER_FILE env var and
 
 testDefaultJournalFile :: TestTree
 testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal and formats Sell correctly" $
-  inTempDirectory "test-default-journal" $ \tmpDir -> do
-    -- Note: inTempDirectory sets HOME to tmpDir
-    let journalPath = tmpDir </> ".hledger.journal"
-        journalContent =
-          T.unlines
-            [ "2025-02-20 sell msft",
-              "  assets:broker:msft  -10 MSFT @ $200",
-              "  expenses:fees        $2.00",
-              "  assets:cash         $1998.00"
-            ]
-    TIO.writeFile journalPath journalContent
-    -- Make sure LEDGER_FILE is not set, so it falls back to the default path
-    unsetEnv "LEDGER_FILE"
+  withSystemTempDirectory "test-default-journal" $ \tmpDir -> do
+    withHomeDirectory tmpDir $ do
+      let journalPath = tmpDir </> ".hledger.journal"
+          journalContent =
+            T.unlines
+              [ "2025-02-20 sell msft",
+                "  assets:broker:msft  -10 MSFT @ $200",
+                "  expenses:fees        $2.00",
+                "  assets:cash         $1998.00"
+              ]
+      TIO.writeFile journalPath journalContent
+      -- Make sure LEDGER_FILE is not set, so it falls back to the default path
+      unsetEnv "LEDGER_FILE"
 
-    let accountRegex = toRegexCI' "assets:broker:msft"
-    let feesAcctRegex = toRegexCI' "^expenses:fees"
-    let stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
-    let opts =
-          Lib.Options
-            { Lib.journalFile = Nothing,
-              Lib.commodity = "MSFT",
-              Lib.accountRegex = accountRegex,
-              Lib.feesAcctRegex = feesAcctRegex,
-              Lib.stampDutyAcctRegex = stampDutyAcctRegex
-            }
-    (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
-    output <- readIORef outputRef
+      let accountRegex = toRegexCI' "assets:broker:msft"
+      let feesAcctRegex = toRegexCI' "^expenses:fees"
+      let stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
+      let opts =
+            Lib.Options
+              { Lib.journalFile = Nothing,
+                Lib.commodity = "MSFT",
+                Lib.accountRegex = accountRegex,
+                Lib.feesAcctRegex = feesAcctRegex,
+                Lib.stampDutyAcctRegex = stampDutyAcctRegex
+              }
+      (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+      output <- readIORef outputRef
 
-    let expectedOutput =
-          T.unlines
-            [ "Type,Date,Company,Shares,Price,Charges,Tax",
-              "SELL,20/02/2025,MSFT,10.0000,200.0000,2.0000,0.0000"
-            ]
-    assertEqual "Output should match expected cgtcalculator CSV format for a Sell" expectedOutput (T.unlines output)
+      let expectedOutput =
+            T.unlines
+              [ "Type,Date,Company,Shares,Price,Charges,Tax",
+                "SELL,20/02/2025,MSFT,10.0000,200.0000,2.0000,0.0000"
+              ]
+      assertEqual "Output should match expected cgtcalculator CSV format for a Sell" expectedOutput (T.unlines output)
 
 testSplitTransactionOutput :: TestTree
 testSplitTransactionOutput = testCase "Correctly formats a Split transaction for output" $ do
@@ -293,16 +293,11 @@ testSplitTransactionOutput = testCase "Correctly formats a Split transaction for
 
   assertEqual "Split transaction output format is correct" expectedOutput output
 
-inTempDirectory :: FilePath -> (FilePath -> IO ()) -> IO ()
-inTempDirectory name action = do
-  currentDir <- getCurrentDirectory
-  let tmpDir = currentDir </> name
-  createDirectoryIfMissing True tmpDir
+withHomeDirectory :: FilePath -> IO () -> IO ()
+withHomeDirectory tmpDir action = do
   oldHome <- lookupEnv "HOME"
-  setEnv "HOME" tmpDir -- Temporarily set HOME to the temp directory
-  action tmpDir `finally` do
-    removeDirectoryRecursive tmpDir
-    maybe (return ()) (setEnv "HOME") oldHome
+  setEnv "HOME" tmpDir
+  action `finally` maybe (return ()) (setEnv "HOME") oldHome
 
 main :: IO ()
 main = defaultMain tests

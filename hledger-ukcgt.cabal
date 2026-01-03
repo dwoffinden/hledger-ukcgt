@@ -43,6 +43,7 @@ test-suite hledger-ukcgt-test
     silently,
     tasty,
     tasty-hunit,
+    temporary,
     text,
     time,
 
