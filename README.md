@@ -94,24 +94,64 @@ number of shares without any cash movement, using an `equity:splits` account.
 
 **Split (e.g., 2-for-1)**
 
-If you hold 100 shares and a 2-for-1 split occurs, you receive another 100
-shares.
+Here's how to record a 2-for-1 split when you already hold 100 shares.
 
 ```journal
+2023-01-10 buy 100 shares
+  assets:broker  100 GSK @ £100 =* 100 GSK
+  assets:cash
+
+; A 2-for-1 split occurs, granting another 100 shares.
 2023-03-01 2-for-1 Split
-  assets:broker:GOOG   100 GOOG
-  equity:splits        -100 GOOG
+  assets:broker   100 GSK =* 200 GSK
+  equity:splits
 ```
 
 **Consolidation (e.g., 1-for-10)**
 
-If you hold 100 shares and a 1-for-10 consolidation occurs, your holding becomes
-10 shares.
+Here's how to record a 1-for-10 reverse split when you hold 100 shares.
 
 ```journal
+2023-01-10 buy 100 shares
+  assets:broker  100 TSCO @ £100 =* 100 TSCO
+  assets:cash
+
+; A 1-for-10 consolidation occurs, reducing the holding by 90 shares.
 2023-03-01 1-for-10 Consolidation
-  assets:broker:GOOG   -90 GOOG
-  equity:splits        90 GOOG
+  assets:broker  -90 TSCO =* 10 TSCO
+  equity:splits
+```
+
+#### Foreign Currency Transactions
+
+If you sell an asset for a currency other than your target currency (e.g.,
+selling a US stock for USD), you must provide a price directive (`P`) to specify
+the exchange rate on the day of the transaction.
+
+```journal
+; Use a P directive to declare the market price of a commodity on a given day.
+; Here, on Sep 25 2025, 1 US Dollar is worth 0.80 British Pounds.
+P 2025-09-25 $ £0.80
+
+; Now, record a sale where the proceeds are in dollars.
+; The tool will use the price directive to convert the proceeds to the target currency.
+2025-09-25 Sell GOOG in USD
+  assets:broker:GOOG     -10 GOOG @ $100
+  assets:broker:cash  $1,000
+```
+
+##### GBX
+
+If your stocks are denominated in "penny sterling" (GBX), you can tell hledger
+how to do the conversions in your journal:
+
+```journal
+commodity 1,000. GBX
+P 1971-02-15 GBX £0.01
+
+2023-02-20 sell
+  assets:broker  -10 ARM @ 200 GBX
+  assets:cash    £20
 ```
 
 ## Development
