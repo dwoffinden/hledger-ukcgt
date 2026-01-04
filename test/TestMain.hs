@@ -121,13 +121,11 @@ testBuyTransaction = testCase "Correctly identifies a Buy and creates a TradeRow
   let journal = addTransaction buyTxn nulljournal
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
-      acctStr = "assets:broker"
-      feesStr = "^expenses:fees"
-      sdStr = "^expenses:taxes"
       initialBal = 0 -- Start with 0 shares
-  let accountRegex = toRegexCI' acctStr
-  let feesAcctRegex = toRegexCI' feesStr
-  let stampDutyAcctRegex = toRegexCI' sdStr
+      accountRegex = toRegexCI' "assets:broker"
+      feesAcctRegex = toRegexCI' "^expenses:fees"
+      stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
+
   let (finalBal, rows) = Lib.processTxn oracle comm "£" accountRegex feesAcctRegex stampDutyAcctRegex (initialBal, []) buyTxn
 
   assertEqual "Final balance should be 10.0" 10.0 finalBal
@@ -146,13 +144,11 @@ testSellTransaction = testCase "Correctly identifies a Sell and creates a TradeR
   let journal = addTransaction sellTxn nulljournal
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
-      acctStr = "assets:broker"
-      feesStr = "^expenses:fees"
-      sdStr = "^expenses:taxes"
       initialBal = 10.0 -- Start with 10 shares
-  let accountRegex = toRegexCI' acctStr
-  let feesAcctRegex = toRegexCI' feesStr
-  let stampDutyAcctRegex = toRegexCI' sdStr
+      accountRegex = toRegexCI' "assets:broker"
+      feesAcctRegex = toRegexCI' "^expenses:fees"
+      stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
+
   let (finalBal, rows) = Lib.processTxn oracle comm "£" accountRegex feesAcctRegex stampDutyAcctRegex (initialBal, []) sellTxn
 
   assertEqual "Final balance should be 5.0" 5.0 finalBal
@@ -170,13 +166,10 @@ testSplitTransaction = testCase "Correctly identifies a Split and creates a Rest
   let journal = addTransaction splitTxn nulljournal
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
-      acctStr = "assets:broker"
-      feesStr = "^expenses:fees"
-      sdStr = "^expenses:taxes"
       initialBal = 100.0 -- 100 shares before split
-      accountRegex = toRegexCI' acctStr
-      feesAcctRegex = toRegexCI' feesStr
-      stampDutyAcctRegex = toRegexCI' sdStr
+      accountRegex = toRegexCI' "assets:broker"
+      feesAcctRegex = toRegexCI' "^expenses:fees"
+      stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
 
   let (finalBal, rows) = Lib.processTxn oracle comm "£" accountRegex feesAcctRegex stampDutyAcctRegex (initialBal, []) splitTxn
 
@@ -192,13 +185,10 @@ testStampDutyTransaction = testCase "Correctly identifies a Buy with Stamp Duty"
   let journal = addTransaction stampDutyTxn nulljournal
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
-      acctStr = "assets:broker"
-      feesStr = "^expenses:fees"
-      sdStr = "^expenses:taxes"
       initialBal = 0 -- Start with 0 shares
-      accountRegex = toRegexCI' acctStr
-      feesAcctRegex = toRegexCI' feesStr
-      stampDutyAcctRegex = toRegexCI' sdStr
+      accountRegex = toRegexCI' "assets:broker"
+      feesAcctRegex = toRegexCI' "^expenses:fees"
+      stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
 
   let (finalBal, rows) = Lib.processTxn oracle comm "£" accountRegex feesAcctRegex stampDutyAcctRegex (initialBal, []) stampDutyTxn
 
@@ -225,17 +215,14 @@ testLedgerFileEnvVar = testCase "Finds journal file from LEDGER_FILE env var and
             ]
     TIO.writeFile journalPath journalContent
     setEnv "LEDGER_FILE" journalPath
-    let accountRegex = toRegexCI' "assets:broker:goog"
-        feesAcctRegex = toRegexCI' "^expenses:fees"
-        stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
-        opts =
+    let opts =
           Lib.Options
             { Lib.journalFile = Nothing,
               Lib.commodity = "GOOG",
               Lib.targetCurrency = "£",
-              Lib.accountRegex = accountRegex,
-              Lib.feesAcctRegex = feesAcctRegex,
-              Lib.stampDutyAcctRegex = stampDutyAcctRegex
+              Lib.accountRegex = toRegexCI' "assets:broker:goog",
+              Lib.feesAcctRegex = toRegexCI' "^expenses:fees",
+              Lib.stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
             }
 
     (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -264,17 +251,14 @@ testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal an
       TIO.writeFile journalPath journalContent
       -- Make sure LEDGER_FILE is not set, so it falls back to the default path
       unsetEnv "LEDGER_FILE"
-      let accountRegex = toRegexCI' "assets:broker:msft"
-          feesAcctRegex = toRegexCI' "^expenses:fees"
-          stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
-          opts =
+      let opts =
             Lib.Options
               { Lib.journalFile = Nothing,
                 Lib.commodity = "MSFT",
                 Lib.targetCurrency = "£",
-                Lib.accountRegex = accountRegex,
-                Lib.feesAcctRegex = feesAcctRegex,
-                Lib.stampDutyAcctRegex = stampDutyAcctRegex
+                Lib.accountRegex = toRegexCI' "assets:broker:msft",
+                Lib.feesAcctRegex = toRegexCI' "^expenses:fees",
+                Lib.stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
               }
 
       (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -324,13 +308,11 @@ testFxTransaction = testCase "Correctly converts currency for a sale" $ do
           }
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
-      acctStr = "assets:broker"
-      feesStr = "^expenses:fees"
-      sdStr = "^expenses:taxes"
       initialBal = 10.0 -- Assume 10 shares initially for a sell
-      accountRegex = toRegexCI' acctStr
-      feesAcctRegex = toRegexCI' feesStr
-      stampDutyAcctRegex = toRegexCI' sdStr
+      accountRegex = toRegexCI' "assets:broker"
+      feesAcctRegex = toRegexCI' "^expenses:fees"
+      stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
+
   let (finalBal, rows) = Lib.processTxn oracle comm "£" accountRegex feesAcctRegex stampDutyAcctRegex (initialBal, []) fxTxn
 
   assertEqual "Final balance should be 0.0" 0.0 finalBal
