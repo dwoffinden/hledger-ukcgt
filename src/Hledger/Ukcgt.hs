@@ -9,6 +9,9 @@ module Hledger.Ukcgt
     CgtRow (..),
     Options (..),
     rowToLine,
+    defaultAccountRegex,
+    defaultFeesRegex,
+    defaultStampDutyRegex,
   )
 where
 
