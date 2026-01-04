@@ -109,6 +109,7 @@ opts =
           ( long "file"
               <> short 'f'
               <> help "Path to hledger journal (optional, defaults to LEDGER_FILE or ~/.hledger.journal)"
+              <> metavar "JOURNAL_FILE"
           )
       )
     <*> ( T.pack
@@ -116,13 +117,15 @@ opts =
               ( long "commodity"
                   <> short 'c'
                   <> help "Commodity symbol (e.g. GOOG)"
+                  <> metavar "SYMBOL"
               )
         )
     <*> ( T.pack
             <$> strOption
               ( long "target-currency"
-                  <> help "Target currency for all calculations (default: £)"
+                  <> help "Target currency for all calculations (e.g. GBP, default: £)"
                   <> value "£"
+                  <> metavar "SYMBOL"
               )
         )
     <*> option
@@ -148,7 +151,7 @@ opts =
           <> help "Regex for stamp duty accounts"
           <> value defaultStampDutyRegex
           <> showRegexDefault
-          <> metavar "STAMP_DUTY_REGEX"
+          <> metavar "TAX_REGEX"
       )
 
 -- 2. Data Structure for Calculator
