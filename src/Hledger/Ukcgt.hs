@@ -89,6 +89,7 @@ defaultStampDutyRegex = toRegexCI' "^expenses:taxes"
 data Options = Options
   { journalFile :: Maybe String,
     commodity :: Text,
+    targetCurrency :: Text,
     accountRegex :: Regexp,
     feesAcctRegex :: Regexp,
     stampDutyAcctRegex :: Regexp
@@ -112,6 +113,13 @@ opts =
               ( long "commodity"
                   <> short 'c'
                   <> help "Commodity symbol (e.g. GOOG)"
+              )
+        )
+    <*> ( T.pack
+            <$> strOption
+              ( long "target-currency"
+                  <> help "Target currency for all calculations (default: £)"
+                  <> value "£"
               )
         )
     <*> option
@@ -213,20 +221,15 @@ runApp outputFn Options {..} = do
   journal <- either (die . show) return jRes
   -- Build Price Oracle (Process P directives)
   let oracle = journalPriceOracle True journal
-  -- Filter & Sort Transactions
-  let commText = commodity
-      -- We now process all historical transactions in order
-      relevantTxns :: [Transaction]
       relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns journal
-  -- Process with running balance
-  let (_, rows) = foldl (processTxn oracle commText accountRegex feesAcctRegex stampDutyAcctRegex) (0, []) relevantTxns
+      (_, rows) = foldl (processTxn oracle commodity targetCurrency accountRegex feesAcctRegex stampDutyAcctRegex) (0, []) relevantTxns
   -- Output
   outputFn "Type,Date,Company,Shares,Price,Charges,Tax"
   mapM_ (outputFn . rowToLine) (reverse rows)
 
 -- 4. Transaction Processor
-processTxn :: PriceOracle -> Text -> Regexp -> Regexp -> Regexp -> (Quantity, [CgtRow]) -> Transaction -> (Quantity, [CgtRow])
-processTxn oracle targetComm targetAcctRegex feesAcctRegex stampDutyAcctRegex (currentBal, rows) t =
+processTxn :: PriceOracle -> Text -> Text -> Regexp -> Regexp -> Regexp -> (Quantity, [CgtRow]) -> Transaction -> (Quantity, [CgtRow])
+processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampDutyAcctRegex (currentBal, rows) t =
   let targetAcct = Acct targetAcctRegex
       -- A. Identify the Asset Posting (The Share Change)
       assetPostings :: [Posting]
@@ -243,19 +246,33 @@ processTxn oracle targetComm targetAcctRegex feesAcctRegex stampDutyAcctRegex (c
       -- B. Identify the "Funding" Posting (Cash or Equity)
       isCashAccount p = any (`T.isInfixOf` paccount p) ["cash", "bank", "liabilities"]
       cashPostings = [p | p <- filter isCashAccount (tpostings t), p `notElem` assetPostings]
-      -- Calculate "Real" Cost (Cash movement)
+
+      -- Convert an Amount to the target currency using the oracle
+      toTarget :: Amount -> Quantity
+      toTarget amt = case oracle (tdate t, acommodity amt, Just targetCurrency) of
+        Just (_, rate) -> aquantity amt * rate
+        Nothing -> if acommodity amt == targetCurrency then aquantity amt else 0
+
+      -- Calculate "Real" Cost (Cash movement) in target currency
       totalCashValue :: Quantity
-      totalCashValue = sum $ map (sum . map aquantity . amountsRaw . pamount) cashPostings
+      totalCashValue = sum $ map toTarget (concatMap (amountsRaw . pamount) cashPostings)
       realCost :: Quantity
       realCost = abs totalCashValue
-      -- Identify fees
-      feePostings = filter (matchesAccount (Acct feesAcctRegex) . paccount) (tpostings t)
+
+      -- Identify fees in target currency
+      feesAcct = Acct feesAcctRegex
+      feePostings :: [Posting]
+      feePostings = filter (matchesAccount feesAcct . paccount) (tpostings t)
       totalFees :: Quantity
-      totalFees = abs $ sum $ map (sum . map aquantity . amountsRaw . pamount) feePostings
-      -- Identify stamp duty
-      stampDutyPostings = filter (matchesAccount (Acct stampDutyAcctRegex) . paccount) (tpostings t)
+      totalFees = abs $ sum $ map toTarget (concatMap (amountsRaw . pamount) feePostings)
+
+      -- Identify stamp duty in target currency
+      stampDutyAcct = Acct stampDutyAcctRegex
+      stampDutyPostings :: [Posting]
+      stampDutyPostings = filter (matchesAccount stampDutyAcct . paccount) (tpostings t)
       totalStampDuty :: Quantity
-      totalStampDuty = abs $ sum $ map (sum . map aquantity . amountsRaw . pamount) stampDutyPostings
+      totalStampDuty = abs $ sum $ map toTarget (concatMap (amountsRaw . pamount) stampDutyPostings)
+
       -- Heuristics for Event Type
       isEquity = any (\p -> "equity" `T.isInfixOf` paccount p) (tpostings t)
       isSplit =
@@ -263,7 +280,7 @@ processTxn oracle targetComm targetAcctRegex feesAcctRegex stampDutyAcctRegex (c
           Left _ -> False
           Right r -> any (matchesAccount (Acct r) . paccount) (tpostings t)
       -- C. Market Price Lookup (Fallback if no Cash Cost)
-      mktPrice = getMarketValue oracle (tdate t) targetComm
+      mktPrice = getMarketValue oracle (tdate t) targetComm (Just targetCurrency)
       estValue = abs netChange * mktPrice
       -- D. Create the new row based on transaction type
       maybeNewRow
@@ -291,6 +308,9 @@ processTxn oracle targetComm targetAcctRegex feesAcctRegex stampDutyAcctRegex (c
           Nothing -> (currentBal, rows)
 
 -- Get Price from Oracle, or 0
-getMarketValue :: PriceOracle -> Day -> Text -> Quantity
-getMarketValue oracle date comm =
-  maybe 0 snd (oracle (date, comm, Nothing))
+-- N.B. PriceOracle = (Day, CommoditySymbol, Maybe CommoditySymbol) -> Maybe (CommoditySymbol, Quantity)
+getMarketValue :: PriceOracle -> Day -> Text -> Maybe Text -> Quantity
+getMarketValue oracle date comm mtarget =
+  case oracle (date, comm, mtarget) of
+    Just (_, marketPrice) -> marketPrice
+    Nothing -> 0
