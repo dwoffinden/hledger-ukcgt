@@ -72,53 +72,20 @@ price date fromComm toComm qty =
       pdamount = a toComm qty
     }
 
--- Mock Transaction for Buy (10 shares at $10.00 each)
-buyTxn :: Transaction
-buyTxn =
-  t
-    (fromGregorian 2023 1 10)
-    "Stock purchase"
-    [ p "assets:broker:GOOG" 10.0 "GOOG",
-      p "expenses:fees" 5.0 "£",
-      p "assets:bank" (-105.0) "£"
-    ]
-
--- Mock Transaction for Sell (5 shares at $15.00 each)
-sellTxn :: Transaction
-sellTxn =
-  t
-    (fromGregorian 2023 2 15)
-    "Stock sale"
-    [ p "assets:broker:GOOG" (-5.0) "GOOG",
-      p "assets:bank" 75.0 "£"
-    ]
-
--- Mock Transaction for Split (10 -> 20 shares, uses equity:splits)
-splitTxn :: Transaction
-splitTxn =
-  t
-    (fromGregorian 2023 3 1)
-    "2-for-1 Split"
-    [ p "assets:broker:GOOG" 10.0 "GOOG", -- The difference
-      p "equity:splits" (-10.0) "GOOG"
-    ]
-
--- Mock Transaction for Buy with Stamp Duty (10 shares at $10.00 each + $0.25 stamp duty)
-stampDutyTxn :: Transaction
-stampDutyTxn =
-  t
-    (fromGregorian 2023 4 1)
-    "Stock purchase with stamp duty"
-    [ p "assets:broker:GOOG" 10.0 "GOOG",
-      p "expenses:fees" 5.0 "£",
-      p "expenses:taxes" 0.25 "£",
-      p "assets:bank" (-105.25) "£"
-    ]
-
 -- Test Cases
 testBuyTransaction :: TestTree
 testBuyTransaction = testCase "Correctly identifies a Buy and creates a TradeRow" $ do
-  let journal = addTransaction buyTxn nulljournal
+  -- Mock Transaction for Buy (10 shares at $10.00 each)
+  let buyTxn :: Transaction
+      buyTxn =
+        t
+          (fromGregorian 2023 1 10)
+          "Stock purchase"
+          [ p "assets:broker:GOOG" 10 "GOOG",
+            p "expenses:fees" 5 "£",
+            p "assets:bank" (-105) "£"
+          ]
+      journal = addTransaction buyTxn nulljournal
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
       initialBal = 0 -- Start with 0 shares
@@ -128,61 +95,90 @@ testBuyTransaction = testCase "Correctly identifies a Buy and creates a TradeRow
 
   let (finalBal, rows) = Lib.processTxn oracle comm "£" accountRegex feesAcctRegex stampDutyAcctRegex (initialBal, []) buyTxn
 
-  assertEqual "Final balance should be 10.0" 10.0 finalBal
+  assertEqual "Final balance should be 10" 10 finalBal
   -- Cost is £105. Price is 105 / 10 = £10.50
   case rows of
     [TradeRow {..}] -> do
       assertEqual "Transaction type is Buy" "Buy" trType
-      assertEqual "Quantity is correct" 10.0 trQty
-      assertApproxEqual "Unit price is correct (10.0)" 10.0 trPrice 0.0001
-      assertEqual "Total fees are correct" 5.0 trExpenses
+      assertEqual "Quantity is correct" 10 trQty
+      assertApproxEqual "Unit price is correct (10)" 10 trPrice 0.0001
+      assertEqual "Total fees are correct" 5 trExpenses
       assertEqual "Total tax is correct" 0 trTax -- No explicit tax in buyTxn
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
 
 testSellTransaction :: TestTree
 testSellTransaction = testCase "Correctly identifies a Sell and creates a TradeRow" $ do
-  let journal = addTransaction sellTxn nulljournal
+  -- Mock Transaction for Sell (5 shares at $15.00 each)
+  let sellTxn :: Transaction
+      sellTxn =
+        t
+          (fromGregorian 2023 2 15)
+          "Stock sale"
+          [ p "assets:broker:GOOG" (-5) "GOOG",
+            p "assets:bank" 75 "£"
+          ]
+      journal = addTransaction sellTxn nulljournal
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
-      initialBal = 10.0 -- Start with 10 shares
+      initialBal = 10 -- Start with 10 shares
       accountRegex = toRegexCI' "assets:broker"
       feesAcctRegex = toRegexCI' "^expenses:fees"
       stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
 
   let (finalBal, rows) = Lib.processTxn oracle comm "£" accountRegex feesAcctRegex stampDutyAcctRegex (initialBal, []) sellTxn
 
-  assertEqual "Final balance should be 5.0" 5.0 finalBal
+  assertEqual "Final balance should be 5" 5 finalBal
   case rows of
     [TradeRow {..}] -> do
       assertEqual "Transaction type is Sell" "Sell" trType
-      assertEqual "Quantity sold is 5.0" 5.0 trQty
+      assertEqual "Quantity sold is 5" 5 trQty
       assertApproxEqual "Unit price is correct (15.00)" 15.00 trPrice 0.0001
-      assertEqual "Total fees are correct" 0.0 trExpenses -- No fees in this transaction
+      assertEqual "Total fees are correct" 0 trExpenses -- No fees in this transaction
       assertEqual "Total tax is correct" 0 trTax -- No explicit tax in sellTxn
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
 
 testSplitTransaction :: TestTree
 testSplitTransaction = testCase "Correctly identifies a Split and creates a RestructuringRow" $ do
-  let journal = addTransaction splitTxn nulljournal
+  -- Mock Transaction for Split (10 -> 20 shares, uses equity:splits)
+  let splitTxn :: Transaction
+      splitTxn =
+        t
+          (fromGregorian 2023 3 1)
+          "2-for-1 Split"
+          [ p "assets:broker:GOOG" 10 "GOOG", -- The difference
+            p "equity:splits" (-10) "GOOG"
+          ]
+      journal = addTransaction splitTxn nulljournal
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
-      initialBal = 100.0 -- 100 shares before split
+      initialBal = 10 -- 10 shares before split
       accountRegex = toRegexCI' "assets:broker"
       feesAcctRegex = toRegexCI' "^expenses:fees"
       stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
 
   let (finalBal, rows) = Lib.processTxn oracle comm "£" accountRegex feesAcctRegex stampDutyAcctRegex (initialBal, []) splitTxn
 
-  assertEqual "Final balance should be 110.0" 110.0 finalBal
+  assertEqual "Final balance should be 20" 20 finalBal
   case rows of
     [RestructuringRow {..}] -> do
-      assertEqual "Old Qty is 100.0" 100.0 rrOldQty
-      assertEqual "New Qty is 110.0" 110.0 rrNewQty
+      assertEqual "Old Qty is 10" 10 rrOldQty
+      assertEqual "New Qty is 20" 20 rrNewQty
     _ -> assertFailure $ "Expected exactly one RestructuringRow, but got " ++ show (length rows)
 
 testStampDutyTransaction :: TestTree
 testStampDutyTransaction = testCase "Correctly identifies a Buy with Stamp Duty" $ do
-  let journal = addTransaction stampDutyTxn nulljournal
+  -- Mock Transaction for Buy with Stamp Duty (10 shares at $10.00 each + $0.25 stamp duty)
+  let stampDutyTxn :: Transaction
+      stampDutyTxn =
+        t
+          (fromGregorian 2023 4 1)
+          "Stock purchase with stamp duty"
+          [ p "assets:broker:GOOG" 10 "GOOG",
+            p "expenses:fees" 5 "£",
+            p "expenses:taxes" 0.25 "£",
+            p "assets:bank" (-105.25) "£"
+          ]
+      journal = addTransaction stampDutyTxn nulljournal
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
       initialBal = 0 -- Start with 0 shares
@@ -192,14 +188,14 @@ testStampDutyTransaction = testCase "Correctly identifies a Buy with Stamp Duty"
 
   let (finalBal, rows) = Lib.processTxn oracle comm "£" accountRegex feesAcctRegex stampDutyAcctRegex (initialBal, []) stampDutyTxn
 
-  assertEqual "Final balance should be 10.0" 10.0 finalBal
+  assertEqual "Final balance should be 10" 10 finalBal
   case rows of
     [TradeRow {..}] -> do
       assertEqual "Transaction type is Buy" "Buy" trType
-      assertEqual "Quantity is correct" 10.0 trQty
-      assertApproxEqual "Unit price is correct (10.0)" 10.0 trPrice 0.0001
-      assertEqual "Total fees are correct" 5.0 trExpenses
-      assertEqual "Total tax is correct" 0.25 trTax -- Explicit tax from transaction
+      assertEqual "Quantity is correct" 10 trQty
+      assertApproxEqual "Unit price is correct (10)" 10 trPrice 0.0001
+      assertEqual "Total fees are correct" 5 trExpenses
+      assertEqual "Total tax is correct" 0.25 trTax
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
 
 testLedgerFileEnvVar :: TestTree
@@ -209,7 +205,7 @@ testLedgerFileEnvVar = testCase "Finds journal file from LEDGER_FILE env var and
         journalContent =
           T.unlines
             [ "2025-01-15 buy goog",
-              "  assets:broker:goog   1 GOOG @ £10.00",
+              "  assets:broker:goog   1 GOOG @ £10",
               "  expenses:fees        £0.50",
               "  assets:cash          £-10.50"
             ]
@@ -245,8 +241,8 @@ testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal an
             T.unlines
               [ "2025-02-20 sell msft",
                 "  assets:broker:msft  -10 MSFT @ £200",
-                "  expenses:fees        £2.00",
-                "  assets:cash         £1998.00"
+                "  expenses:fees        £2",
+                "  assets:cash         £1998"
               ]
       TIO.writeFile journalPath journalContent
       -- Make sure LEDGER_FILE is not set, so it falls back to the default path
@@ -273,13 +269,22 @@ testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal an
 
 testSplitTransactionOutput :: TestTree
 testSplitTransactionOutput = testCase "Correctly formats a Split transaction for output" $ do
-  let commodity = "GOOG"
+  -- Mock Transaction for Split (10 -> 20 shares, uses equity:splits)
+  let splitTxn :: Transaction
+      splitTxn =
+        t
+          (fromGregorian 2023 3 1)
+          "2-for-1 Split"
+          [ p "assets:broker:GOOG" 10 "GOOG", -- The difference
+            p "equity:splits" (-10) "GOOG"
+          ]
+      commodity = "GOOG"
       accountRegex = toRegexCI' "assets:broker:GOOG"
       feesAcctRegex = toRegexCI' "^expenses:fees"
       stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
       journal = addTransaction splitTxn nulljournal
       oracle = journalPriceOracle False journal
-      initialBal = 100.0
+      initialBal = 10
 
   -- Manually process the transaction
   let (_, rows) = Lib.processTxn oracle commodity "£" accountRegex feesAcctRegex stampDutyAcctRegex (initialBal, []) splitTxn
@@ -287,8 +292,8 @@ testSplitTransactionOutput = testCase "Correctly formats a Split transaction for
   output <- case rows of
     [row] -> return $ Lib.rowToLine row
     _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
-  -- Expected factor = new/old = 110/100 = 1.1
-  let expectedOutput = "R,01/03/2023,GOOG,1.100000"
+  -- Expected factor = new/old = 20/10 = 2
+  let expectedOutput = "R,01/03/2023,GOOG,2.000000"
   assertEqual "Split transaction output format is correct" expectedOutput output
 
 testFxTransaction :: TestTree
@@ -297,8 +302,8 @@ testFxTransaction = testCase "Correctly converts currency for a sale" $ do
         t
           (fromGregorian 2025 9 25)
           "Sell GOOG"
-          [ p "assets:broker:GOOG" (-10.0) "GOOG",
-            p "assets:broker:cash" 1000.0 "$"
+          [ p "assets:broker:GOOG" (-10) "GOOG",
+            p "assets:broker:cash" 1000 "$"
           ]
       -- Journal with a price directive for $ to £ conversion
       journal =
@@ -308,21 +313,21 @@ testFxTransaction = testCase "Correctly converts currency for a sale" $ do
           }
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
-      initialBal = 10.0 -- Assume 10 shares initially for a sell
+      initialBal = 10 -- Assume 10 shares initially for a sell
       accountRegex = toRegexCI' "assets:broker"
       feesAcctRegex = toRegexCI' "^expenses:fees"
       stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
 
   let (finalBal, rows) = Lib.processTxn oracle comm "£" accountRegex feesAcctRegex stampDutyAcctRegex (initialBal, []) fxTxn
 
-  assertEqual "Final balance should be 0.0" 0.0 finalBal
+  assertEqual "Final balance should be 0" 0 finalBal
   case rows of
     [TradeRow {..}] -> do
       assertEqual "Transaction type is Sell" "Sell" trType
-      assertEqual "Quantity sold is correct" 10.0 trQty
+      assertEqual "Quantity sold is correct" 10 trQty
       assertApproxEqual "Unit price is correct (80.00)" 80.00 trPrice 0.0001
       -- \$1000 * £0.80/$ = £800. £800 / 10 shares = £80.00
-      assertEqual "Total fees are correct" 0.0 trExpenses
+      assertEqual "Total fees are correct" 0 trExpenses
       assertEqual "Total tax is correct" 0 trTax
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
 
