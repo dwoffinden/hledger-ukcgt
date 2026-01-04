@@ -29,9 +29,10 @@
         pre-commit-check = git-hooks.lib.${system}.run {
           src = ./.;
           hooks = {
-            nixfmt-rfc-style.enable = true;
             cabal-gild.enable = true;
             hlint.enable = true;
+            mdformat.enable = true;
+            nixfmt-rfc-style.enable = true;
             ormolu.enable = true;
           };
         };
