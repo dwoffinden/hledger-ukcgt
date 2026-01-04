@@ -15,9 +15,12 @@ import Hledger.Data.Posting (nullposting)
 import Hledger.Data.Transaction (nulltransaction)
 import Hledger.Data.Types
   ( Amount (acommodity, aquantity),
+    Journal (..),
     Posting (paccount, pamount, ptransaction),
+    PriceDirective (..),
     Quantity,
     Transaction (tdate, tdescription, tpostings),
+    nullsourcepos,
   )
 import Hledger.Data.Valuation (PriceOracle, journalPriceOracle)
 import Hledger.Ukcgt (CgtRow (..))
@@ -58,6 +61,16 @@ t date desc postings = txn
   where
     txn = nulltransaction {tdate = date, tdescription = desc, tpostings = map setTxn postings}
     setTxn p' = p' {ptransaction = Just txn}
+
+-- Helper for creating a PriceDirective
+price :: Day -> Text -> Text -> Double -> PriceDirective
+price date fromComm toComm qty =
+  PriceDirective
+    { pdsourcepos = nullsourcepos,
+      pddate = date,
+      pdcommodity = fromComm,
+      pdamount = a toComm qty
+    }
 
 -- Mock Transaction for Buy (10 shares at $10.00 each)
 buyTxn :: Transaction
@@ -294,6 +307,43 @@ testSplitTransactionOutput = testCase "Correctly formats a Split transaction for
   let expectedOutput = "R,01/03/2023,GOOG,1.100000"
   assertEqual "Split transaction output format is correct" expectedOutput output
 
+testFxTransaction :: TestTree
+testFxTransaction = testCase "Correctly converts currency for a sale" $ do
+  let fxTxn =
+        t
+          (fromGregorian 2025 9 25)
+          "Sell GOOG"
+          [ p "assets:broker:GOOG" (-10.0) "GOOG",
+            p "assets:broker:cash" 1000.0 "$"
+          ]
+      -- Journal with a price directive for $ to £ conversion
+      journal =
+        nulljournal
+          { jtxns = [fxTxn],
+            jpricedirectives = [price (fromGregorian 2025 9 25) "$" "£" 0.80]
+          }
+      oracle = journalPriceOracle False journal
+      comm = T.pack "GOOG"
+      acctStr = "assets:broker"
+      feesStr = "^expenses:fees"
+      sdStr = "^expenses:taxes"
+      initialBal = 10.0 -- Assume 10 shares initially for a sell
+      accountRegex = toRegexCI' acctStr
+      feesAcctRegex = toRegexCI' feesStr
+      stampDutyAcctRegex = toRegexCI' sdStr
+  let (finalBal, rows) = Lib.processTxn oracle comm "£" accountRegex feesAcctRegex stampDutyAcctRegex (initialBal, []) fxTxn
+
+  assertEqual "Final balance should be 0.0" 0.0 finalBal
+  case rows of
+    [TradeRow {..}] -> do
+      assertEqual "Transaction type is Sell" "Sell" trType
+      assertEqual "Quantity sold is correct" 10.0 trQty
+      assertApproxEqual "Unit price is correct (80.00)" 80.00 trPrice 0.0001
+      -- \$1000 * £0.80/$ = £800. £800 / 10 shares = £80.00
+      assertEqual "Total fees are correct" 0.0 trExpenses
+      assertEqual "Total tax is correct" 0 trTax
+    _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
+
 withHomeDirectory :: FilePath -> IO () -> IO ()
 withHomeDirectory tmpDir action = do
   oldHome <- lookupEnv "HOME"
@@ -316,36 +366,3 @@ tests =
       testStampDutyTransaction,
       testFxTransaction
     ]
-
-testFxTransaction :: TestTree
-testFxTransaction = testCase "Correctly converts currency for a sale" $
-  withSystemTempDirectory "fx-test" $ \tmpDir -> do
-    let journalPath = tmpDir </> "test.journal"
-        journalContent =
-          T.unlines
-            [ "P 2025-09-25 $ £0.80",
-              "2025-09-25 Sell GOOG",
-              "  assets:broker:GOOG  -10 GOOG",
-              "  assets:broker:cash  $1000.00"
-            ]
-    TIO.writeFile journalPath journalContent
-    let accountRegex = toRegexCI' "assets:broker"
-        feesAcctRegex = toRegexCI' "^expenses:fees"
-        stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
-        opts =
-          Lib.Options
-            { Lib.journalFile = Just journalPath,
-              Lib.commodity = "GOOG",
-              Lib.targetCurrency = "£",
-              Lib.accountRegex = accountRegex,
-              Lib.feesAcctRegex = feesAcctRegex,
-              Lib.stampDutyAcctRegex = stampDutyAcctRegex
-            }
-    (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
-    output <- readIORef outputRef
-    let expectedOutput =
-          T.unlines
-            [ "Type,Date,Company,Shares,Price,Charges,Tax",
-              "SELL,25/09/2025,GOOG,10.0000,80.0000,0.0000,0.0000"
-            ]
-    assertEqual "FX transaction output format is correct" expectedOutput (T.unlines output)
