@@ -14,6 +14,7 @@ This tool outputs a CSV file compatible with https://cgtcalculator.com.
 TODO:
 
 - output compatible with https://github.com/mattjgalloway/cgtcalc
+  - also https://github.com/KapJI/capital-gains-calculator?
 - perform the actual calculations, including:
   - S104 holding
   - "Bed & Breakfast" matching
