@@ -17,10 +17,10 @@ where
 
 import Control.Monad.Trans.Except (runExceptT)
 import Data.Decimal (Decimal)
-import Data.List (sortBy)
+import Data.List (find, sortBy)
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
-import qualified Data.Text as T (isInfixOf, pack, toUpper, unpack)
+import qualified Data.Text as T (isPrefixOf, pack, toUpper, unpack)
 import qualified Data.Text.IO as TIO (putStrLn)
 import Data.Time (Day)
 import Data.Time.Format (defaultTimeLocale, formatTime)
@@ -257,6 +257,7 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
           (tpostings t)
       netChange :: Quantity
       netChange = sum $ map (sum . map aquantity . filter ((== targetComm) . acommodity) . amountsRaw . pamount) assetPostings
+      newBal :: Quantity
       newBal = currentBal + netChange
       -- B. Identify Value
       -- Try to get value from @ or @@ on the asset posting
@@ -264,12 +265,14 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
       valueFromCost =
         case assetPostings of
           [p] ->
-            let amounts = amountsRaw (pamount p)
-                assetAmount = head amounts -- find (\a -> acommodity a == targetComm) amounts
-             in case acost assetAmount of
-                  Just (TotalCost costAmt) -> Just $ toTarget costAmt
-                  Just (UnitCost costAmt) -> Just $ toTarget costAmt * abs netChange
-                  Nothing -> Nothing
+            let amounts :: [Amount]
+                amounts = amountsRaw (pamount p)
+             in do
+                  assetAmount <- find (\a' -> acommodity a' == targetComm) amounts
+                  cost <- acost assetAmount
+                  return $ case cost of
+                    TotalCost costAmt -> toTarget costAmt
+                    UnitCost costAmt -> toTarget costAmt * abs netChange
           _ -> Nothing -- No single asset posting, or multiple. Fallback.
 
       -- Identify fees in target currency
@@ -293,7 +296,7 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
       totalValue = fromMaybe valueFromBalancingPostings valueFromCost
 
       -- Heuristics for Event Type
-      isIncomeOrEquity = any (\p -> "equity" `T.isInfixOf` paccount p || "income" `T.isInfixOf` paccount p) (tpostings t)
+      isIncomeOrEquity = any (\p -> "equity" `T.isPrefixOf` paccount p || "income" `T.isPrefixOf` paccount p) (tpostings t)
       isSplit =
         case toRegexCI "equity:splits" of
           Left _ -> False
