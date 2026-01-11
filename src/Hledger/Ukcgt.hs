@@ -18,6 +18,7 @@ where
 import Control.Monad.Trans.Except (runExceptT)
 import Data.Decimal (Decimal)
 import Data.List (sortBy)
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T (isInfixOf, pack, toUpper, unpack)
 import qualified Data.Text.IO as TIO (putStrLn)
@@ -26,12 +27,14 @@ import Data.Time.Format (defaultTimeLocale, formatTime)
 import Hledger.Data.Amount (amountsRaw)
 import Hledger.Data.Types
   ( Amount,
+    AmountCost (..),
     MarketPrice,
     MixedAmount,
     Posting,
     Quantity,
     Transaction,
     acommodity,
+    acost,
     aquantity,
     jtxns,
     paccount,
@@ -236,7 +239,13 @@ runApp outputFn Options {..} = do
 -- 4. Transaction Processor
 processTxn :: PriceOracle -> Text -> Text -> Regexp -> Regexp -> Regexp -> (Quantity, [CgtRow]) -> Transaction -> (Quantity, [CgtRow])
 processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampDutyAcctRegex (currentBal, rows) t =
-  let targetAcct = Acct targetAcctRegex
+  let -- Convert an Amount to the target currency using the oracle
+      toTarget :: Amount -> Quantity
+      toTarget amt = case oracle (tdate t, acommodity amt, Just targetCurrency) of
+        Just (_, rate) -> aquantity amt * rate
+        Nothing -> if acommodity amt == targetCurrency then aquantity amt else 0
+
+      targetAcct = Acct targetAcctRegex
       -- A. Identify the Asset Posting (The Share Change)
       assetPostings :: [Posting]
       assetPostings =
@@ -249,21 +258,19 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
       netChange :: Quantity
       netChange = sum $ map (sum . map aquantity . filter ((== targetComm) . acommodity) . amountsRaw . pamount) assetPostings
       newBal = currentBal + netChange
-      -- B. Identify the "Funding" Posting (Cash or Equity)
-      isCashAccount p = any (`T.isInfixOf` paccount p) ["cash", "bank", "liabilities"]
-      cashPostings = [p | p <- filter isCashAccount (tpostings t), p `notElem` assetPostings]
-
-      -- Convert an Amount to the target currency using the oracle
-      toTarget :: Amount -> Quantity
-      toTarget amt = case oracle (tdate t, acommodity amt, Just targetCurrency) of
-        Just (_, rate) -> aquantity amt * rate
-        Nothing -> if acommodity amt == targetCurrency then aquantity amt else 0
-
-      -- Calculate "Real" Cost (Cash movement) in target currency
-      totalCashValue :: Quantity
-      totalCashValue = sum $ map toTarget (concatMap (amountsRaw . pamount) cashPostings)
-      realCost :: Quantity
-      realCost = abs totalCashValue
+      -- B. Identify Value
+      -- Try to get value from @ or @@ on the asset posting
+      valueFromCost :: Maybe Quantity
+      valueFromCost =
+        case assetPostings of
+          [p] ->
+            let amounts = amountsRaw (pamount p)
+                assetAmount = head amounts -- find (\a -> acommodity a == targetComm) amounts
+             in case acost assetAmount of
+                  Just (TotalCost costAmt) -> Just $ toTarget costAmt
+                  Just (UnitCost costAmt) -> Just $ toTarget costAmt * abs netChange
+                  Nothing -> Nothing
+          _ -> Nothing -- No single asset posting, or multiple. Fallback.
 
       -- Identify fees in target currency
       feesAcct = Acct feesAcctRegex
@@ -279,31 +286,38 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
       totalStampDuty :: Quantity
       totalStampDuty = abs $ sum $ map toTarget (concatMap (amountsRaw . pamount) stampDutyPostings)
 
+      -- Fallback: get value from balancing postings
+      balancingPostings = [p | p <- tpostings t, p `notElem` assetPostings, p `notElem` feePostings, p `notElem` stampDutyPostings]
+      valueFromBalancingPostings = abs $ sum $ map toTarget (concatMap (amountsRaw . pamount) balancingPostings)
+
+      totalValue = fromMaybe valueFromBalancingPostings valueFromCost
+
       -- Heuristics for Event Type
-      isEquity = any (\p -> "equity" `T.isInfixOf` paccount p) (tpostings t)
+      isIncomeOrEquity = any (\p -> "equity" `T.isInfixOf` paccount p || "income" `T.isInfixOf` paccount p) (tpostings t)
       isSplit =
         case toRegexCI "equity:splits" of
           Left _ -> False
           Right r -> any (matchesAccount (Acct r) . paccount) (tpostings t)
-      -- C. Market Price Lookup (Fallback if no Cash Cost)
-      mktPrice = getMarketValue oracle (tdate t) targetComm (Just targetCurrency)
-      estValue = abs netChange * mktPrice
       -- D. Create the new row based on transaction type
       maybeNewRow
         -- 1. Split / Consolidation (Quantity changes, no value change)
         | isSplit = Just $ RestructuringRow (tdate t) targetComm currentBal newBal
         -- 2. Spin-off / Grant (Positive Change, No Cash Cost)
-        | netChange > 0 && realCost < 0.01 && isEquity =
-            Just $ TradeRow (tdate t) "Buy" targetComm netChange mktPrice totalFees totalStampDuty "Spin-off/Grant (Mkt Val Est)"
+        | netChange > 0 && totalValue < 0.01 && isIncomeOrEquity =
+            let mktPrice = getMarketValue oracle (tdate t) targetComm (Just targetCurrency)
+             in Just $ TradeRow (tdate t) "Buy" targetComm netChange mktPrice totalFees totalStampDuty "Spin-off/Grant (Mkt Val Est)"
         -- 3. Standard Buy (Positive Change, Paid Cash)
         | netChange > 0 =
-            let adjustedCost = realCost - totalFees - totalStampDuty
-                price = if netChange /= 0 then adjustedCost / netChange else 0
+            let price =
+                  if netChange /= 0
+                    then case valueFromCost of
+                      Just _ -> totalValue / netChange -- Value from @/@@ is pre-fees
+                      Nothing -> (totalValue - totalFees - totalStampDuty) / netChange
+                    else 0
              in Just $ TradeRow (tdate t) "Buy" targetComm netChange price totalFees totalStampDuty (tdescription t)
         -- 4. Standard Sell (Negative Change)
         | netChange < 0 =
-            let adjustedProceeds = realCost + totalFees + totalStampDuty
-                price = if netChange /= 0 then adjustedProceeds / abs netChange else 0
+            let price = if netChange /= 0 then totalValue / abs netChange else 0
              in Just $ TradeRow (tdate t) "Sell" targetComm (abs netChange) price totalFees totalStampDuty (tdescription t)
         -- 5. Fallback (ignore)
         | otherwise = Nothing

@@ -14,7 +14,8 @@ import Hledger.Data.Journal (addTransaction, nulljournal)
 import Hledger.Data.Posting (nullposting)
 import Hledger.Data.Transaction (nulltransaction)
 import Hledger.Data.Types
-  ( Amount (acommodity, aquantity),
+  ( Amount (acommodity, acost, aquantity),
+    AmountCost (..),
     Journal (..),
     Posting (paccount, pamount, ptransaction),
     PriceDirective (..),
@@ -48,11 +49,11 @@ assertApproxEqual msg expected actual delta =
     (abs (expected - actual) < delta)
 
 -- Helper function to make an Amount
-a :: Text -> Double -> Amount
-a comm qty = nullamt {acommodity = comm, aquantity = fromRational (toRational qty)}
+a :: Text -> Quantity -> Amount
+a comm qty = nullamt {acommodity = comm, aquantity = qty}
 
 -- Helper function to make a Posting
-p :: Text -> Double -> Text -> Posting
+p :: Text -> Quantity -> Text -> Posting
 p acct qty comm = nullposting {paccount = acct, pamount = mixedAmount $ a comm qty}
 
 -- Helper function to create a simple Transaction
@@ -63,7 +64,7 @@ t date desc postings = txn
     setTxn p' = p' {ptransaction = Just txn}
 
 -- Helper for creating a PriceDirective
-price :: Day -> Text -> Text -> Double -> PriceDirective
+price :: Day -> Text -> Text -> Quantity -> PriceDirective
 price date fromComm toComm qty =
   PriceDirective
     { pdsourcepos = nullsourcepos,
@@ -353,7 +354,7 @@ testFxTransaction = testCase "Correctly converts currency for a sale" $ do
       journal =
         nulljournal
           { jtxns = [fxTxn],
-            jpricedirectives = [price (fromGregorian 2025 9 25) "$" "£" 0.80]
+            jpricedirectives = [price (fromGregorian 2025 9 25) "$" "£" 0.8]
           }
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
@@ -380,6 +381,94 @@ testFxTransaction = testCase "Correctly converts currency for a sale" $ do
       assertEqual "Total tax is correct" 0 trTax
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
 
+testVestTransaction :: TestTree
+testVestTransaction = testCase "Correctly identifies a Vest transaction as a Buy" $ do
+  let vestTxn =
+        t
+          (fromGregorian 2020 6 25)
+          "Vest @ $1,431.97"
+          [ p "assets:broker:Schwab" 2.121 "GOOG",
+            p "income:Google" (-2.121) "GOOG"
+          ]
+      journal =
+        nulljournal
+          { jtxns = [vestTxn],
+            jpricedirectives = [price (fromGregorian 2020 6 25) "GOOG" "£" 1150] -- Assume mkt price
+          }
+      oracle = journalPriceOracle True journal
+      comm = T.pack "GOOG"
+      initialBal = 0
+
+  let (finalBal, rows) =
+        Lib.processTxn
+          oracle
+          comm
+          "£"
+          Lib.defaultAccountRegex
+          Lib.defaultFeesRegex
+          Lib.defaultStampDutyRegex
+          (initialBal, [])
+          vestTxn
+
+  assertEqual "Final balance should be 2.121" 2.121 finalBal
+  case rows of
+    [TradeRow {..}] -> do
+      assertEqual "Transaction type is Buy" "Buy" trType
+      assertEqual "Quantity is correct" 2.121 trQty
+      assertApproxEqual "Unit price is correct (market price)" 1150.0 trPrice 0.0001
+      assertEqual "Total fees are correct" 0 trExpenses
+      assertEqual "Total tax is correct" 0 trTax
+    _ -> assertFailure $ "Expected exactly one TradeRow for Vest, but got " ++ show (length rows)
+
+testSaleWithTotalCost :: TestTree
+testSaleWithTotalCost = testCase "Correctly processes a Sale with '@@' total cost" $ do
+  let saleTxn =
+        t
+          (fromGregorian 2020 8 3)
+          "Sale @ $1,470"
+          [ (p "assets:broker:Schwab" (-5.121) "GOOG")
+              { pamount =
+                  mixedAmount
+                    (a "GOOG" (-5.121))
+                      { acost = Just $ TotalCost (a "$" 7527.87)
+                      }
+              },
+            p "assets:broker:Schwab" 7527.71 "$",
+            p "expenses:fees:SEC" 0.16 "$"
+          ]
+
+      journal =
+        nulljournal
+          { jtxns = [saleTxn],
+            jpricedirectives = [price (fromGregorian 2020 8 3) "$" "£" 0.8] -- Assume exchange rate
+          }
+      oracle = journalPriceOracle True journal
+      comm = T.pack "GOOG"
+      initialBal = 10
+
+  let (finalBal, rows) =
+        Lib.processTxn
+          oracle
+          comm
+          "£"
+          Lib.defaultAccountRegex
+          Lib.defaultFeesRegex
+          Lib.defaultStampDutyRegex
+          (initialBal, [])
+          saleTxn
+
+  assertEqual "Final balance should be 4.879" 4.879 finalBal
+  case rows of
+    [TradeRow {..}] -> do
+      assertEqual "Transaction type is Sell" "Sell" trType
+      assertEqual "Quantity is correct" 5.121 trQty
+      -- Proceeds: $7527.87 * 0.8 = £6022.296. Price: 6022.296 / 5.121 = 1176.0
+      assertApproxEqual "Unit price is correct" 1176.0 trPrice 0.01
+      -- Fees: $0.16 * 0.8 = £0.128
+      assertApproxEqual "Total fees are correct" 0.128 trExpenses 0.0001
+      assertEqual "Total tax is correct" 0 trTax
+    _ -> assertFailure $ "Expected exactly one TradeRow for Sale, but got " ++ show (length rows)
+
 withHomeDirectory :: FilePath -> IO () -> IO ()
 withHomeDirectory tmpDir action = do
   oldHome <- lookupEnv "HOME"
@@ -400,5 +489,7 @@ tests =
       testDefaultJournalFile,
       testSplitTransactionOutput,
       testStampDutyTransaction,
-      testFxTransaction
+      testFxTransaction,
+      testVestTransaction,
+      testSaleWithTotalCost
     ]
