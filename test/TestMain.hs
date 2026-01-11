@@ -299,17 +299,20 @@ testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal an
       (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
       output <- readIORef outputRef
 
-      let expectedOutput =
-            T.unlines
-              [ "Type,Date,Company,Shares,Price,Charges,Tax",
-                "SELL,20/02/2025,MSFT,10.0000,200.0000,2.0000,0.0000"
-              ]
-      assertEqual "Output should match expected cgtcalculator CSV format for a Sell" expectedOutput (T.unlines output)
+      assertEqual
+        "Output should match expected cgtcalculator CSV format for a Sell"
+        ( T.unlines
+            [ "Type,Date,Company,Shares,Price,Charges,Tax",
+              "SELL,20/02/2025,MSFT,10.0000,200.0000,2.0000,0.0000"
+            ]
+        )
+        (T.unlines output)
 
 testSplitTransactionOutput :: TestTree
 testSplitTransactionOutput = testCase "Correctly formats a Split transaction for output" $ do
-  -- Mock Transaction for Split (10 -> 20 shares, uses equity:splits)
-  let splitTxn :: Transaction
+  let initialBal = 10
+      -- Split (10 -> 20 shares)
+      splitTxn :: Transaction
       splitTxn =
         t
           (fromGregorian 2023 3 1)
@@ -320,7 +323,6 @@ testSplitTransactionOutput = testCase "Correctly formats a Split transaction for
       commodity = "GOOG"
       journal = addTransaction splitTxn nulljournal
       oracle = journalPriceOracle False journal
-      initialBal = 10
 
   -- Manually process the transaction
   let (_, rows) =
@@ -387,8 +389,8 @@ testVestTransaction = testCase "Correctly identifies a Vest transaction as a Buy
         t
           (fromGregorian 2020 6 25)
           "Vest @ $1,431.97"
-          [ p "assets:broker:Schwab" 2.121 "GOOG",
-            p "income:Google" (-2.121) "GOOG"
+          [ p "assets:broker" 2.121 "GOOG",
+            p "income" (-2.121) "GOOG"
           ]
       journal =
         nulljournal
@@ -426,14 +428,14 @@ testSaleWithTotalCost = testCase "Correctly processes a Sale with '@@' total cos
         t
           (fromGregorian 2020 8 3)
           "Sale @ $1,470"
-          [ (p "assets:broker:Schwab" (-5.121) "GOOG")
+          [ (p "assets:broker" (-5.121) "GOOG")
               { pamount =
                   mixedAmount
                     (a "GOOG" (-5.121))
                       { acost = Just $ TotalCost (a "$" 7527.87)
                       }
               },
-            p "assets:broker:Schwab" 7527.71 "$",
+            p "assets:broker" 7527.71 "$",
             p "expenses:fees:SEC" 0.16 "$"
           ]
 

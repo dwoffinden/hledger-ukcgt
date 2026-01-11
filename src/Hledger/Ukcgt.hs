@@ -18,7 +18,7 @@ where
 import Control.Monad.Trans.Except (runExceptT)
 import Data.Decimal (Decimal)
 import Data.List (find, sortBy)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, maybe)
 import Data.Text (Text)
 import qualified Data.Text as T (isPrefixOf, pack, toUpper, unpack)
 import qualified Data.Text.IO as TIO (putStrLn)
@@ -28,6 +28,7 @@ import Hledger.Data.Amount (amountsRaw)
 import Hledger.Data.Types
   ( Amount,
     AmountCost (..),
+    CommoditySymbol,
     MarketPrice,
     MixedAmount,
     Posting,
@@ -91,6 +92,9 @@ defaultFeesRegex = toRegexCI' "^expenses:fees"
 defaultStampDutyRegex :: Regexp
 defaultStampDutyRegex = toRegexCI' "^expenses:taxes"
 
+defaultSplitsRegex :: Regexp
+defaultSplitsRegex = toRegexCI' "^equity:splits"
+
 -- 1. Configuration & CLI
 data Options = Options
   { journalFile :: Maybe String,
@@ -101,6 +105,7 @@ data Options = Options
     stampDutyAcctRegex :: Regexp
   }
 
+-- Show the default value for a Hledger Regexp
 showRegexDefault :: Mod f Regexp
 showRegexDefault = showDefaultWith (T.unpack . reString)
 
@@ -231,7 +236,18 @@ runApp outputFn Options {..} = do
   -- Build Price Oracle (Process P directives)
   let oracle = journalPriceOracle True journal
       relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns journal
-      (_, rows) = foldl (processTxn oracle commodity targetCurrency accountRegex feesAcctRegex stampDutyAcctRegex) (0, []) relevantTxns
+      (_, rows) =
+        foldl
+          ( processTxn
+              oracle
+              commodity
+              targetCurrency
+              accountRegex
+              feesAcctRegex
+              stampDutyAcctRegex
+          )
+          (0, [])
+          relevantTxns
   -- Output
   outputFn "Type,Date,Company,Shares,Price,Charges,Tax"
   mapM_ (outputFn . rowToLine) (reverse rows)
@@ -256,7 +272,11 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
           )
           (tpostings t)
       netChange :: Quantity
-      netChange = sum $ map (sum . map aquantity . filter ((== targetComm) . acommodity) . amountsRaw . pamount) assetPostings
+      netChange =
+        sum $
+          map
+            (sum . map aquantity . filter ((== targetComm) . acommodity) . amountsRaw . pamount)
+            assetPostings
       newBal :: Quantity
       newBal = currentBal + netChange
       -- B. Identify Value
@@ -290,25 +310,46 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
       totalStampDuty = abs $ sum $ map toTarget (concatMap (amountsRaw . pamount) stampDutyPostings)
 
       -- Fallback: get value from balancing postings
-      balancingPostings = [p | p <- tpostings t, p `notElem` assetPostings, p `notElem` feePostings, p `notElem` stampDutyPostings]
-      valueFromBalancingPostings = abs $ sum $ map toTarget (concatMap (amountsRaw . pamount) balancingPostings)
+      balancingPostings :: [Posting]
+      balancingPostings =
+        [ p
+        | p <- tpostings t,
+          p `notElem` assetPostings,
+          p `notElem` feePostings,
+          p `notElem` stampDutyPostings
+        ]
+      valueFromBalancingPostings :: Quantity
+      valueFromBalancingPostings =
+        abs $ sum $ map toTarget (concatMap (amountsRaw . pamount) balancingPostings)
 
+      totalValue :: Quantity
       totalValue = fromMaybe valueFromBalancingPostings valueFromCost
 
       -- Heuristics for Event Type
-      isIncomeOrEquity = any (\p -> "equity" `T.isPrefixOf` paccount p || "income" `T.isPrefixOf` paccount p) (tpostings t)
+      isIncomeOrEquity =
+        any
+          (\p -> "equity" `T.isPrefixOf` paccount p || "income" `T.isPrefixOf` paccount p)
+          (tpostings t)
       isSplit =
-        case toRegexCI "equity:splits" of
-          Left _ -> False
-          Right r -> any (matchesAccount (Acct r) . paccount) (tpostings t)
+        any (matchesAccount (Acct defaultSplitsRegex) . paccount) (tpostings t)
       -- D. Create the new row based on transaction type
+      maybeNewRow :: Maybe CgtRow
       maybeNewRow
         -- 1. Split / Consolidation (Quantity changes, no value change)
         | isSplit = Just $ RestructuringRow (tdate t) targetComm currentBal newBal
         -- 2. Spin-off / Grant (Positive Change, No Cash Cost)
         | netChange > 0 && totalValue < 0.01 && isIncomeOrEquity =
-            let mktPrice = getMarketValue oracle (tdate t) targetComm (Just targetCurrency)
-             in Just $ TradeRow (tdate t) "Buy" targetComm netChange mktPrice totalFees totalStampDuty "Spin-off/Grant (Mkt Val Est)"
+            let mktPrice = getMarketValue oracle (tdate t) targetComm targetCurrency
+             in Just $
+                  TradeRow
+                    (tdate t)
+                    "Buy"
+                    targetComm
+                    netChange
+                    mktPrice
+                    totalFees
+                    totalStampDuty
+                    "Spin-off/Grant (Mkt Val Est)"
         -- 3. Standard Buy (Positive Change, Paid Cash)
         | netChange > 0 =
             let price =
@@ -317,23 +358,37 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
                       Just _ -> totalValue / netChange -- Value from @/@@ is pre-fees
                       Nothing -> (totalValue - totalFees - totalStampDuty) / netChange
                     else 0
-             in Just $ TradeRow (tdate t) "Buy" targetComm netChange price totalFees totalStampDuty (tdescription t)
+             in Just $
+                  TradeRow
+                    (tdate t)
+                    "Buy"
+                    targetComm
+                    netChange
+                    price
+                    totalFees
+                    totalStampDuty
+                    (tdescription t)
         -- 4. Standard Sell (Negative Change)
         | netChange < 0 =
             let price = if netChange /= 0 then totalValue / abs netChange else 0
-             in Just $ TradeRow (tdate t) "Sell" targetComm (abs netChange) price totalFees totalStampDuty (tdescription t)
+             in Just $
+                  TradeRow
+                    (tdate t)
+                    "Sell"
+                    targetComm
+                    (abs netChange)
+                    price
+                    totalFees
+                    totalStampDuty
+                    (tdescription t)
         -- 5. Fallback (ignore)
         | otherwise = Nothing
    in if null assetPostings
         then (currentBal, rows)
-        else case maybeNewRow of
-          Just newRow -> (newBal, newRow : rows)
-          Nothing -> (currentBal, rows)
+        else maybe (currentBal, rows) (\newRow -> (newBal, newRow : rows)) maybeNewRow
 
 -- Get Price from Oracle, or 0
 -- N.B. PriceOracle = (Day, CommoditySymbol, Maybe CommoditySymbol) -> Maybe (CommoditySymbol, Quantity)
-getMarketValue :: PriceOracle -> Day -> Text -> Maybe Text -> Quantity
-getMarketValue oracle date comm mtarget =
-  case oracle (date, comm, mtarget) of
-    Just (_, marketPrice) -> marketPrice
-    Nothing -> 0
+getMarketValue :: PriceOracle -> Day -> CommoditySymbol -> CommoditySymbol -> Quantity
+getMarketValue oracle date comm target =
+  maybe 0 snd $ oracle (date, comm, Just target)
