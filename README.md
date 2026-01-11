@@ -49,6 +49,9 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
 - `--stamp-duty STAMP_DUTY_REGEX`
   - A regular expression to identify stamp duty (tax) accounts.
   - Default: `^expenses:taxes`
+- `-d, --delimiter DELIMITER`
+- Output field delimiter (e.g., `,`, `\t` for tab, ` ` for space).
+- Default: `,`
 
 ### Journal Examples
 

@@ -20,7 +20,7 @@ import Data.Decimal (Decimal)
 import Data.List (find, sortBy)
 import Data.Maybe (fromMaybe, maybe)
 import Data.Text (Text)
-import qualified Data.Text as T (isPrefixOf, pack, toUpper, unpack)
+import qualified Data.Text as T (intercalate, isPrefixOf, pack, toUpper, unpack)
 import qualified Data.Text.IO as TIO (putStrLn)
 import Data.Time (Day)
 import Data.Time.Format (defaultTimeLocale, formatTime)
@@ -105,7 +105,8 @@ data Options = Options
     targetCurrency :: Text,
     accountRegex :: Regexp,
     feesAcctRegex :: Regexp,
-    stampDutyAcctRegex :: Regexp
+    stampDutyAcctRegex :: Regexp,
+    delimiter :: Text
   }
 
 -- Show the default value for a Hledger Regexp
@@ -164,6 +165,15 @@ opts =
           <> showRegexDefault
           <> metavar "TAX_REGEX"
       )
+    <*> ( T.pack
+            <$> strOption
+              ( long "delimiter"
+                  <> short 'd'
+                  <> help "Output field delimiter (comma, tab, space). Default: ,"
+                  <> value ","
+                  <> metavar "DELIMITER"
+              )
+        )
 
 -- 2. Data Structure for Calculator
 -- https://cgtcalculator.com/instructions.htm
@@ -191,11 +201,11 @@ instance PrintfArg Quantity where
   formatArg = formatRealFloat . realToFrac
 
 -- Format the CgtRow into the required string format
-rowToLine :: CgtRow -> Text
-rowToLine (TradeRow {..}) =
+rowToLine :: Text -> CgtRow -> Text
+rowToLine delim (TradeRow {..}) =
   T.pack $
     printf
-      "%s,%s,%s,%.4f,%.4f,%.4f,%.4f"
+      (T.unpack $ T.intercalate delim ["%s", "%s", "%s", "%.4f", "%.4f", "%.4f", "%.4f"])
       (T.unpack $ T.toUpper trType)
       (formatTime defaultTimeLocale "%d/%m/%Y" trDate)
       (T.unpack trCommodity)
@@ -203,11 +213,11 @@ rowToLine (TradeRow {..}) =
       trPrice
       trExpenses
       trTax
-rowToLine (RestructuringRow {..}) =
+rowToLine delim (RestructuringRow {..}) =
   let factor = if rrOldQty > 0 then rrNewQty / rrOldQty else 0
    in T.pack $
         printf
-          "R,%s,%s,%.6f"
+          (T.unpack $ T.intercalate delim ["R", "%s", "%s", "%.6f"])
           (formatTime defaultTimeLocale "%d/%m/%Y" rrDate)
           (T.unpack rrCommodity)
           factor
@@ -252,8 +262,8 @@ runApp outputFn Options {..} = do
           (0, [])
           relevantTxns
   -- Output
-  outputFn "Type,Date,Company,Shares,Price,Charges,Tax"
-  mapM_ (outputFn . rowToLine) (reverse rows)
+  outputFn $ T.intercalate delimiter ["Type", "Date", "Company", "Shares", "Price", "Charges", "Tax"]
+  mapM_ (outputFn . rowToLine delimiter) (reverse rows)
 
 amountHasCommodity :: CommoditySymbol -> Amount -> Bool
 amountHasCommodity comm amt = acommodity amt == comm

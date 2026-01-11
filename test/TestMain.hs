@@ -257,9 +257,9 @@ testLedgerFileEnvVar = testCase "Finds journal file from LEDGER_FILE env var and
               Lib.targetCurrency = "£",
               Lib.accountRegex = Lib.defaultAccountRegex,
               Lib.feesAcctRegex = Lib.defaultFeesRegex,
-              Lib.stampDutyAcctRegex = Lib.defaultStampDutyRegex
+              Lib.stampDutyAcctRegex = Lib.defaultStampDutyRegex,
+              Lib.delimiter = ","
             }
-
     (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
     output <- readIORef outputRef
 
@@ -293,7 +293,8 @@ testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal an
                 Lib.targetCurrency = "£",
                 Lib.accountRegex = Lib.defaultAccountRegex,
                 Lib.feesAcctRegex = Lib.defaultFeesRegex,
-                Lib.stampDutyAcctRegex = Lib.defaultStampDutyRegex
+                Lib.stampDutyAcctRegex = Lib.defaultStampDutyRegex,
+                Lib.delimiter = ","
               }
 
       (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -337,7 +338,7 @@ testSplitTransactionOutput = testCase "Correctly formats a Split transaction for
           splitTxn
 
   output <- case rows of
-    [row] -> return $ Lib.rowToLine row
+    [row] -> return $ Lib.rowToLine "," row
     _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
   -- Expected factor = new/old = 20/10 = 2
   let expectedOutput = "R,01/03/2023,GOOG,2.000000"
