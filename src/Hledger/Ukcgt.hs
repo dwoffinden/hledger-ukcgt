@@ -95,6 +95,9 @@ defaultStampDutyRegex = toRegexCI' "^expenses:taxes"
 defaultSplitsRegex :: Regexp
 defaultSplitsRegex = toRegexCI' "^equity:splits"
 
+matchesIncomeOrEquity :: Text -> Bool
+matchesIncomeOrEquity a = "equity" `T.isPrefixOf` a || "income" `T.isPrefixOf` a
+
 -- 1. Configuration & CLI
 data Options = Options
   { journalFile :: Maybe String,
@@ -330,12 +333,9 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
       totalValue = fromMaybe valueFromBalancingPostings valueFromCost
 
       -- Heuristics for Event Type
-      isIncomeOrEquity =
-        any
-          (\p -> "equity" `T.isPrefixOf` paccount p || "income" `T.isPrefixOf` paccount p)
-          (tpostings t)
-      isSplit =
-        any (matchesAccount (Acct defaultSplitsRegex) . paccount) (tpostings t)
+      isIncomeOrEquity = any (matchesIncomeOrEquity . paccount) (tpostings t)
+      isSplit = any (matchesAccount (Acct defaultSplitsRegex) . paccount) (tpostings t)
+
       -- D. Create the new row based on transaction type
       maybeNewRow :: Maybe CgtRow
       maybeNewRow
