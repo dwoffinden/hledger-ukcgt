@@ -183,9 +183,9 @@ data CgtRow
       }
 
 -- Allow using Quantity/Decimal in printf.
--- TODO: can we do this without losing any precision?
+-- TODO: can we do this without losing any precision going via Double?
 instance PrintfArg Quantity where
-  formatArg d = formatRealFloat (realToFrac d :: Double)
+  formatArg = formatRealFloat . realToFrac
 
 -- Format the CgtRow into the required string format
 rowToLine :: CgtRow -> Text
@@ -252,6 +252,12 @@ runApp outputFn Options {..} = do
   outputFn "Type,Date,Company,Shares,Price,Charges,Tax"
   mapM_ (outputFn . rowToLine) (reverse rows)
 
+amountHasCommodity :: CommoditySymbol -> Amount -> Bool
+amountHasCommodity comm amt = acommodity amt == comm
+
+postingAmounts :: Posting -> [Amount]
+postingAmounts = amountsRaw . pamount
+
 -- 4. Transaction Processor
 processTxn :: PriceOracle -> Text -> Text -> Regexp -> Regexp -> Regexp -> (Quantity, [CgtRow]) -> Transaction -> (Quantity, [CgtRow])
 processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampDutyAcctRegex (currentBal, rows) t =
@@ -259,7 +265,7 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
       toTarget :: Amount -> Quantity
       toTarget amt = case oracle (tdate t, acommodity amt, Just targetCurrency) of
         Just (_, rate) -> aquantity amt * rate
-        Nothing -> if acommodity amt == targetCurrency then aquantity amt else 0
+        Nothing -> if amountHasCommodity targetCurrency amt then aquantity amt else 0
 
       targetAcct = Acct targetAcctRegex
       -- A. Identify the Asset Posting (The Share Change)
@@ -268,14 +274,14 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
         filter
           ( \p ->
               matchesAccount targetAcct (paccount p)
-                && any ((== targetComm) . acommodity) (amountsRaw $ pamount p)
+                && any (amountHasCommodity targetComm) (amountsRaw $ pamount p)
           )
           (tpostings t)
       netChange :: Quantity
       netChange =
         sum $
           map
-            (sum . map aquantity . filter ((== targetComm) . acommodity) . amountsRaw . pamount)
+            (sum . map aquantity . filter (amountHasCommodity targetComm) . postingAmounts)
             assetPostings
       newBal :: Quantity
       newBal = currentBal + netChange
@@ -285,14 +291,12 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
       valueFromCost =
         case assetPostings of
           [p] ->
-            let amounts :: [Amount]
-                amounts = amountsRaw (pamount p)
-             in do
-                  assetAmount <- find (\a' -> acommodity a' == targetComm) amounts
-                  cost <- acost assetAmount
-                  return $ case cost of
-                    TotalCost costAmt -> toTarget costAmt
-                    UnitCost costAmt -> toTarget costAmt * abs netChange
+            do
+              assetAmount <- find (amountHasCommodity targetComm) (postingAmounts p)
+              cost <- acost assetAmount
+              return $ case cost of
+                TotalCost costAmt -> toTarget costAmt
+                UnitCost costAmt -> toTarget costAmt * abs netChange
           _ -> Nothing -- No single asset posting, or multiple. Fallback.
 
       -- Identify fees in target currency
@@ -300,14 +304,14 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
       feePostings :: [Posting]
       feePostings = filter (matchesAccount feesAcct . paccount) (tpostings t)
       totalFees :: Quantity
-      totalFees = abs $ sum $ map toTarget (concatMap (amountsRaw . pamount) feePostings)
+      totalFees = abs $ sum $ map toTarget (concatMap postingAmounts feePostings)
 
       -- Identify stamp duty in target currency
       stampDutyAcct = Acct stampDutyAcctRegex
       stampDutyPostings :: [Posting]
       stampDutyPostings = filter (matchesAccount stampDutyAcct . paccount) (tpostings t)
       totalStampDuty :: Quantity
-      totalStampDuty = abs $ sum $ map toTarget (concatMap (amountsRaw . pamount) stampDutyPostings)
+      totalStampDuty = abs $ sum $ map toTarget (concatMap postingAmounts stampDutyPostings)
 
       -- Fallback: get value from balancing postings
       balancingPostings :: [Posting]
@@ -320,7 +324,7 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
         ]
       valueFromBalancingPostings :: Quantity
       valueFromBalancingPostings =
-        abs $ sum $ map toTarget (concatMap (amountsRaw . pamount) balancingPostings)
+        abs $ sum $ map toTarget (concatMap postingAmounts balancingPostings)
 
       totalValue :: Quantity
       totalValue = fromMaybe valueFromBalancingPostings valueFromCost
