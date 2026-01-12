@@ -22,6 +22,7 @@ TODO:
   - allowances per tax year
 - multi-commodity output
 - corporate spinoffs (e.g. GE spinning off GEV and GEHC)
+- equalisation payments and notional distributions for accumulating funds. n.b. https://github.com/KapJI/capital-gains-calculator/issues/253
 
 ## Usage
 
