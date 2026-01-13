@@ -5,6 +5,7 @@ module TestMain where
 
 import Control.Exception (finally)
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef)
+import Data.List (find)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
@@ -472,6 +473,54 @@ testSaleWithTotalCost = testCase "Correctly processes a Sale with '@@' total cos
       assertEqual "Total tax is correct" 0 trTax
     _ -> assertFailure $ "Expected exactly one TradeRow for Sale, but got " ++ show (length rows)
 
+testNegativePriceSale :: TestTree
+testNegativePriceSale = testCase "Correctly calculates positive price for Sale with @@ total cost via file" $
+  withSystemTempDirectory "test-neg-price" $ \tmpDir -> do
+    let journalPath = tmpDir </> "test.journal"
+        journalContent =
+          T.unlines
+            [ "P 2025-11-28 $ £0.8",
+              "2025-11-28 Sale",
+              "    assets:broker:MSSB                    $6,939.91",
+              "    assets:broker:MSSB    -21.326 GOOG @@ $6,939.91"
+            ]
+    TIO.writeFile journalPath journalContent
+
+    let opts =
+          Lib.Options
+            { Lib.journalFile = Just journalPath,
+              Lib.commodity = "GOOG",
+              Lib.targetCurrency = "£",
+              Lib.accountRegex = Lib.defaultAccountRegex,
+              Lib.feesAcctRegex = Lib.defaultFeesRegex,
+              Lib.stampDutyAcctRegex = Lib.defaultStampDutyRegex,
+              Lib.delimiter = ","
+            }
+    (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+    output <- readIORef outputRef
+    let outputStr = T.unlines output
+
+    -- We expect the price to be positive.
+    -- Calculation:
+    -- Total Value = $6,939.91 * 0.8 = £5551.928
+    -- Quantity = 21.326
+    -- Price = 5551.928 / 21.326 = 260.3361
+    -- The output CSV line format: Type,Date,Company,Shares,Price,Charges,Tax
+    -- SELL,28/11/2025,GOOG,21.3260,260.3361,0.0000,0.0000
+
+    -- Helper to find the SELL line
+    let lines = T.lines outputStr
+    let sellLine = find (T.isPrefixOf "SELL") lines
+
+    case sellLine of
+      Nothing -> assertFailure $ "Could not find SELL line in output:\n" ++ T.unpack outputStr
+      Just line -> do
+        let parts = T.splitOn "," line
+        -- Price is index 4
+        let priceStr = parts !! 4
+        let price = read (T.unpack priceStr) :: Double
+        assertBool ("Price should be positive, got " ++ show price) (price > 0)
+
 withHomeDirectory :: FilePath -> IO () -> IO ()
 withHomeDirectory tmpDir action = do
   oldHome <- lookupEnv "HOME"
@@ -494,5 +543,6 @@ tests =
       testStampDutyTransaction,
       testFxTransaction,
       testVestTransaction,
-      testSaleWithTotalCost
+      testSaleWithTotalCost,
+      testNegativePriceSale
     ]

@@ -308,7 +308,7 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
               assetAmount <- find (amountHasCommodity targetComm) (postingAmounts p)
               cost <- acost assetAmount
               return $ case cost of
-                TotalCost costAmt -> toTarget costAmt
+                TotalCost costAmt -> abs $ toTarget costAmt
                 UnitCost costAmt -> toTarget costAmt * abs netChange
           _ -> Nothing -- No single asset posting, or multiple. Fallback.
 
