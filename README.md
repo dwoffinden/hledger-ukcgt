@@ -135,7 +135,7 @@ the exchange rate on the day of the transaction.
 
 ```journal
 ; Use a P directive to declare the market price of a commodity on a given day.
-; Here, on Sep 25 2025, 1 US Dollar is worth 0.80 British Pounds, and 1 GOOG is worth $100.
+; Here, on Sep 25 2025, 1 US Dollar is worth 0.80 British Pounds.
 P 2025-09-25 $ £0.80
 
 ; Now, record a sale where the proceeds are in dollars.
@@ -147,20 +147,20 @@ P 2025-09-25 $ £0.80
 
 #### Market Prices
 
-Hledger can also use market prices specified elsewhere in the journal
+Hledger can also use market prices specified in the journal for e.g. vest events.
 
 ```journal
 P 2025-09-25 $ £0.80
 P 2025-09-25 GOOG $100
 
 ; record a purchase or vest, market value is used
-2025-09-25 vest
+2025-09-25 Vest
   assets:broker      10 GOOG
   income
 
-2025-09-25 Sell GOOG in USD
-  assets:broker     -10 GOOG @ $100
-  assets:broker  $1,000
+2025-09-26 Sell
+  assets:broker     -10 GOOG @ $110
+  assets:broker  $1,100
 ```
 
 ##### GBX
