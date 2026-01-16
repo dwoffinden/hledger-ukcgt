@@ -227,7 +227,7 @@ main :: IO ()
 main = execParser (info (opts <**> helper) fullDesc) >>= runApp TIO.putStrLn
 
 runApp :: (Text -> IO ()) -> Options -> IO ()
-runApp outputFn Options {..} = do
+runApp outputFn opts@Options {..} = do
   -- Determine journal file
   journalPath <- case journalFile of
     Just path -> return path
@@ -251,14 +251,7 @@ runApp outputFn Options {..} = do
       relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns journal
       (_, rows) =
         foldl
-          ( processTxn
-              oracle
-              commodity
-              targetCurrency
-              accountRegex
-              feesAcctRegex
-              stampDutyAcctRegex
-          )
+          (processTxn oracle opts)
           (0, [])
           relevantTxns
   -- Output
@@ -272,29 +265,29 @@ postingAmounts :: Posting -> [Amount]
 postingAmounts = amountsRaw . pamount
 
 -- 4. Transaction Processor
-processTxn :: PriceOracle -> Text -> Text -> Regexp -> Regexp -> Regexp -> (Quantity, [CgtRow]) -> Transaction -> (Quantity, [CgtRow])
-processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampDutyAcctRegex (currentBal, rows) t =
-  let -- Convert an Amount to the target currency using the oracle
-      toTarget :: Amount -> Quantity
+processTxn :: PriceOracle -> Options -> (Quantity, [CgtRow]) -> Transaction -> (Quantity, [CgtRow])
+processTxn oracle Options {..} (currentBal, rows) t =
+  -- Convert an Amount to the target currency using the oracle
+  let toTarget :: Amount -> Quantity
       toTarget amt = case oracle (tdate t, acommodity amt, Just targetCurrency) of
         Just (_, rate) -> aquantity amt * rate
         Nothing -> if amountHasCommodity targetCurrency amt then aquantity amt else 0
 
-      targetAcct = Acct targetAcctRegex
+      targetAcct = Acct accountRegex
       -- A. Identify the Asset Posting (The Share Change)
       assetPostings :: [Posting]
       assetPostings =
         filter
           ( \p ->
               matchesAccount targetAcct (paccount p)
-                && any (amountHasCommodity targetComm) (amountsRaw $ pamount p)
+                && any (amountHasCommodity commodity) (amountsRaw $ pamount p)
           )
           (tpostings t)
       netChange :: Quantity
       netChange =
         sum $
           map
-            (sum . map aquantity . filter (amountHasCommodity targetComm) . postingAmounts)
+            (sum . map aquantity . filter (amountHasCommodity commodity) . postingAmounts)
             assetPostings
       newBal :: Quantity
       newBal = currentBal + netChange
@@ -305,7 +298,7 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
         case assetPostings of
           [p] ->
             do
-              assetAmount <- find (amountHasCommodity targetComm) (postingAmounts p)
+              assetAmount <- find (amountHasCommodity commodity) (postingAmounts p)
               cost <- acost assetAmount
               return $ case cost of
                 TotalCost costAmt -> abs $ toTarget costAmt
@@ -350,15 +343,15 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
       maybeNewRow :: Maybe CgtRow
       maybeNewRow
         -- 1. Split / Consolidation (Quantity changes, no value change)
-        | isSplit = Just $ RestructuringRow (tdate t) targetComm currentBal newBal
+        | isSplit = Just $ RestructuringRow (tdate t) commodity currentBal newBal
         -- 2. Spin-off / Grant (Positive Change, No Cash Cost)
         | netChange > 0 && totalValue < 0.01 && isIncomeOrEquity =
-            let mktPrice = getMarketValue oracle (tdate t) targetComm targetCurrency
+            let mktPrice = getMarketValue oracle (tdate t) commodity targetCurrency
              in Just $
                   TradeRow
                     (tdate t)
                     "Buy"
-                    targetComm
+                    commodity
                     netChange
                     mktPrice
                     totalFees
@@ -376,7 +369,7 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
                   TradeRow
                     (tdate t)
                     "Buy"
-                    targetComm
+                    commodity
                     netChange
                     price
                     totalFees
@@ -389,7 +382,7 @@ processTxn oracle targetComm targetCurrency targetAcctRegex feesAcctRegex stampD
                   TradeRow
                     (tdate t)
                     "Sell"
-                    targetComm
+                    commodity
                     (abs netChange)
                     price
                     totalFees

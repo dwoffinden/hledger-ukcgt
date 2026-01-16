@@ -80,6 +80,18 @@ feesAcctRegex = toRegexCI' "^expenses:fees"
 
 stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
 
+defaultOptions :: Lib.Options
+defaultOptions =
+  Lib.Options
+    { Lib.journalFile = Nothing,
+      Lib.commodity = "",
+      Lib.targetCurrency = "£",
+      Lib.accountRegex = defaultAccountRegex,
+      Lib.feesAcctRegex = feesAcctRegex,
+      Lib.stampDutyAcctRegex = stampDutyAcctRegex,
+      Lib.delimiter = ","
+    }
+
 -- Test Cases
 testBuyTransaction :: TestTree
 testBuyTransaction = testCase "Correctly identifies a Buy and creates a TradeRow" $ do
@@ -101,14 +113,11 @@ testBuyTransaction = testCase "Correctly identifies a Buy and creates a TradeRow
       feesAcctRegex = toRegexCI' "^expenses:fees"
       stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
 
+  let opts = defaultOptions {Lib.commodity = comm}
   let (finalBal, rows) =
         Lib.processTxn
           oracle
-          comm
-          "£"
-          Lib.defaultAccountRegex
-          Lib.defaultFeesRegex
-          Lib.defaultStampDutyRegex
+          opts
           (initialBal, [])
           buyTxn
 
@@ -138,14 +147,11 @@ testSellTransaction = testCase "Correctly identifies a Sell and creates a TradeR
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
       initialBal = 10 -- Start with 10 shares
+  let opts = defaultOptions {Lib.commodity = comm}
   let (finalBal, rows) =
         Lib.processTxn
           oracle
-          comm
-          "£"
-          Lib.defaultAccountRegex
-          Lib.defaultFeesRegex
-          Lib.defaultStampDutyRegex
+          opts
           (initialBal, [])
           sellTxn
 
@@ -178,14 +184,11 @@ testSplitTransaction = testCase "Correctly identifies a Split and creates a Rest
       feesAcctRegex = toRegexCI' "^expenses:fees"
       stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
 
+  let opts = defaultOptions {Lib.commodity = comm}
   let (finalBal, rows) =
         Lib.processTxn
           oracle
-          comm
-          "£"
-          Lib.defaultAccountRegex
-          Lib.defaultFeesRegex
-          Lib.defaultStampDutyRegex
+          opts
           (initialBal, [])
           splitTxn
 
@@ -217,14 +220,11 @@ testStampDutyTransaction = testCase "Correctly identifies a Buy with Stamp Duty"
       feesAcctRegex = toRegexCI' "^expenses:fees"
       stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
 
+  let opts = defaultOptions {Lib.commodity = comm}
   let (finalBal, rows) =
         Lib.processTxn
           oracle
-          comm
-          "£"
-          Lib.defaultAccountRegex
-          Lib.defaultFeesRegex
-          Lib.defaultStampDutyRegex
+          opts
           (initialBal, [])
           stampDutyTxn
 
@@ -327,14 +327,11 @@ testSplitTransactionOutput = testCase "Correctly formats a Split transaction for
       oracle = journalPriceOracle False journal
 
   -- Manually process the transaction
+  let opts = defaultOptions {Lib.commodity = commodity}
   let (_, rows) =
         Lib.processTxn
           oracle
-          commodity
-          "£"
-          Lib.defaultAccountRegex
-          Lib.defaultFeesRegex
-          Lib.defaultStampDutyRegex
+          opts
           (initialBal, [])
           splitTxn
 
@@ -363,14 +360,11 @@ testFxTransaction = testCase "Correctly converts currency for a sale" $ do
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
       initialBal = 10 -- Assume 10 shares initially for a sell
+  let opts = defaultOptions {Lib.commodity = comm}
   let (finalBal, rows) =
         Lib.processTxn
           oracle
-          comm
-          "£"
-          Lib.defaultAccountRegex
-          Lib.defaultFeesRegex
-          Lib.defaultStampDutyRegex
+          opts
           (initialBal, [])
           fxTxn
 
@@ -403,14 +397,11 @@ testVestTransaction = testCase "Correctly identifies a Vest transaction as a Buy
       comm = T.pack "GOOG"
       initialBal = 0
 
+  let opts = defaultOptions {Lib.commodity = comm}
   let (finalBal, rows) =
         Lib.processTxn
           oracle
-          comm
-          "£"
-          Lib.defaultAccountRegex
-          Lib.defaultFeesRegex
-          Lib.defaultStampDutyRegex
+          opts
           (initialBal, [])
           vestTxn
 
@@ -450,14 +441,11 @@ testSaleWithTotalCost = testCase "Correctly processes a Sale with '@@' total cos
       comm = T.pack "GOOG"
       initialBal = 10
 
+  let opts = defaultOptions {Lib.commodity = comm}
   let (finalBal, rows) =
         Lib.processTxn
           oracle
-          comm
-          "£"
-          Lib.defaultAccountRegex
-          Lib.defaultFeesRegex
-          Lib.defaultStampDutyRegex
+          opts
           (initialBal, [])
           saleTxn
 
