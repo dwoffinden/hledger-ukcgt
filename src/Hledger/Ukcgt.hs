@@ -15,6 +15,7 @@ module Hledger.Ukcgt
   )
 where
 
+import Control.Monad (when)
 import Control.Monad.Trans.Except (runExceptT)
 import Data.Decimal (Decimal)
 import Data.List (find, sortBy)
@@ -67,6 +68,7 @@ import Options.Applicative
     showDefault,
     showDefaultWith,
     strOption,
+    switch,
     value,
     (<**>),
   )
@@ -106,7 +108,8 @@ data Options = Options
     accountRegex :: Regexp,
     feesAcctRegex :: Regexp,
     stampDutyAcctRegex :: Regexp,
-    delimiter :: Text
+    delimiter :: Text,
+    outputHeader :: Bool
   }
 
 -- Show the default value for a Hledger Regexp
@@ -174,6 +177,10 @@ opts =
                   <> metavar "DELIMITER"
               )
         )
+    <*> switch
+      ( long "header"
+          <> help "Output CSV header (default: off)"
+      )
 
 -- 2. Data Structure for Calculator
 -- https://cgtcalculator.com/instructions.htm
@@ -255,7 +262,7 @@ runApp outputFn opts@Options {..} = do
           (0, [])
           relevantTxns
   -- Output
-  outputFn $ T.intercalate delimiter ["Type", "Date", "Company", "Shares", "Price", "Charges", "Tax"]
+  when outputHeader $ outputFn $ T.intercalate delimiter ["Type", "Date", "Company", "Shares", "Price", "Charges", "Tax"]
   mapM_ (outputFn . rowToLine delimiter) (reverse rows)
 
 amountHasCommodity :: CommoditySymbol -> Amount -> Bool

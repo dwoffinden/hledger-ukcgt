@@ -89,7 +89,8 @@ defaultOptions =
       Lib.accountRegex = defaultAccountRegex,
       Lib.feesAcctRegex = feesAcctRegex,
       Lib.stampDutyAcctRegex = stampDutyAcctRegex,
-      Lib.delimiter = ","
+      Lib.delimiter = ",",
+      Lib.outputHeader = False
     }
 
 -- Test Cases
@@ -259,15 +260,15 @@ testLedgerFileEnvVar = testCase "Finds journal file from LEDGER_FILE env var and
               Lib.accountRegex = Lib.defaultAccountRegex,
               Lib.feesAcctRegex = Lib.defaultFeesRegex,
               Lib.stampDutyAcctRegex = Lib.defaultStampDutyRegex,
-              Lib.delimiter = ","
+              Lib.delimiter = ",",
+              Lib.outputHeader = False
             }
     (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
     output <- readIORef outputRef
 
     let expectedOutput =
           T.unlines
-            [ "Type,Date,Company,Shares,Price,Charges,Tax",
-              "BUY,15/01/2025,GOOG,1.0000,10.0000,0.5000,0.0000"
+            [ "BUY,15/01/2025,GOOG,1.0000,10.0000,0.5000,0.0000"
             ]
     assertEqual "Output should match expected cgtcalculator CSV format for a Buy" expectedOutput (T.unlines output)
     unsetEnv "LEDGER_FILE"
@@ -295,7 +296,8 @@ testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal an
                 Lib.accountRegex = Lib.defaultAccountRegex,
                 Lib.feesAcctRegex = Lib.defaultFeesRegex,
                 Lib.stampDutyAcctRegex = Lib.defaultStampDutyRegex,
-                Lib.delimiter = ","
+                Lib.delimiter = ",",
+                Lib.outputHeader = False
               }
 
       (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -304,8 +306,7 @@ testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal an
       assertEqual
         "Output should match expected cgtcalculator CSV format for a Sell"
         ( T.unlines
-            [ "Type,Date,Company,Shares,Price,Charges,Tax",
-              "SELL,20/02/2025,MSFT,10.0000,200.0000,2.0000,0.0000"
+            [ "SELL,20/02/2025,MSFT,10.0000,200.0000,2.0000,0.0000"
             ]
         )
         (T.unlines output)
@@ -482,7 +483,8 @@ testNegativePriceSale = testCase "Correctly calculates positive price for Sale w
               Lib.accountRegex = Lib.defaultAccountRegex,
               Lib.feesAcctRegex = Lib.defaultFeesRegex,
               Lib.stampDutyAcctRegex = Lib.defaultStampDutyRegex,
-              Lib.delimiter = ","
+              Lib.delimiter = ",",
+              Lib.outputHeader = False
             }
     (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
     output <- readIORef outputRef
