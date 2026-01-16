@@ -253,15 +253,9 @@ testLedgerFileEnvVar = testCase "Finds journal file from LEDGER_FILE env var and
     TIO.writeFile journalPath journalContent
     setEnv "LEDGER_FILE" journalPath
     let opts =
-          Lib.Options
+          defaultOptions
             { Lib.journalFile = Nothing,
-              Lib.commodity = "GOOG",
-              Lib.targetCurrency = "£",
-              Lib.accountRegex = Lib.defaultAccountRegex,
-              Lib.feesAcctRegex = Lib.defaultFeesRegex,
-              Lib.stampDutyAcctRegex = Lib.defaultStampDutyRegex,
-              Lib.delimiter = ",",
-              Lib.outputHeader = False
+              Lib.commodity = "GOOG"
             }
     (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
     output <- readIORef outputRef
@@ -289,15 +283,9 @@ testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal an
       -- Make sure LEDGER_FILE is not set, so it falls back to the default path
       unsetEnv "LEDGER_FILE"
       let opts =
-            Lib.Options
+            defaultOptions
               { Lib.journalFile = Nothing,
-                Lib.commodity = "MSFT",
-                Lib.targetCurrency = "£",
-                Lib.accountRegex = Lib.defaultAccountRegex,
-                Lib.feesAcctRegex = Lib.defaultFeesRegex,
-                Lib.stampDutyAcctRegex = Lib.defaultStampDutyRegex,
-                Lib.delimiter = ",",
-                Lib.outputHeader = False
+                Lib.commodity = "MSFT"
               }
 
       (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -476,15 +464,9 @@ testNegativePriceSale = testCase "Correctly calculates positive price for Sale w
     TIO.writeFile journalPath journalContent
 
     let opts =
-          Lib.Options
+          defaultOptions
             { Lib.journalFile = Just journalPath,
-              Lib.commodity = "GOOG",
-              Lib.targetCurrency = "£",
-              Lib.accountRegex = Lib.defaultAccountRegex,
-              Lib.feesAcctRegex = Lib.defaultFeesRegex,
-              Lib.stampDutyAcctRegex = Lib.defaultStampDutyRegex,
-              Lib.delimiter = ",",
-              Lib.outputHeader = False
+              Lib.commodity = "GOOG"
             }
     (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
     output <- readIORef outputRef
