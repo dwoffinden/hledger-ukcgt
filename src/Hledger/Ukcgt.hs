@@ -109,7 +109,8 @@ data Options = Options
     feesAcctRegex :: Regexp,
     stampDutyAcctRegex :: Regexp,
     delimiter :: Text,
-    outputHeader :: Bool
+    outputHeader :: Bool,
+    debug :: Bool
   }
 
 -- Show the default value for a Hledger Regexp
@@ -181,6 +182,10 @@ opts =
       ( long "header"
           <> help "Output CSV header (default: off)"
       )
+    <*> switch
+      ( long "debug"
+          <> help "Output debug info (default: off)"
+      )
 
 -- 2. Data Structure for Calculator
 -- https://cgtcalculator.com/instructions.htm
@@ -193,14 +198,17 @@ data CgtRow
         trPrice :: Quantity,
         trExpenses :: Quantity,
         trTax :: Quantity,
+        trBalance :: Quantity,
         trNotes :: Text
       }
   | RestructuringRow
       { rrDate :: Day,
         rrCommodity :: Text,
         rrOldQty :: Quantity,
-        rrNewQty :: Quantity
+        rrNewQty :: Quantity,
+        rrBalance :: Quantity
       }
+  deriving (Show)
 
 -- Allow using Quantity/Decimal in printf.
 -- TODO: can we do this without losing any precision going via Double?
@@ -258,8 +266,11 @@ runApp outputFn opts@Options {..} = do
       relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns journal
       (_, rows) = foldl (processTxn oracle opts) (0, []) relevantTxns
   -- Output
-  when outputHeader $ outputFn $ T.intercalate delimiter ["Type", "Date", "Company", "Shares", "Price", "Charges", "Tax"]
-  mapM_ (outputFn . rowToLine delimiter) (reverse rows)
+  if debug
+    then mapM_ (outputFn . T.pack . show) (reverse rows)
+    else do
+      when outputHeader $ outputFn $ T.intercalate delimiter ["Type", "Date", "Company", "Shares", "Price", "Charges", "Tax"]
+      mapM_ (outputFn . rowToLine delimiter) (reverse rows)
 
 amountHasCommodity :: CommoditySymbol -> Amount -> Bool
 amountHasCommodity comm amt = acommodity amt == comm
@@ -346,7 +357,7 @@ processTxn oracle Options {..} (currentBal, rows) t =
       maybeNewRow :: Maybe CgtRow
       maybeNewRow
         -- 1. Split / Consolidation (Quantity changes, no value change)
-        | isSplit = Just $ RestructuringRow (tdate t) commodity currentBal newBal
+        | isSplit = Just $ RestructuringRow (tdate t) commodity currentBal newBal newBal
         -- 2. Spin-off / Grant (Positive Change, No Cash Cost)
         | netChange > 0 && totalValue < 0.01 && isIncomeOrEquity =
             let mktPrice = getMarketValue oracle (tdate t) commodity targetCurrency
@@ -359,6 +370,7 @@ processTxn oracle Options {..} (currentBal, rows) t =
                     mktPrice
                     totalFees
                     totalStampDuty
+                    newBal
                     "Spin-off/Grant (Mkt Val Est)"
         -- 3. Standard Buy (Positive Change, Paid Cash)
         | netChange > 0 =
@@ -377,6 +389,7 @@ processTxn oracle Options {..} (currentBal, rows) t =
                     price
                     totalFees
                     totalStampDuty
+                    newBal
                     (tdescription t)
         -- 4. Standard Sell (Negative Change)
         | netChange < 0 =
@@ -390,6 +403,7 @@ processTxn oracle Options {..} (currentBal, rows) t =
                     price
                     totalFees
                     totalStampDuty
+                    newBal
                     (tdescription t)
         -- 5. Fallback (ignore)
         | otherwise = Nothing

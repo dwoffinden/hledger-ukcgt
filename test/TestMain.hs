@@ -90,7 +90,8 @@ defaultOptions =
       Lib.feesAcctRegex = feesAcctRegex,
       Lib.stampDutyAcctRegex = stampDutyAcctRegex,
       Lib.delimiter = ",",
-      Lib.outputHeader = False
+      Lib.outputHeader = False,
+      Lib.debug = False
     }
 
 -- Test Cases
@@ -131,6 +132,7 @@ testBuyTransaction = testCase "Correctly identifies a Buy and creates a TradeRow
       assertApproxEqual "Unit price is correct (10)" 10 trPrice 0.0001
       assertEqual "Total fees are correct" 5 trExpenses
       assertEqual "Total tax is correct" 0 trTax -- No explicit tax in buyTxn
+      assertEqual "Balance is correct" 10 trBalance
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
 
 testSellTransaction :: TestTree
@@ -164,6 +166,7 @@ testSellTransaction = testCase "Correctly identifies a Sell and creates a TradeR
       assertApproxEqual "Unit price is correct (15.00)" 15.00 trPrice 0.0001
       assertEqual "Total fees are correct" 0 trExpenses -- No fees in this transaction
       assertEqual "Total tax is correct" 0 trTax -- No explicit tax in sellTxn
+      assertEqual "Balance is correct" 5 trBalance
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
 
 testSplitTransaction :: TestTree
@@ -198,6 +201,7 @@ testSplitTransaction = testCase "Correctly identifies a Split and creates a Rest
     [RestructuringRow {..}] -> do
       assertEqual "Old Qty is 10" 10 rrOldQty
       assertEqual "New Qty is 20" 20 rrNewQty
+      assertEqual "Balance is 20" 20 rrBalance
     _ -> assertFailure $ "Expected exactly one RestructuringRow, but got " ++ show (length rows)
 
 testStampDutyTransaction :: TestTree
@@ -237,6 +241,7 @@ testStampDutyTransaction = testCase "Correctly identifies a Buy with Stamp Duty"
       assertApproxEqual "Unit price is correct (10)" 10 trPrice 0.0001
       assertEqual "Total fees are correct" 5 trExpenses
       assertEqual "Total tax is correct" 0.25 trTax
+      assertEqual "Balance is correct" 10 trBalance
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
 
 testLedgerFileEnvVar :: TestTree
@@ -366,6 +371,7 @@ testFxTransaction = testCase "Correctly converts currency for a sale" $ do
       -- \$1000 * £0.80/$ = £800. £800 / 10 shares = £80.00
       assertEqual "Total fees are correct" 0 trExpenses
       assertEqual "Total tax is correct" 0 trTax
+      assertEqual "Balance is correct" 0 trBalance
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
 
 testVestTransaction :: TestTree
@@ -402,6 +408,7 @@ testVestTransaction = testCase "Correctly identifies a Vest transaction as a Buy
       assertApproxEqual "Unit price is correct (market price)" 1150.0 trPrice 0.0001
       assertEqual "Total fees are correct" 0 trExpenses
       assertEqual "Total tax is correct" 0 trTax
+      assertEqual "Balance is correct" 2.121 trBalance
     _ -> assertFailure $ "Expected exactly one TradeRow for Vest, but got " ++ show (length rows)
 
 testSaleWithTotalCost :: TestTree
@@ -448,6 +455,7 @@ testSaleWithTotalCost = testCase "Correctly processes a Sale with '@@' total cos
       -- Fees: $0.16 * 0.8 = £0.128
       assertApproxEqual "Total fees are correct" 0.128 trExpenses 0.0001
       assertEqual "Total tax is correct" 0 trTax
+      assertEqual "Balance is correct" 4.879 trBalance
     _ -> assertFailure $ "Expected exactly one TradeRow for Sale, but got " ++ show (length rows)
 
 testNegativePriceSale :: TestTree
@@ -491,7 +499,36 @@ testNegativePriceSale = testCase "Correctly calculates positive price for Sale w
         -- Price is index 4
         let priceStr = parts !! 4
         let price = read (T.unpack priceStr) :: Double
-        assertBool ("Price should be positive, got " ++ show price) (price > 0)
+        assertBool "Price should be positive" (price > 0)
+        assertApproxEqual "Price should be correct" 260.3361 price 0.0001
+
+testDebugOutput :: TestTree
+testDebugOutput = testCase "Debug output shows internal representation" $ do
+  let opts = defaultOptions {Lib.debug = True, Lib.commodity = "GOOG"}
+  let txn =
+        t
+          (fromGregorian 2025 1 15)
+          "Buy"
+          [ p "assets:broker:GOOG" 10 "GOOG",
+            p "assets:cash" (-100) "GBP"
+          ]
+  let journal = addTransaction txn nulljournal
+
+  withSystemTempDirectory "test-debug" $ \tmpDir -> do
+    withHomeDirectory tmpDir $ do
+      let journalPath = tmpDir </> ".hledger.journal"
+      let journalContent = "2025-01-15 Buy\n  assets:broker:GOOG  10 GOOG @ 10 GBP\n  assets:cash         -100 GBP"
+      TIO.writeFile journalPath (T.pack journalContent)
+
+      let opts' = opts {Lib.journalFile = Just journalPath}
+
+      (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts'
+      output <- readIORef outputRef
+      let outputStr = T.unlines output
+
+      -- Check if output contains "TradeRow" (Show instance)
+      assertBool "Output should contain TradeRow representation" (T.isInfixOf "TradeRow" outputStr)
+      assertBool "Output should contain balance field" (T.isInfixOf "trBalance =" outputStr)
 
 withHomeDirectory :: FilePath -> IO () -> IO ()
 withHomeDirectory tmpDir action = do
@@ -511,6 +548,7 @@ tests =
       testSplitTransaction,
       testLedgerFileEnvVar,
       testDefaultJournalFile,
+      testDebugOutput,
       testSplitTransactionOutput,
       testStampDutyTransaction,
       testFxTransaction,
