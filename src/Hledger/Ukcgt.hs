@@ -256,11 +256,7 @@ runApp outputFn opts@Options {..} = do
   -- Build Price Oracle (Process P directives)
   let oracle = journalPriceOracle True journal
       relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns journal
-      (_, rows) =
-        foldl
-          (processTxn oracle opts)
-          (0, [])
-          relevantTxns
+      (_, rows) = foldl (processTxn oracle opts) (0, []) relevantTxns
   -- Output
   when outputHeader $ outputFn $ T.intercalate delimiter ["Type", "Date", "Company", "Shares", "Price", "Charges", "Tax"]
   mapM_ (outputFn . rowToLine delimiter) (reverse rows)
