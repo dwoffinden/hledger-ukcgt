@@ -91,7 +91,7 @@ defaultOptions =
       Lib.stampDutyAcctRegex = stampDutyAcctRegex,
       Lib.delimiter = ",",
       Lib.outputHeader = False,
-      Lib.debug = False
+      Lib.outputFormat = Lib.OutputCSV
     }
 
 -- Test Cases
@@ -504,7 +504,7 @@ testNegativePriceSale = testCase "Correctly calculates positive price for Sale w
 
 testDebugOutput :: TestTree
 testDebugOutput = testCase "Debug output shows internal representation" $ do
-  let opts = defaultOptions {Lib.debug = True, Lib.commodity = "GOOG"}
+  let opts = defaultOptions {Lib.outputFormat = Lib.OutputDebug, Lib.commodity = "GOOG"}
   let txn =
         t
           (fromGregorian 2025 1 15)

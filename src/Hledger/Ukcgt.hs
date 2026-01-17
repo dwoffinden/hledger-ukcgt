@@ -8,6 +8,7 @@ module Hledger.Ukcgt
     processTxn,
     CgtRow (..),
     Options (..),
+    OutputFormat (..),
     rowToLine,
     defaultAccountRegex,
     defaultFeesRegex,
@@ -110,8 +111,11 @@ data Options = Options
     stampDutyAcctRegex :: Regexp,
     delimiter :: Text,
     outputHeader :: Bool,
-    debug :: Bool
+    outputFormat :: OutputFormat
   }
+
+data OutputFormat = OutputCSV | OutputDebug
+  deriving (Show, Eq)
 
 -- Show the default value for a Hledger Regexp
 showRegexDefault :: Mod f Regexp
@@ -182,10 +186,19 @@ opts =
       ( long "header"
           <> help "Output CSV header (default: off)"
       )
-    <*> switch
-      ( long "debug"
-          <> help "Output debug info (default: off)"
+    <*> option
+      outputFormatReader
+      ( long "output"
+          <> short 'o'
+          <> help "Output format: csv, debug (default: csv)"
+          <> value OutputCSV
       )
+
+outputFormatReader :: ReadM OutputFormat
+outputFormatReader = eitherReader $ \s -> case s of
+  "csv" -> Right OutputCSV
+  "debug" -> Right OutputDebug
+  _ -> Left $ "Unknown output format: " ++ s
 
 -- 2. Data Structure for Calculator
 -- https://cgtcalculator.com/instructions.htm
@@ -266,9 +279,9 @@ runApp outputFn opts@Options {..} = do
       relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns journal
       (_, rows) = foldl (processTxn oracle opts) (0, []) relevantTxns
   -- Output
-  if debug
-    then mapM_ (outputFn . T.pack . show) (reverse rows)
-    else do
+  case outputFormat of
+    OutputDebug -> mapM_ (outputFn . T.pack . show) (reverse rows)
+    OutputCSV -> do
       when outputHeader $ outputFn $ T.intercalate delimiter ["Type", "Date", "Company", "Shares", "Price", "Charges", "Tax"]
       mapM_ (outputFn . rowToLine delimiter) (reverse rows)
 

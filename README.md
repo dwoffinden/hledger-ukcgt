@@ -53,6 +53,29 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
 - `-d, --delimiter DELIMITER`
   - Output field delimiter (e.g., `,`, ` ` for space, `$'\t'` for a tab in bash/zsh).
   - Default: `,`
+- `-o, --output FORMAT`
+  - Output format. Options: `csv`, `debug`.
+  - `csv`: Standard CSV output (compatible with cgtcalculator.com).
+  - `debug`: Dumps the internal representation of the transaction rows, including running balance.
+  - Default: `csv`
+
+### Debugging
+
+To see the internal representation of how transactions are processed, use:
+
+```shell
+hledger-ukcgt -f my.journal --output debug
+```
+
+To enable `hledger`'s own internal debug output (for parsing/matching issues), you can use the standard `--debug` flag:
+
+```shell
+# Level 1 debug output
+hledger-ukcgt -f my.journal --debug=1
+
+# Level 9 (verbose) debug output
+hledger-ukcgt -f my.journal --debug=9
+```
 
 ### Journal Examples
 
