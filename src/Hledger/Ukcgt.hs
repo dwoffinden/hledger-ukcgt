@@ -215,7 +215,6 @@ data TradeType = Buy | Sell
 
 -- | Format TradeType as a string for output.
 formatTradeType :: OutputFormat -> TradeType -> String
-formatTradeType OutputCgtCalc Buy = "TRANSFER"
 formatTradeType _ Buy = "BUY"
 formatTradeType _ Sell = "SELL"
 
@@ -231,19 +230,21 @@ data CgtRow
         trExpenses :: Quantity,
         trTax :: Quantity,
         trBalance :: Quantity,
+        trCurrency :: Text,
         trNotes :: Text
       }
   | RestructuringRow
       { rrDate :: Day,
         rrCommodity :: Text,
         rrOldQty :: Quantity,
-        rrNewQty :: Quantity
+        rrNewQty :: Quantity,
+        rrCurrency :: Text
       }
 
 instance Show CgtRow where
   show TradeRow {..} =
     printf
-      "TradeRow {trDate = %s, trType = %s, trCommodity = %s, trQty = %s, trPrice = %s, trExpenses = %s, trTax = %s, trBalance = %s, trNotes = %s}"
+      "TradeRow {trDate = %s, trType = %s, trCommodity = %s, trQty = %s, trPrice = %s, trExpenses = %s, trTax = %s, trBalance = %s, trCurrency = %s, trNotes = %s}"
       (show trDate)
       (show trType)
       (show trCommodity)
@@ -252,14 +253,16 @@ instance Show CgtRow where
       (formatQty trExpenses)
       (formatQty trTax)
       (formatQty trBalance)
+      (show trCurrency)
       (show trNotes)
   show RestructuringRow {..} =
     printf
-      "RestructuringRow {rrDate = %s, rrCommodity = %s, rrOldQty = %s, rrNewQty = %s}"
+      "RestructuringRow {rrDate = %s, rrCommodity = %s, rrOldQty = %s, rrNewQty = %s, rrCurrency = %s}"
       (show rrDate)
       (show rrCommodity)
       (formatQty rrOldQty)
       (formatQty rrNewQty)
+      (show rrCurrency)
 
 formatQty :: Quantity -> String
 formatQty q = printf "%.4f" (realToFrac q :: Double)
@@ -269,45 +272,70 @@ formatQty q = printf "%.4f" (realToFrac q :: Double)
 instance PrintfArg Quantity where
   formatArg = formatRealFloat . realToFrac
 
--- Format the CgtRow into the required string format
-rowToLine :: OutputFormat -> CgtRow -> Text
+-- Format the CgtRow into the required string format(s)
+rowToLine :: OutputFormat -> CgtRow -> [Text]
 rowToLine OutputCgtCalculator (TradeRow {..}) =
-  T.pack $
-    printf
-      (intercalate "\t" ["%s", "%s", "%s", "%.4f", "%.4f", "%.4f", "%.4f"])
-      (formatTradeType OutputCgtCalculator trType)
-      (formatTime defaultTimeLocale "%d/%m/%Y" trDate)
-      (T.unpack trCommodity)
-      trQty
-      trPrice
-      trExpenses
-      trTax
+  [ T.pack $
+      printf
+        (intercalate "\t" ["%s", "%s", "%s", "%.4f", "%.4f", "%.4f", "%.4f"])
+        (formatTradeType OutputCgtCalculator trType)
+        (formatTime defaultTimeLocale "%d/%m/%Y" trDate)
+        (T.unpack trCommodity)
+        trQty
+        trPrice
+        trExpenses
+        trTax
+  ]
 rowToLine OutputCgtCalculator (RestructuringRow {..}) =
   let factor = if rrOldQty > 0 then rrNewQty / rrOldQty else 0
-   in T.pack $
-        printf
-          (intercalate "\t" ["R", "%s", "%s", "%.6f"])
-          (formatTime defaultTimeLocale "%d/%m/%Y" rrDate)
-          (T.unpack rrCommodity)
-          factor
+   in [ T.pack $
+          printf
+            (intercalate "\t" ["R", "%s", "%s", "%.6f"])
+            (formatTime defaultTimeLocale "%d/%m/%Y" rrDate)
+            (T.unpack rrCommodity)
+            factor
+      ]
 rowToLine OutputCgtCalc (TradeRow {..}) =
-  T.pack $
-    printf
-      "%s,%s,%s,%.4f,%.4f,%.4f,GBP"
-      (formatTime defaultTimeLocale "%Y-%m-%d" trDate)
-      (formatTradeType OutputCgtCalc trType)
-      (T.unpack trCommodity)
-      trQty
-      trPrice
-      (trExpenses + trTax)
+  let -- Cash flow row
+      -- For BUY: we transfer IN the total cost (positive quantity 1, price = cost)
+      -- For SELL: we transfer OUT the proceeds (positive quantity 1, price = -proceeds)
+      -- totalValue is (qty * price) as calculated in processTxn.
+      -- Total external cash flow for BUY = netValue + fees + tax
+      -- Total external cash flow for SELL = netValue - fees - tax
+      cashAmount = case trType of
+        Buy -> (trQty * trPrice) + trExpenses + trTax
+        Sell -> -((trQty * trPrice) - trExpenses - trTax)
+      cashRow =
+        T.pack $
+          printf
+            "%s,TRANSFER,,1,%.4f,0.00,%s"
+            (formatTime defaultTimeLocale "%Y-%m-%d" trDate)
+            cashAmount
+            (T.unpack trCurrency)
+      tradeRow =
+        T.pack $
+          printf
+            "%s,%s,%s,%.4f,%.4f,%.4f,%s"
+            (formatTime defaultTimeLocale "%Y-%m-%d" trDate)
+            (formatTradeType OutputCgtCalc trType)
+            (T.unpack trCommodity)
+            trQty
+            trPrice
+            (trExpenses + trTax)
+            (T.unpack trCurrency)
+   in case trType of
+        Buy -> [cashRow, tradeRow]
+        Sell -> [tradeRow, cashRow]
 rowToLine OutputCgtCalc (RestructuringRow {..}) =
-  T.pack $
-    printf
-      "%s,STOCK_SPLIT,%s,%.6f,0.00,0.00,GBP"
-      (formatTime defaultTimeLocale "%Y-%m-%d" rrDate)
-      (T.unpack rrCommodity)
-      (rrNewQty - rrOldQty)
-rowToLine OutputDebug row = T.pack $ show row
+  [ T.pack $
+      printf
+        "%s,STOCK_SPLIT,%s,%.6f,0.00,0.00,%s"
+        (formatTime defaultTimeLocale "%Y-%m-%d" rrDate)
+        (T.unpack rrCommodity)
+        (rrNewQty - rrOldQty)
+        (T.unpack rrCurrency)
+  ]
+rowToLine OutputDebug row = [T.pack $ show row]
 
 -- 3. Main Execution
 main :: IO ()
@@ -338,10 +366,8 @@ runApp outputFn opts@Options {..} = do
       relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns journal
       (_, rows) = foldl (processTxn oracle opts) (0, []) relevantTxns
   -- Output
-  case outputFormat of
-    OutputDebug -> mapM_ (outputFn . T.pack . show) (reverse rows)
-    OutputCgtCalculator -> mapM_ (outputFn . rowToLine outputFormat) (reverse rows)
-    OutputCgtCalc -> mapM_ (outputFn . rowToLine outputFormat) (reverse rows)
+  let outputRows = concatMap (rowToLine outputFormat) (reverse rows)
+  mapM_ outputFn outputRows
 
 amountHasCommodity :: CommoditySymbol -> Amount -> Bool
 amountHasCommodity comm amt = acommodity amt == comm
@@ -428,7 +454,7 @@ processTxn oracle Options {..} (currentBal, rows) t =
       maybeNewRow :: Maybe CgtRow
       maybeNewRow
         -- 1. Split / Consolidation (Quantity changes, no value change)
-        | isSplit = Just $ RestructuringRow (tdate t) commodity currentBal newBal
+        | isSplit = Just $ RestructuringRow (tdate t) commodity currentBal newBal targetCurrency
         -- 2. Spin-off / Grant (Positive Change, No Cash Cost)
         | netChange > 0 && totalValue < 0.01 && isIncomeOrEquity =
             let mktPrice = getMarketValue oracle (tdate t) commodity targetCurrency
@@ -442,6 +468,7 @@ processTxn oracle Options {..} (currentBal, rows) t =
                     totalFees
                     totalStampDuty
                     newBal
+                    targetCurrency
                     "Spin-off/Grant (Mkt Val Est)"
         -- 3. Standard Buy (Positive Change, Paid Cash)
         | netChange > 0 =
@@ -461,6 +488,7 @@ processTxn oracle Options {..} (currentBal, rows) t =
                     totalFees
                     totalStampDuty
                     newBal
+                    targetCurrency
                     (tdescription t)
         -- 4. Standard Sell (Negative Change)
         | netChange < 0 =
@@ -475,6 +503,7 @@ processTxn oracle Options {..} (currentBal, rows) t =
                     totalFees
                     totalStampDuty
                     newBal
+                    targetCurrency
                     (tdescription t)
         -- 5. Fallback (ignore)
         | otherwise = Nothing

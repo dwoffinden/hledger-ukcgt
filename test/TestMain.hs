@@ -142,12 +142,12 @@ testCgtCalcBuyAsTransfer = testCase "Correctly formats a Buy as TRANSFER for cgt
           (fromGregorian 2023 1 10)
           "Stock purchase"
           [ p "assets:broker:GOOG" 10 "GOOG",
-            p "assets:bank" (-100) "£"
+            p "assets:bank" (-100) "GBP"
           ]
       journal = addTransaction buyTxn nulljournal
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
-  let opts = defaultOptions {Lib.commodity = comm, Lib.outputFormat = Lib.OutputCgtCalc}
+  let opts = defaultOptions {Lib.commodity = comm, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputCgtCalc}
 
   let (_, rows) =
         Lib.processTxn
@@ -157,11 +157,50 @@ testCgtCalcBuyAsTransfer = testCase "Correctly formats a Buy as TRANSFER for cgt
           buyTxn
 
   output <- case rows of
-    [row] -> return $ Lib.rowToLine Lib.OutputCgtCalc row
+    [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputCgtCalc row
     _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
-  -- 10 GOOG for £10 each
-  let expectedOutput = "2023-01-10,TRANSFER,GOOG,10.0000,10.0000,0.0000,GBP"
-  assertEqual "cgt-calc Buy as TRANSFER output format is correct" expectedOutput output
+  -- 10 GOOG for £10 each. Total cost = 100
+  let expectedOutput =
+        T.unlines
+          [ "2023-01-10,TRANSFER,,1,100.0000,0.00,GBP",
+            "2023-01-10,BUY,GOOG,10.0000,10.0000,0.0000,GBP"
+          ]
+  assertEqual "cgt-calc Buy with cash transfer output format is correct" expectedOutput output
+
+testCgtCalcSellAsProceeds :: TestTree
+testCgtCalcSellAsProceeds = testCase "Correctly formats a Sell with cash transfer for cgt-calc" $ do
+  let sellTxn :: Transaction
+      sellTxn =
+        t
+          (fromGregorian 2023 2 15)
+          "Stock sale"
+          [ p "assets:broker:GOOG" (-5) "GOOG",
+            p "assets:bank" 75 "GBP"
+          ]
+      journal = addTransaction sellTxn nulljournal
+      oracle = journalPriceOracle False journal
+      comm = T.pack "GOOG"
+
+  let opts = defaultOptions {Lib.commodity = comm, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputCgtCalc}
+  let (_, rows) =
+        Lib.processTxn
+          oracle
+          opts
+          (10, []) -- Start with some balance
+          sellTxn
+
+  output <- case rows of
+    [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputCgtCalc row
+    _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
+
+  -- 5 GOOG for £15 each. Total proceeds = 75.
+  -- Cash transfer row should be -75.0000
+  let expectedOutput =
+        T.unlines
+          [ "2023-02-15,SELL,GOOG,5.0000,15.0000,0.0000,GBP",
+            "2023-02-15,TRANSFER,,1,-75.0000,0.00,GBP"
+          ]
+  assertEqual "cgt-calc Sell with cash transfer output format is correct" expectedOutput output
 
 testSellTransaction :: TestTree
 testSellTransaction = testCase "Correctly identifies a Sell and creates a TradeRow" $ do
@@ -357,10 +396,10 @@ testSplitTransactionOutput = testCase "Correctly formats a Split transaction for
           splitTxn
 
   output <- case rows of
-    [row] -> return $ Lib.rowToLine Lib.OutputCgtCalculator row
+    [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputCgtCalculator row
     _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
   -- Expected factor = new/old = 20/10 = 2
-  let expectedOutput = "R\t01/03/2023\tGOOG\t2.000000"
+  let expectedOutput = T.unlines ["R\t01/03/2023\tGOOG\t2.000000"]
   assertEqual "Split transaction output format is correct" expectedOutput output
 
 testCgtCalcSplitOutput :: TestTree
@@ -380,7 +419,7 @@ testCgtCalcSplitOutput = testCase "Correctly formats a Split transaction for cgt
       oracle = journalPriceOracle False journal
 
   -- Manually process the transaction
-  let opts = defaultOptions {Lib.commodity = commodity, Lib.outputFormat = Lib.OutputCgtCalc}
+  let opts = defaultOptions {Lib.commodity = commodity, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputCgtCalc}
   let (_, rows) =
         Lib.processTxn
           oracle
@@ -389,10 +428,10 @@ testCgtCalcSplitOutput = testCase "Correctly formats a Split transaction for cgt
           splitTxn
 
   output <- case rows of
-    [row] -> return $ Lib.rowToLine Lib.OutputCgtCalc row
+    [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputCgtCalc row
     _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
   -- Expected change = 200 - 100 = 100
-  let expectedOutput = "2023-03-01,STOCK_SPLIT,GOOG,100.000000,0.00,0.00,GBP"
+  let expectedOutput = T.unlines ["2023-03-01,STOCK_SPLIT,GOOG,100.000000,0.00,0.00,GBP"]
   assertEqual "cgt-calc Split transaction output format is correct" expectedOutput output
 
 testFxTransaction :: TestTree
@@ -615,5 +654,6 @@ tests =
       testSaleWithTotalCost,
       testNegativePriceSale,
       testCgtCalcSplitOutput,
-      testCgtCalcBuyAsTransfer
+      testCgtCalcBuyAsTransfer,
+      testCgtCalcSellAsProceeds
     ]
