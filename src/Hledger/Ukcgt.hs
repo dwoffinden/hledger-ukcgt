@@ -302,7 +302,7 @@ instance PrintfArg Quantity where
             padding = replicate paddingLen (if isZeroPad then '0' else ' ')
             -- For zero padding, the sign comes BEFORE the zeros
             formatted
-              | isZeroPad = signChar ++ replicate paddingLen '0' ++ absStr
+              | isZeroPad = signChar ++ padding ++ absStr
               | isLeftAdjust = rawVal ++ padding
               | otherwise = padding ++ rawVal
          in formatString formatted (fmt {fmtChar = 's', fmtPrecision = Nothing})
