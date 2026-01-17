@@ -230,21 +230,19 @@ data CgtRow
         trExpenses :: Quantity,
         trTax :: Quantity,
         trBalance :: Quantity,
-        trCurrency :: Text,
         trNotes :: Text
       }
   | RestructuringRow
       { rrDate :: Day,
         rrCommodity :: Text,
         rrOldQty :: Quantity,
-        rrNewQty :: Quantity,
-        rrCurrency :: Text
+        rrNewQty :: Quantity
       }
 
 instance Show CgtRow where
   show TradeRow {..} =
     printf
-      "TradeRow {trDate = %s, trType = %s, trCommodity = %s, trQty = %s, trPrice = %s, trExpenses = %s, trTax = %s, trBalance = %s, trCurrency = %s, trNotes = %s}"
+      "TradeRow {trDate = %s, trType = %s, trCommodity = %s, trQty = %s, trPrice = %s, trExpenses = %s, trTax = %s, trBalance = %s, trNotes = %s}"
       (show trDate)
       (show trType)
       (show trCommodity)
@@ -253,16 +251,14 @@ instance Show CgtRow where
       (formatQty trExpenses)
       (formatQty trTax)
       (formatQty trBalance)
-      (show trCurrency)
       (show trNotes)
   show RestructuringRow {..} =
     printf
-      "RestructuringRow {rrDate = %s, rrCommodity = %s, rrOldQty = %s, rrNewQty = %s, rrCurrency = %s}"
+      "RestructuringRow {rrDate = %s, rrCommodity = %s, rrOldQty = %s, rrNewQty = %s}"
       (show rrDate)
       (show rrCommodity)
       (formatQty rrOldQty)
       (formatQty rrNewQty)
-      (show rrCurrency)
 
 formatQty :: Quantity -> String
 formatQty q = printf "%.4f" (realToFrac q :: Double)
@@ -296,44 +292,45 @@ rowToLine OutputCgtCalculator (RestructuringRow {..}) =
             factor
       ]
 rowToLine OutputCgtCalc (TradeRow {..}) =
-  let -- Cash flow row
+  let -- Cash flow row for cgt-calc
       -- For BUY: we transfer IN the total cost (positive quantity 1, price = cost)
       -- For SELL: we transfer OUT the proceeds (positive quantity 1, price = -proceeds)
       -- totalValue is (qty * price) as calculated in processTxn.
       -- Total external cash flow for BUY = netValue + fees + tax
       -- Total external cash flow for SELL = netValue - fees - tax
+      -- Note that while the logic is configurable to use GBP/£ as the target currency, we
+      -- hard-code GBP for cgt-calc output. We also always convert prices to GBP even though
+      -- cgt-calc can do some conversion itself.
+      -- TODO: add a flag to disable automatic currency conversion? Give cgt-calc our prices?
       cashAmount = case trType of
         Buy -> (trQty * trPrice) + trExpenses + trTax
         Sell -> -((trQty * trPrice) - trExpenses - trTax)
       cashRow =
         T.pack $
           printf
-            "%s,TRANSFER,,1,%.4f,0.00,%s"
+            "%s,TRANSFER,,1,%.4f,0.00,GBP"
             (formatTime defaultTimeLocale "%Y-%m-%d" trDate)
             cashAmount
-            (T.unpack trCurrency)
       tradeRow =
         T.pack $
           printf
-            "%s,%s,%s,%.4f,%.4f,%.4f,%s"
+            "%s,%s,%s,%.4f,%.4f,%.4f,GBP"
             (formatTime defaultTimeLocale "%Y-%m-%d" trDate)
             (formatTradeType OutputCgtCalc trType)
             (T.unpack trCommodity)
             trQty
             trPrice
             (trExpenses + trTax)
-            (T.unpack trCurrency)
    in case trType of
         Buy -> [cashRow, tradeRow]
         Sell -> [tradeRow, cashRow]
 rowToLine OutputCgtCalc (RestructuringRow {..}) =
   [ T.pack $
       printf
-        "%s,STOCK_SPLIT,%s,%.6f,0.00,0.00,%s"
+        "%s,STOCK_SPLIT,%s,%.6f,0.00,0.00,GBP"
         (formatTime defaultTimeLocale "%Y-%m-%d" rrDate)
         (T.unpack rrCommodity)
         (rrNewQty - rrOldQty)
-        (T.unpack rrCurrency)
   ]
 rowToLine OutputDebug row = [T.pack $ show row]
 
@@ -454,7 +451,7 @@ processTxn oracle Options {..} (currentBal, rows) t =
       maybeNewRow :: Maybe CgtRow
       maybeNewRow
         -- 1. Split / Consolidation (Quantity changes, no value change)
-        | isSplit = Just $ RestructuringRow (tdate t) commodity currentBal newBal targetCurrency
+        | isSplit = Just $ RestructuringRow (tdate t) commodity currentBal newBal
         -- 2. Spin-off / Grant (Positive Change, No Cash Cost)
         | netChange > 0 && totalValue < 0.01 && isIncomeOrEquity =
             let mktPrice = getMarketValue oracle (tdate t) commodity targetCurrency
@@ -468,7 +465,6 @@ processTxn oracle Options {..} (currentBal, rows) t =
                     totalFees
                     totalStampDuty
                     newBal
-                    targetCurrency
                     "Spin-off/Grant (Mkt Val Est)"
         -- 3. Standard Buy (Positive Change, Paid Cash)
         | netChange > 0 =
@@ -488,7 +484,6 @@ processTxn oracle Options {..} (currentBal, rows) t =
                     totalFees
                     totalStampDuty
                     newBal
-                    targetCurrency
                     (tdescription t)
         -- 4. Standard Sell (Negative Change)
         | netChange < 0 =
@@ -503,7 +498,6 @@ processTxn oracle Options {..} (currentBal, rows) t =
                     totalFees
                     totalStampDuty
                     newBal
-                    targetCurrency
                     (tdescription t)
         -- 5. Fallback (ignore)
         | otherwise = Nothing
@@ -513,8 +507,6 @@ processTxn oracle Options {..} (currentBal, rows) t =
 
 -- Get Price from Oracle, or 0
 -- N.B. PriceOracle = (Day, CommoditySymbol, Maybe CommoditySymbol) -> Maybe (CommoditySymbol, Quantity)
--- TODO: add a flag to disable automatic currency conversion here if needed.
--- For now, we assume all prices should be documented in GBP (or target currency).
 getMarketValue :: PriceOracle -> Day -> CommoditySymbol -> CommoditySymbol -> Quantity
 getMarketValue oracle date comm target =
   maybe 0 snd $ oracle (date, comm, Just target)
