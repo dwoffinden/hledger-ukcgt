@@ -19,8 +19,8 @@ where
 
 import Control.Monad (when)
 import Control.Monad.Trans.Except (runExceptT)
-import Data.Decimal (Decimal)
-import Data.List (find, intercalate, sortBy)
+import Data.Decimal (Decimal, roundTo)
+import Data.List (find, intercalate, replicate, sortBy)
 import Data.Maybe (fromMaybe, maybe)
 import Data.Text (Text)
 import qualified Data.Text as T (intercalate, isPrefixOf, pack, toUpper, unpack)
@@ -82,7 +82,15 @@ import System.Directory (doesFileExist, getHomeDirectory)
 import System.Environment (lookupEnv)
 import System.Exit (die)
 import System.FilePath ((</>))
-import Text.Printf (PrintfArg (..), formatRealFloat, printf)
+import Text.Printf
+  ( FieldFormat (..),
+    FormatAdjustment (..),
+    FormatSign (..),
+    PrintfArg (..),
+    formatRealFloat,
+    formatString,
+    printf,
+  )
 
 -- Custom ReadM for Regexp from String
 regexpReader :: ReadM Regexp
@@ -263,10 +271,37 @@ instance Show CgtRow where
 formatQty :: Quantity -> String
 formatQty q = printf "%.4f" (realToFrac q :: Double)
 
--- Allow using Quantity/Decimal in printf.
--- TODO: can we do this without losing any precision going via Double?
+-- Allow using Quantity/Decimal in printf without losing precision.
 instance PrintfArg Quantity where
-  formatArg = formatRealFloat . realToFrac
+  formatArg q fmt
+    | fmtChar fmt `elem` ['f', 'F', 'g', 'G'] =
+        let precision = fromMaybe 6 (fmtPrecision fmt)
+            rounded = roundTo (fromIntegral precision) q
+            -- Get the absolute string representation
+            absStr = show $ abs rounded
+            -- Handle sign
+            signChar = case fmtSign fmt of
+              Just SignPlus -> if q >= 0 then "+" else "-"
+              Just SignSpace -> if q >= 0 then " " else "-"
+              Nothing -> if q < 0 then "-" else ""
+            -- Handle padding
+            rawVal = signChar ++ absStr
+            width = fromMaybe 0 (fmtWidth fmt)
+            paddingLen = max 0 (width - length rawVal)
+            isZeroPad = case fmtAdjust fmt of
+              Just ZeroPad -> True
+              _ -> False
+            isLeftAdjust = case fmtAdjust fmt of
+              Just LeftAdjust -> True
+              _ -> False
+            padding = replicate paddingLen (if isZeroPad then '0' else ' ')
+            -- For zero padding, the sign comes BEFORE the zeros
+            formatted
+              | isZeroPad = signChar ++ replicate paddingLen '0' ++ absStr
+              | isLeftAdjust = rawVal ++ padding
+              | otherwise = padding ++ rawVal
+         in formatString formatted (fmt {fmtChar = 's', fmtPrecision = Nothing})
+    | otherwise = formatRealFloat (realToFrac q :: Double) fmt
 
 -- Format the CgtRow into the required string format(s)
 rowToLine :: OutputFormat -> CgtRow -> [Text]

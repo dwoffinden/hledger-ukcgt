@@ -654,11 +654,37 @@ testQuantityFormatting =
           "0.12345678"
           (printf "%.8f" (0.12345678 :: Quantity) :: String),
       testCase "Extreme decimal places (precision loss check)" $
-        -- Double precision is ~15-17 decimal digits. 20 digits should show some loss.
+        -- Double precision is ~15-17 decimal digits. 20 digits should NOT show loss now.
         assertEqual
-          "Formats 20 decimal places (checking for loss)"
-          "0.12345678901234568000"
+          "Formats 20 decimal places (no loss expected)"
+          "0.12345678901234567890"
           (printf "%.20f" (0.12345678901234567890 :: Quantity) :: String)
+    ]
+
+testQuantityModifiers :: TestTree
+testQuantityModifiers =
+  testGroup
+    "Quantity printf modifiers"
+    [ testCase "Zero padding and sign" $
+        assertEqual
+          "Formats with %+010.2f"
+          "+000123.46" -- 123.456 rounded to 2 places is 123.46
+          (printf "%+010.2f" (123.456 :: Quantity) :: String),
+      testCase "Negative with zero padding" $
+        assertEqual
+          "Formats negative with %010.2f"
+          "-000123.46"
+          (printf "%010.2f" ((-123.456) :: Quantity) :: String),
+      testCase "Left adjustment" $
+        assertEqual
+          "Formats with %-10.2f"
+          "123.46    "
+          (printf "%-10.2f" (123.456 :: Quantity) :: String),
+      testCase "Space sign" $
+        assertEqual
+          "Formats with % .2f"
+          " 123.46"
+          (printf "% .2f" (123.456 :: Quantity) :: String)
     ]
 
 withHomeDirectory :: FilePath -> IO () -> IO ()
@@ -689,5 +715,6 @@ tests =
       testCgtCalcSplitOutput,
       testCgtCalcBuyAsTransfer,
       testCgtCalcSellAsProceeds,
-      testQuantityFormatting
+      testQuantityFormatting,
+      testQuantityModifiers
     ]
