@@ -113,13 +113,18 @@ data Options = Options
     accountRegex :: Regexp,
     feesAcctRegex :: Regexp,
     stampDutyAcctRegex :: Regexp,
-    delimiter :: Text,
-    outputHeader :: Bool,
     outputFormat :: OutputFormat,
     hledgerDebug :: Maybe Int
   }
 
-data OutputFormat = OutputCSV | OutputDebug
+-- | Output format for the CGT data.
+data OutputFormat
+  = -- | For https://cgtcalculator.com (Tab-separated)
+    OutputCgtCalculator
+  | -- | For https://github.com/KapJI/capital-gains-calculator (CSV RAW mode)
+    OutputCgtCalc
+  | -- | Dumps the internal representation
+    OutputDebug
   deriving (Show, Eq)
 
 -- Show the default value for a Hledger Regexp
@@ -178,25 +183,12 @@ opts =
           <> showRegexDefault
           <> metavar "TAX_REGEX"
       )
-    <*> ( T.pack
-            <$> strOption
-              ( long "delimiter"
-                  <> short 'd'
-                  <> help "Output field delimiter (comma, tab, space). Default: ,"
-                  <> value ","
-                  <> metavar "DELIMITER"
-              )
-        )
-    <*> switch
-      ( long "header"
-          <> help "Output CSV header (default: off)"
-      )
     <*> option
       outputFormatReader
       ( long "output"
           <> short 'o'
-          <> help "Output format: csv, debug (default: csv)"
-          <> value OutputCSV
+          <> help "Output format: cgtcalculator.com, cgt-calc, debug (default: cgtcalculator.com)"
+          <> value OutputCgtCalculator
       )
     <*> ( flag Nothing (Just 1) (long "debug" <> internal)
             <|> optional
@@ -211,7 +203,8 @@ opts =
 
 outputFormatReader :: ReadM OutputFormat
 outputFormatReader = eitherReader $ \s -> case s of
-  "csv" -> Right OutputCSV
+  "cgtcalculator.com" -> Right OutputCgtCalculator
+  "cgt-calc" -> Right OutputCgtCalc
   "debug" -> Right OutputDebug
   _ -> Left $ "Unknown output format: " ++ s
 
@@ -233,8 +226,7 @@ data CgtRow
       { rrDate :: Day,
         rrCommodity :: Text,
         rrOldQty :: Quantity,
-        rrNewQty :: Quantity,
-        rrBalance :: Quantity
+        rrNewQty :: Quantity
       }
 
 instance Show CgtRow where
@@ -252,12 +244,11 @@ instance Show CgtRow where
       (show trNotes)
   show RestructuringRow {..} =
     printf
-      "RestructuringRow {rrDate = %s, rrCommodity = %s, rrOldQty = %s, rrNewQty = %s, rrBalance = %s}"
+      "RestructuringRow {rrDate = %s, rrCommodity = %s, rrOldQty = %s, rrNewQty = %s}"
       (show rrDate)
       (show rrCommodity)
       (formatQty rrOldQty)
       (formatQty rrNewQty)
-      (formatQty rrBalance)
 
 formatQty :: Quantity -> String
 formatQty q = printf "%.4f" (realToFrac q :: Double)
@@ -268,11 +259,11 @@ instance PrintfArg Quantity where
   formatArg = formatRealFloat . realToFrac
 
 -- Format the CgtRow into the required string format
-rowToLine :: Text -> CgtRow -> Text
-rowToLine delim (TradeRow {..}) =
+rowToLine :: OutputFormat -> CgtRow -> Text
+rowToLine OutputCgtCalculator (TradeRow {..}) =
   T.pack $
     printf
-      (T.unpack $ T.intercalate delim ["%s", "%s", "%s", "%.4f", "%.4f", "%.4f", "%.4f"])
+      (T.unpack $ T.intercalate "\t" ["%s", "%s", "%s", "%.4f", "%.4f", "%.4f", "%.4f"])
       (T.unpack $ T.toUpper trType)
       (formatTime defaultTimeLocale "%d/%m/%Y" trDate)
       (T.unpack trCommodity)
@@ -280,14 +271,32 @@ rowToLine delim (TradeRow {..}) =
       trPrice
       trExpenses
       trTax
-rowToLine delim (RestructuringRow {..}) =
+rowToLine OutputCgtCalculator (RestructuringRow {..}) =
   let factor = if rrOldQty > 0 then rrNewQty / rrOldQty else 0
    in T.pack $
         printf
-          (T.unpack $ T.intercalate delim ["R", "%s", "%s", "%.6f"])
+          (T.unpack $ T.intercalate "\t" ["R", "%s", "%s", "%.6f"])
           (formatTime defaultTimeLocale "%d/%m/%Y" rrDate)
           (T.unpack rrCommodity)
           factor
+rowToLine OutputCgtCalc (TradeRow {..}) =
+  T.pack $
+    printf
+      "%s,%s,%s,%.4f,%.4f,%.4f,GBP"
+      (formatTime defaultTimeLocale "%Y-%m-%d" trDate)
+      (if trType == "Buy" then "BUY" else "SELL" :: String)
+      (T.unpack trCommodity)
+      trQty
+      trPrice
+      (trExpenses + trTax)
+rowToLine OutputCgtCalc (RestructuringRow {..}) =
+  T.pack $
+    printf
+      "%s,STOCK_SPLIT,%s,%.6f,0.00,0.00,GBP"
+      (formatTime defaultTimeLocale "%Y-%m-%d" rrDate)
+      (T.unpack rrCommodity)
+      (rrNewQty - rrOldQty)
+rowToLine OutputDebug row = T.pack $ show row
 
 -- 3. Main Execution
 main :: IO ()
@@ -320,9 +329,10 @@ runApp outputFn opts@Options {..} = do
   -- Output
   case outputFormat of
     OutputDebug -> mapM_ (outputFn . T.pack . show) (reverse rows)
-    OutputCSV -> do
-      when outputHeader $ outputFn $ T.intercalate delimiter ["Type", "Date", "Company", "Shares", "Price", "Charges", "Tax"]
-      mapM_ (outputFn . rowToLine delimiter) (reverse rows)
+    OutputCgtCalculator -> mapM_ (outputFn . rowToLine outputFormat) (reverse rows)
+    OutputCgtCalc -> do
+      outputFn "date,action,symbol,quantity,price,fees,currency"
+      mapM_ (outputFn . rowToLine outputFormat) (reverse rows)
 
 amountHasCommodity :: CommoditySymbol -> Amount -> Bool
 amountHasCommodity comm amt = acommodity amt == comm
@@ -409,7 +419,7 @@ processTxn oracle Options {..} (currentBal, rows) t =
       maybeNewRow :: Maybe CgtRow
       maybeNewRow
         -- 1. Split / Consolidation (Quantity changes, no value change)
-        | isSplit = Just $ RestructuringRow (tdate t) commodity currentBal newBal newBal
+        | isSplit = Just $ RestructuringRow (tdate t) commodity currentBal newBal
         -- 2. Spin-off / Grant (Positive Change, No Cash Cost)
         | netChange > 0 && totalValue < 0.01 && isIncomeOrEquity =
             let mktPrice = getMarketValue oracle (tdate t) commodity targetCurrency
@@ -465,6 +475,8 @@ processTxn oracle Options {..} (currentBal, rows) t =
 
 -- Get Price from Oracle, or 0
 -- N.B. PriceOracle = (Day, CommoditySymbol, Maybe CommoditySymbol) -> Maybe (CommoditySymbol, Quantity)
+-- TODO: add a flag to disable automatic currency conversion here if needed.
+-- For now, we assume all prices should be documented in GBP (or target currency).
 getMarketValue :: PriceOracle -> Day -> CommoditySymbol -> CommoditySymbol -> Quantity
 getMarketValue oracle date comm target =
   maybe 0 snd $ oracle (date, comm, Just target)

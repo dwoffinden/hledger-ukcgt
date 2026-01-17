@@ -9,7 +9,10 @@ Calculate Capital Gains Tax due from a hledger journal according to UK rules.
 
 See https://gov.uk/capital-gains-tax.
 
-This tool outputs a CSV file compatible with https://cgtcalculator.com.
+This tool outputs data compatible with:
+
+- [cgtcalculator.com](https://cgtcalculator.com) (default)
+- [cgt-calc](https://github.com/KapJI/capital-gains-calculator) (RAW mode)
 
 TODO:
 
@@ -51,16 +54,13 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
 - `--stamp-duty STAMP_DUTY_REGEX`
   - A regular expression to identify stamp duty (tax) accounts.
   - Default: `^expenses:taxes`
-- `-d, --delimiter DELIMITER`
-  - Output field delimiter (e.g., `,`, ` ` for space, `$'\t'` for a tab in
-    bash/zsh).
-  - Default: `,`
 - `-o, --output FORMAT`
-  - Output format. Options: `csv`, `debug`.
-  - `csv`: Standard CSV output (compatible with cgtcalculator.com).
+  - Output format. Options: `cgtcalculator.com`, `cgt-calc`, `debug`.
+  - `cgtcalculator.com`: Tab-separated output (compatible with cgtcalculator.com). **No header.**
+  - `cgt-calc`: CSV output for `cgt-calc` RAW mode. **Includes header.** Prices are documented in the target currency (e.g. GBP).
   - `debug`: Dumps the internal representation of the transaction rows,
     including running balance.
-  - Default: `csv`
+  - Default: `cgtcalculator.com`
 
 ### Debugging
 

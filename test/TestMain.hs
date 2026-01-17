@@ -89,9 +89,7 @@ defaultOptions =
       Lib.accountRegex = defaultAccountRegex,
       Lib.feesAcctRegex = feesAcctRegex,
       Lib.stampDutyAcctRegex = stampDutyAcctRegex,
-      Lib.delimiter = ",",
-      Lib.outputHeader = False,
-      Lib.outputFormat = Lib.OutputCSV,
+      Lib.outputFormat = Lib.OutputCgtCalculator,
       Lib.hledgerDebug = Nothing
     }
 
@@ -202,7 +200,6 @@ testSplitTransaction = testCase "Correctly identifies a Split and creates a Rest
     [RestructuringRow {..}] -> do
       assertEqual "Old Qty is 10" 10 rrOldQty
       assertEqual "New Qty is 20" 20 rrNewQty
-      assertEqual "Balance is 20" 20 rrBalance
     _ -> assertFailure $ "Expected exactly one RestructuringRow, but got " ++ show (length rows)
 
 testStampDutyTransaction :: TestTree
@@ -268,7 +265,7 @@ testLedgerFileEnvVar = testCase "Finds journal file from LEDGER_FILE env var and
 
     let expectedOutput =
           T.unlines
-            [ "BUY,15/01/2025,GOOG,1.0000,10.0000,0.5000,0.0000"
+            [ "BUY\t15/01/2025\tGOOG\t1.0000\t10.0000\t0.5000\t0.0000"
             ]
     assertEqual "Output should match expected cgtcalculator CSV format for a Buy" expectedOutput (T.unlines output)
     unsetEnv "LEDGER_FILE"
@@ -300,7 +297,7 @@ testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal an
       assertEqual
         "Output should match expected cgtcalculator CSV format for a Sell"
         ( T.unlines
-            [ "SELL,20/02/2025,MSFT,10.0000,200.0000,2.0000,0.0000"
+            [ "SELL\t20/02/2025\tMSFT\t10.0000\t200.0000\t2.0000\t0.0000"
             ]
         )
         (T.unlines output)
@@ -331,11 +328,43 @@ testSplitTransactionOutput = testCase "Correctly formats a Split transaction for
           splitTxn
 
   output <- case rows of
-    [row] -> return $ Lib.rowToLine "," row
+    [row] -> return $ Lib.rowToLine Lib.OutputCgtCalculator row
     _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
   -- Expected factor = new/old = 20/10 = 2
-  let expectedOutput = "R,01/03/2023,GOOG,2.000000"
+  let expectedOutput = "R\t01/03/2023\tGOOG\t2.000000"
   assertEqual "Split transaction output format is correct" expectedOutput output
+
+testCgtCalcSplitOutput :: TestTree
+testCgtCalcSplitOutput = testCase "Correctly formats a Split transaction for cgt-calc (uses quantity change)" $ do
+  let initialBal = 100
+      -- 2-for-1 Split (100 -> 200 shares)
+      splitTxn :: Transaction
+      splitTxn =
+        t
+          (fromGregorian 2023 3 1)
+          "2-for-1 Split"
+          [ p "assets:broker:GOOG" 100 "GOOG",
+            p "equity:splits" (-100) "GOOG"
+          ]
+      commodity = "GOOG"
+      journal = addTransaction splitTxn nulljournal
+      oracle = journalPriceOracle False journal
+
+  -- Manually process the transaction
+  let opts = defaultOptions {Lib.commodity = commodity, Lib.outputFormat = Lib.OutputCgtCalc}
+  let (_, rows) =
+        Lib.processTxn
+          oracle
+          opts
+          (initialBal, [])
+          splitTxn
+
+  output <- case rows of
+    [row] -> return $ Lib.rowToLine Lib.OutputCgtCalc row
+    _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
+  -- Expected change = 200 - 100 = 100
+  let expectedOutput = "2023-03-01,STOCK_SPLIT,GOOG,100.000000,0.00,0.00,GBP"
+  assertEqual "cgt-calc Split transaction output format is correct" expectedOutput output
 
 testFxTransaction :: TestTree
 testFxTransaction = testCase "Correctly converts currency for a sale" $ do
@@ -496,7 +525,7 @@ testNegativePriceSale = testCase "Correctly calculates positive price for Sale w
     case sellLine of
       Nothing -> assertFailure $ "Could not find SELL line in output:\n" ++ T.unpack outputStr
       Just line -> do
-        let parts = T.splitOn "," line
+        let parts = T.splitOn "\t" line
         -- Price is index 4
         let priceStr = parts !! 4
         let price = read (T.unpack priceStr) :: Double
@@ -555,5 +584,6 @@ tests =
       testFxTransaction,
       testVestTransaction,
       testSaleWithTotalCost,
-      testNegativePriceSale
+      testNegativePriceSale,
+      testCgtCalcSplitOutput
     ]
