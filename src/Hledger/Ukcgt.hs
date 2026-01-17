@@ -295,12 +295,10 @@ instance PrintfArg Quantity where
             rawVal = signChar ++ absStr
             width = fromMaybe 0 fmtWidth
             paddingLen = max 0 (width - length rawVal)
-            isZeroPad = case fmtAdjust of
-              Just ZeroPad -> True
-              _ -> False
-            isLeftAdjust = case fmtAdjust of
-              Just LeftAdjust -> True
-              _ -> False
+            (isZeroPad, isLeftAdjust) = case fmtAdjust of
+              Just ZeroPad -> (True, False)
+              Just LeftAdjust -> (False, True)
+              Nothing -> (False, False)
             padding = replicate paddingLen (if isZeroPad then '0' else ' ')
             -- For zero padding, the sign comes BEFORE the zeros
             formatted
