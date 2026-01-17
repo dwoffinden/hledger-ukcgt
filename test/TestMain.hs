@@ -126,7 +126,7 @@ testBuyTransaction = testCase "Correctly identifies a Buy and creates a TradeRow
   -- Cost is £105. Price is 105 / 10 = £10.50
   case rows of
     [TradeRow {..}] -> do
-      assertEqual "Transaction type is Buy" "Buy" trType
+      assertEqual "Transaction type is Buy" Lib.Buy trType
       assertEqual "Quantity is correct" 10 trQty
       assertApproxEqual "Unit price is correct (10)" 10 trPrice 0.0001
       assertEqual "Total fees are correct" 5 trExpenses
@@ -160,7 +160,7 @@ testSellTransaction = testCase "Correctly identifies a Sell and creates a TradeR
   assertEqual "Final balance should be 5" 5 finalBal
   case rows of
     [TradeRow {..}] -> do
-      assertEqual "Transaction type is Sell" "Sell" trType
+      assertEqual "Transaction type is Sell" Lib.Sell trType
       assertEqual "Quantity sold is 5" 5 trQty
       assertApproxEqual "Unit price is correct (15.00)" 15.00 trPrice 0.0001
       assertEqual "Total fees are correct" 0 trExpenses -- No fees in this transaction
@@ -234,7 +234,7 @@ testStampDutyTransaction = testCase "Correctly identifies a Buy with Stamp Duty"
   assertEqual "Final balance should be 10" 10 finalBal
   case rows of
     [TradeRow {..}] -> do
-      assertEqual "Transaction type is Buy" "Buy" trType
+      assertEqual "Transaction type is Buy" Lib.Buy trType
       assertEqual "Quantity is correct" 10 trQty
       assertApproxEqual "Unit price is correct (10)" 10 trPrice 0.0001
       assertEqual "Total fees are correct" 5 trExpenses
@@ -395,7 +395,7 @@ testFxTransaction = testCase "Correctly converts currency for a sale" $ do
   assertEqual "Final balance should be 0" 0 finalBal
   case rows of
     [TradeRow {..}] -> do
-      assertEqual "Transaction type is Sell" "Sell" trType
+      assertEqual "Transaction type is Sell" Lib.Sell trType
       assertEqual "Quantity sold is correct" 10 trQty
       assertApproxEqual "Unit price is correct (80.00)" 80.00 trPrice 0.0001
       -- \$1000 * £0.80/$ = £800. £800 / 10 shares = £80.00
@@ -433,7 +433,7 @@ testVestTransaction = testCase "Correctly identifies a Vest transaction as a Buy
   assertEqual "Final balance should be 2.121" 2.121 finalBal
   case rows of
     [TradeRow {..}] -> do
-      assertEqual "Transaction type is Buy" "Buy" trType
+      assertEqual "Transaction type is Buy" Lib.Buy trType
       assertEqual "Quantity is correct" 2.121 trQty
       assertApproxEqual "Unit price is correct (market price)" 1150.0 trPrice 0.0001
       assertEqual "Total fees are correct" 0 trExpenses
@@ -478,7 +478,7 @@ testSaleWithTotalCost = testCase "Correctly processes a Sale with '@@' total cos
   assertEqual "Final balance should be 4.879" 4.879 finalBal
   case rows of
     [TradeRow {..}] -> do
-      assertEqual "Transaction type is Sell" "Sell" trType
+      assertEqual "Transaction type is Sell" Lib.Sell trType
       assertEqual "Quantity is correct" 5.121 trQty
       -- Proceeds: $7527.87 * 0.8 = £6022.296. Price: 6022.296 / 5.121 = 1176.0
       assertApproxEqual "Unit price is correct" 1176.0 trPrice 0.01

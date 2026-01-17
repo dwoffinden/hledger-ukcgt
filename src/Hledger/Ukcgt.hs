@@ -7,6 +7,7 @@ module Hledger.Ukcgt
     runApp,
     processTxn,
     CgtRow (..),
+    TradeType (..),
     Options (..),
     OutputFormat (..),
     rowToLine,
@@ -208,12 +209,21 @@ outputFormatReader = eitherReader $ \s -> case s of
   "debug" -> Right OutputDebug
   _ -> Left $ "Unknown output format: " ++ s
 
+-- | Type of trade (Buy or Sell)
+data TradeType = Buy | Sell
+  deriving (Show, Eq)
+
+-- | Format TradeType as a string for output.
+formatTradeType :: TradeType -> String
+formatTradeType Buy = "BUY"
+formatTradeType Sell = "SELL"
+
 -- 2. Data Structure for Calculator
 -- https://cgtcalculator.com/instructions.htm
 data CgtRow
   = TradeRow
       { trDate :: Day,
-        trType :: Text,
+        trType :: TradeType,
         trCommodity :: Text,
         trQty :: Quantity,
         trPrice :: Quantity,
@@ -264,7 +274,7 @@ rowToLine OutputCgtCalculator (TradeRow {..}) =
   T.pack $
     printf
       (T.unpack $ T.intercalate "\t" ["%s", "%s", "%s", "%.4f", "%.4f", "%.4f", "%.4f"])
-      (T.unpack $ T.toUpper trType)
+      (formatTradeType trType)
       (formatTime defaultTimeLocale "%d/%m/%Y" trDate)
       (T.unpack trCommodity)
       trQty
@@ -284,7 +294,7 @@ rowToLine OutputCgtCalc (TradeRow {..}) =
     printf
       "%s,%s,%s,%.4f,%.4f,%.4f,GBP"
       (formatTime defaultTimeLocale "%Y-%m-%d" trDate)
-      (if trType == "Buy" then "BUY" else "SELL" :: String)
+      (formatTradeType trType)
       (T.unpack trCommodity)
       trQty
       trPrice
@@ -330,8 +340,7 @@ runApp outputFn opts@Options {..} = do
   case outputFormat of
     OutputDebug -> mapM_ (outputFn . T.pack . show) (reverse rows)
     OutputCgtCalculator -> mapM_ (outputFn . rowToLine outputFormat) (reverse rows)
-    OutputCgtCalc -> do
-      mapM_ (outputFn . rowToLine outputFormat) (reverse rows)
+    OutputCgtCalc -> mapM_ (outputFn . rowToLine outputFormat) (reverse rows)
 
 amountHasCommodity :: CommoditySymbol -> Amount -> Bool
 amountHasCommodity comm amt = acommodity amt == comm
@@ -425,7 +434,7 @@ processTxn oracle Options {..} (currentBal, rows) t =
              in Just $
                   TradeRow
                     (tdate t)
-                    "Buy"
+                    Buy
                     commodity
                     netChange
                     mktPrice
@@ -444,7 +453,7 @@ processTxn oracle Options {..} (currentBal, rows) t =
              in Just $
                   TradeRow
                     (tdate t)
-                    "Buy"
+                    Buy
                     commodity
                     netChange
                     price
@@ -458,7 +467,7 @@ processTxn oracle Options {..} (currentBal, rows) t =
              in Just $
                   TradeRow
                     (tdate t)
-                    "Sell"
+                    Sell
                     commodity
                     (abs netChange)
                     price
