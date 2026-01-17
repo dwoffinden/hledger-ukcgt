@@ -20,7 +20,7 @@ where
 import Control.Monad (when)
 import Control.Monad.Trans.Except (runExceptT)
 import Data.Decimal (Decimal)
-import Data.List (find, sortBy)
+import Data.List (find, intercalate, sortBy)
 import Data.Maybe (fromMaybe, maybe)
 import Data.Text (Text)
 import qualified Data.Text as T (intercalate, isPrefixOf, pack, toUpper, unpack)
@@ -214,9 +214,10 @@ data TradeType = Buy | Sell
   deriving (Show, Eq)
 
 -- | Format TradeType as a string for output.
-formatTradeType :: TradeType -> String
-formatTradeType Buy = "BUY"
-formatTradeType Sell = "SELL"
+formatTradeType :: OutputFormat -> TradeType -> String
+formatTradeType OutputCgtCalc Buy = "TRANSFER"
+formatTradeType _ Buy = "BUY"
+formatTradeType _ Sell = "SELL"
 
 -- 2. Data Structure for Calculator
 -- https://cgtcalculator.com/instructions.htm
@@ -273,8 +274,8 @@ rowToLine :: OutputFormat -> CgtRow -> Text
 rowToLine OutputCgtCalculator (TradeRow {..}) =
   T.pack $
     printf
-      (T.unpack $ T.intercalate "\t" ["%s", "%s", "%s", "%.4f", "%.4f", "%.4f", "%.4f"])
-      (formatTradeType trType)
+      (intercalate "\t" ["%s", "%s", "%s", "%.4f", "%.4f", "%.4f", "%.4f"])
+      (formatTradeType OutputCgtCalculator trType)
       (formatTime defaultTimeLocale "%d/%m/%Y" trDate)
       (T.unpack trCommodity)
       trQty
@@ -285,7 +286,7 @@ rowToLine OutputCgtCalculator (RestructuringRow {..}) =
   let factor = if rrOldQty > 0 then rrNewQty / rrOldQty else 0
    in T.pack $
         printf
-          (T.unpack $ T.intercalate "\t" ["R", "%s", "%s", "%.6f"])
+          (intercalate "\t" ["R", "%s", "%s", "%.6f"])
           (formatTime defaultTimeLocale "%d/%m/%Y" rrDate)
           (T.unpack rrCommodity)
           factor
@@ -294,7 +295,7 @@ rowToLine OutputCgtCalc (TradeRow {..}) =
     printf
       "%s,%s,%s,%.4f,%.4f,%.4f,GBP"
       (formatTime defaultTimeLocale "%Y-%m-%d" trDate)
-      (formatTradeType trType)
+      (formatTradeType OutputCgtCalc trType)
       (T.unpack trCommodity)
       trQty
       trPrice

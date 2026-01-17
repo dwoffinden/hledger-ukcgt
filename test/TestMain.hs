@@ -113,8 +113,8 @@ testBuyTransaction = testCase "Correctly identifies a Buy and creates a TradeRow
       defaultAccountRegex = toRegexCI' "assets:broker"
       feesAcctRegex = toRegexCI' "^expenses:fees"
       stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
-
   let opts = defaultOptions {Lib.commodity = comm}
+
   let (finalBal, rows) =
         Lib.processTxn
           oracle
@@ -133,6 +133,35 @@ testBuyTransaction = testCase "Correctly identifies a Buy and creates a TradeRow
       assertEqual "Total tax is correct" 0 trTax -- No explicit tax in buyTxn
       assertEqual "Balance is correct" 10 trBalance
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
+
+testCgtCalcBuyAsTransfer :: TestTree
+testCgtCalcBuyAsTransfer = testCase "Correctly formats a Buy as TRANSFER for cgt-calc" $ do
+  let buyTxn :: Transaction
+      buyTxn =
+        t
+          (fromGregorian 2023 1 10)
+          "Stock purchase"
+          [ p "assets:broker:GOOG" 10 "GOOG",
+            p "assets:bank" (-100) "£"
+          ]
+      journal = addTransaction buyTxn nulljournal
+      oracle = journalPriceOracle False journal
+      comm = T.pack "GOOG"
+  let opts = defaultOptions {Lib.commodity = comm, Lib.outputFormat = Lib.OutputCgtCalc}
+
+  let (_, rows) =
+        Lib.processTxn
+          oracle
+          opts
+          (0, [])
+          buyTxn
+
+  output <- case rows of
+    [row] -> return $ Lib.rowToLine Lib.OutputCgtCalc row
+    _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
+  -- 10 GOOG for £10 each
+  let expectedOutput = "2023-01-10,TRANSFER,GOOG,10.0000,10.0000,0.0000,GBP"
+  assertEqual "cgt-calc Buy as TRANSFER output format is correct" expectedOutput output
 
 testSellTransaction :: TestTree
 testSellTransaction = testCase "Correctly identifies a Sell and creates a TradeRow" $ do
@@ -585,5 +614,6 @@ tests =
       testVestTransaction,
       testSaleWithTotalCost,
       testNegativePriceSale,
-      testCgtCalcSplitOutput
+      testCgtCalcSplitOutput,
+      testCgtCalcBuyAsTransfer
     ]
