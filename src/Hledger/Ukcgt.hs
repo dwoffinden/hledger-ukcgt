@@ -308,13 +308,13 @@ rowToLine OutputCgtCalc (TradeRow {..}) =
       cashRow =
         T.pack $
           printf
-            "%s,TRANSFER,,1,%.4f,0.00,GBP"
+            "%s,TRANSFER,,1,%.8f,0.00,GBP"
             (formatTime defaultTimeLocale "%Y-%m-%d" trDate)
             cashAmount
       tradeRow =
         T.pack $
           printf
-            "%s,%s,%s,%.4f,%.4f,%.4f,GBP"
+            "%s,%s,%s,%.3f,%.8f,%.4f,GBP"
             (formatTime defaultTimeLocale "%Y-%m-%d" trDate)
             (formatTradeType OutputCgtCalc trType)
             (T.unpack trCommodity)

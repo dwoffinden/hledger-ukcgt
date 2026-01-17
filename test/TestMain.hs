@@ -162,8 +162,8 @@ testCgtCalcBuyAsTransfer = testCase "Correctly formats a Buy as TRANSFER for cgt
   -- 10 GOOG for £10 each. Total cost = 100
   let expectedOutput =
         T.unlines
-          [ "2023-01-10,TRANSFER,,1,100.0000,0.00,GBP",
-            "2023-01-10,BUY,GOOG,10.0000,10.0000,0.0000,GBP"
+          [ "2023-01-10,TRANSFER,,1,100.00000000,0.00,GBP",
+            "2023-01-10,BUY,GOOG,10.000,10.00000000,0.0000,GBP"
           ]
   assertEqual "cgt-calc Buy with cash transfer output format is correct" expectedOutput output
 
@@ -197,8 +197,8 @@ testCgtCalcSellAsProceeds = testCase "Correctly formats a Sell with cash transfe
   -- Cash transfer row should be -75.0000
   let expectedOutput =
         T.unlines
-          [ "2023-02-15,SELL,GOOG,5.0000,15.0000,0.0000,GBP",
-            "2023-02-15,TRANSFER,,1,-75.0000,0.00,GBP"
+          [ "2023-02-15,SELL,GOOG,5.000,15.00000000,0.0000,GBP",
+            "2023-02-15,TRANSFER,,1,-75.00000000,0.00,GBP"
           ]
   assertEqual "cgt-calc Sell with cash transfer output format is correct" expectedOutput output
 
