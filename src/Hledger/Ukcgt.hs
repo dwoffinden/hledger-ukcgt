@@ -250,23 +250,25 @@ data CgtRow
 instance Show CgtRow where
   show TradeRow {..} =
     printf
-      "TradeRow {trDate = %s, trType = %s, trCommodity = %s, trQty = %s, trPrice = %s, trExpenses = %s, trTax = %s, trBalance = %s, trNotes = %s}"
+      ( "TradeRow {trDate = %s, trType = %s, trCommodity = %s, trQty = %.3f, trPrice = %.6f, "
+          ++ "trExpenses = %.3f, trTax = %.3f, trBalance = %.3f, trNotes = %s}"
+      )
       (show trDate)
       (show trType)
       (show trCommodity)
-      (formatQty trQty)
-      (formatQty trPrice)
-      (formatQty trExpenses)
-      (formatQty trTax)
-      (formatQty trBalance)
+      trQty
+      trPrice
+      trExpenses
+      trTax
+      trBalance
       (show trNotes)
   show RestructuringRow {..} =
     printf
-      "RestructuringRow {rrDate = %s, rrCommodity = %s, rrOldQty = %s, rrNewQty = %s}"
+      "RestructuringRow {rrDate = %s, rrCommodity = %s, rrOldQty = %.4f, rrNewQty = %.4f}"
       (show rrDate)
       (show rrCommodity)
-      (formatQty rrOldQty)
-      (formatQty rrNewQty)
+      rrOldQty
+      rrNewQty
 
 formatQty :: Quantity -> String
 formatQty q = printf "%.4f" (realToFrac q :: Double)
