@@ -67,11 +67,11 @@ To see the internal representation of how transactions are processed, use:
 hledger-ukcgt -f my.journal --output debug
 ```
 
-To enable `hledger`'s own internal debug output (for parsing/matching issues), you can use the standard `--debug` flag:
+To enable `hledger`'s own internal debug output (for parsing/matching issues), you can use the standard [`--debug[=N]` flag](https://hledger.org/1.51/hledger.html#debug-output):
 
 ```shell
 # Level 1 debug output
-hledger-ukcgt -f my.journal --debug=1
+hledger-ukcgt -f my.journal --debug
 
 # Level 9 (verbose) debug output
 hledger-ukcgt -f my.journal --debug=9

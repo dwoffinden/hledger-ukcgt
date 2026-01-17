@@ -55,12 +55,15 @@ import Options.Applicative
   ( Mod,
     Parser,
     ReadM,
+    auto,
     eitherReader,
     execParser,
+    flag,
     fullDesc,
     help,
     helper,
     info,
+    internal,
     long,
     metavar,
     option,
@@ -72,6 +75,7 @@ import Options.Applicative
     switch,
     value,
     (<**>),
+    (<|>),
   )
 import System.Directory (doesFileExist, getHomeDirectory)
 import System.Environment (lookupEnv)
@@ -111,7 +115,8 @@ data Options = Options
     stampDutyAcctRegex :: Regexp,
     delimiter :: Text,
     outputHeader :: Bool,
-    outputFormat :: OutputFormat
+    outputFormat :: OutputFormat,
+    hledgerDebug :: Maybe Int
   }
 
 data OutputFormat = OutputCSV | OutputDebug
@@ -193,6 +198,16 @@ opts =
           <> help "Output format: csv, debug (default: csv)"
           <> value OutputCSV
       )
+    <*> ( flag Nothing (Just 1) (long "debug" <> internal)
+            <|> optional
+              ( option
+                  auto
+                  ( long "debug"
+                      <> help "Hledger debug level"
+                      <> internal
+                  )
+              )
+        )
 
 outputFormatReader :: ReadM OutputFormat
 outputFormatReader = eitherReader $ \s -> case s of
@@ -221,7 +236,31 @@ data CgtRow
         rrNewQty :: Quantity,
         rrBalance :: Quantity
       }
-  deriving (Show)
+
+instance Show CgtRow where
+  show TradeRow {..} =
+    printf
+      "TradeRow {trDate = %s, trType = %s, trCommodity = %s, trQty = %s, trPrice = %s, trExpenses = %s, trTax = %s, trBalance = %s, trNotes = %s}"
+      (show trDate)
+      (show trType)
+      (show trCommodity)
+      (formatQty trQty)
+      (formatQty trPrice)
+      (formatQty trExpenses)
+      (formatQty trTax)
+      (formatQty trBalance)
+      (show trNotes)
+  show RestructuringRow {..} =
+    printf
+      "RestructuringRow {rrDate = %s, rrCommodity = %s, rrOldQty = %s, rrNewQty = %s, rrBalance = %s}"
+      (show rrDate)
+      (show rrCommodity)
+      (formatQty rrOldQty)
+      (formatQty rrNewQty)
+      (formatQty rrBalance)
+
+formatQty :: Quantity -> String
+formatQty q = printf "%.4f" (realToFrac q :: Double)
 
 -- Allow using Quantity/Decimal in printf.
 -- TODO: can we do this without losing any precision going via Double?

@@ -91,7 +91,8 @@ defaultOptions =
       Lib.stampDutyAcctRegex = stampDutyAcctRegex,
       Lib.delimiter = ",",
       Lib.outputHeader = False,
-      Lib.outputFormat = Lib.OutputCSV
+      Lib.outputFormat = Lib.OutputCSV,
+      Lib.hledgerDebug = Nothing
     }
 
 -- Test Cases
