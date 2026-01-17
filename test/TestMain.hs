@@ -33,6 +33,7 @@ import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, defaultMain, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase)
+import Text.Printf (printf)
 
 -- Helper to mock output for runApp
 withMockedOutput :: ((Text -> IO ()) -> IO a) -> IO (IORef [Text], a)
@@ -628,6 +629,38 @@ testDebugOutput = testCase "Debug output shows internal representation" $ do
       assertBool "Output should contain TradeRow representation" (T.isInfixOf "TradeRow" outputStr)
       assertBool "Output should contain balance field" (T.isInfixOf "trBalance =" outputStr)
 
+testQuantityFormatting :: TestTree
+testQuantityFormatting =
+  testGroup
+    "Quantity printf formatting"
+    [ testCase "Normal value" $
+        assertEqual
+          "Formats normal values correctly"
+          "123.4567"
+          (printf "%.4f" (123.4567 :: Quantity) :: String),
+      testCase "Very small value" $
+        assertEqual
+          "Formats small values without loss"
+          "0.00000001"
+          (printf "%.8f" (0.00000001 :: Quantity) :: String),
+      testCase "Very large value" $
+        assertEqual
+          "Formats large values correctly"
+          "123456789.0123"
+          (printf "%.4f" (123456789.0123 :: Quantity) :: String),
+      testCase "Many decimal places" $
+        assertEqual
+          "Formats many decimal places"
+          "0.12345678"
+          (printf "%.8f" (0.12345678 :: Quantity) :: String),
+      testCase "Extreme decimal places (precision loss check)" $
+        -- Double precision is ~15-17 decimal digits. 20 digits should show some loss.
+        assertEqual
+          "Formats 20 decimal places (checking for loss)"
+          "0.12345678901234568000"
+          (printf "%.20f" (0.12345678901234567890 :: Quantity) :: String)
+    ]
+
 withHomeDirectory :: FilePath -> IO () -> IO ()
 withHomeDirectory tmpDir action = do
   oldHome <- lookupEnv "HOME"
@@ -655,5 +688,6 @@ tests =
       testNegativePriceSale,
       testCgtCalcSplitOutput,
       testCgtCalcBuyAsTransfer,
-      testCgtCalcSellAsProceeds
+      testCgtCalcSellAsProceeds,
+      testQuantityFormatting
     ]
