@@ -331,7 +331,6 @@ runApp outputFn opts@Options {..} = do
     OutputDebug -> mapM_ (outputFn . T.pack . show) (reverse rows)
     OutputCgtCalculator -> mapM_ (outputFn . rowToLine outputFormat) (reverse rows)
     OutputCgtCalc -> do
-      outputFn "date,action,symbol,quantity,price,fees,currency"
       mapM_ (outputFn . rowToLine outputFormat) (reverse rows)
 
 amountHasCommodity :: CommoditySymbol -> Amount -> Bool
