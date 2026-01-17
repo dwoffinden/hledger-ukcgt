@@ -280,8 +280,7 @@ instance PrintfArg Quantity where
   formatArg :: Quantity -> FieldFormatter
   formatArg q fmt@FieldFormat {..}
     | fmtChar `elem` ['f', 'F', 'g', 'G'] =
-        let precision = fromMaybe 6 fmtPrecision
-            rounded = roundTo (fromIntegral precision) q
+        let rounded = maybe q (\p -> roundTo (fromIntegral p) q) fmtPrecision
             -- Get the absolute string representation
             absStr = show $ abs rounded
             -- Handle sign

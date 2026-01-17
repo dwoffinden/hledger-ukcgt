@@ -658,7 +658,12 @@ testQuantityFormatting =
         assertEqual
           "Formats 20 decimal places (no loss expected)"
           "0.12345678901234567890"
-          (printf "%.20f" (0.12345678901234567890 :: Quantity) :: String)
+          (printf "%.20f" (0.12345678901234567890 :: Quantity) :: String),
+      testCase "No precision specified" $
+        assertEqual
+          "Uses inherent precision when none specified"
+          "123.456" -- 123.456 :: Quantity has 3 decimal places
+          (printf "%f" (123.456 :: Quantity) :: String)
     ]
 
 testQuantityModifiers :: TestTree
