@@ -22,7 +22,8 @@ TODO:
   - allowances per tax year
 - multi-commodity output
 - corporate spinoffs (e.g. GE spinning off GEV and GEHC)
-- equalisation payments and notional distributions for accumulating funds. n.b. https://github.com/KapJI/capital-gains-calculator/issues/253
+- equalisation payments and notional distributions for accumulating funds. n.b.
+  https://github.com/KapJI/capital-gains-calculator/issues/253
 
 ## Usage
 
@@ -51,12 +52,14 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
   - A regular expression to identify stamp duty (tax) accounts.
   - Default: `^expenses:taxes`
 - `-d, --delimiter DELIMITER`
-  - Output field delimiter (e.g., `,`, ` ` for space, `$'\t'` for a tab in bash/zsh).
+  - Output field delimiter (e.g., `,`, ` ` for space, `$'\t'` for a tab in
+    bash/zsh).
   - Default: `,`
 - `-o, --output FORMAT`
   - Output format. Options: `csv`, `debug`.
   - `csv`: Standard CSV output (compatible with cgtcalculator.com).
-  - `debug`: Dumps the internal representation of the transaction rows, including running balance.
+  - `debug`: Dumps the internal representation of the transaction rows,
+    including running balance.
   - Default: `csv`
 
 ### Debugging
@@ -67,7 +70,9 @@ To see the internal representation of how transactions are processed, use:
 hledger-ukcgt -f my.journal --output debug
 ```
 
-To enable `hledger`'s own internal debug output (for parsing/matching issues), you can use the standard [`--debug[=N]` flag](https://hledger.org/1.51/hledger.html#debug-output):
+To enable `hledger`'s own internal debug output (for parsing/matching issues),
+you can use the standard
+[`--debug[=N]` flag](https://hledger.org/1.51/hledger.html#debug-output):
 
 ```shell
 # Level 1 debug output
@@ -170,7 +175,8 @@ P 2025-09-25 $ £0.80
 
 #### Market Prices
 
-Hledger can also use market prices specified in the journal for e.g. vest events.
+Hledger can also use market prices specified in the journal for e.g. vest
+events.
 
 ```journal
 P 2025-09-25 $ £0.80
