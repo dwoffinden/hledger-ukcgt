@@ -2,6 +2,7 @@
 {-# LANGUAGE InstanceSigs #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
+{-# LANGUAGE StandaloneDeriving #-}
 
 module Hledger.Ukcgt
   ( main,
@@ -275,6 +276,8 @@ instance Show CgtRow where
 formatQty :: Quantity -> String
 formatQty q = printf "%.4f" (realToFrac q :: Double)
 
+deriving instance Eq FormatAdjustment
+
 -- Allow using Quantity/Decimal in printf without losing precision.
 instance PrintfArg Quantity where
   formatArg :: Quantity -> FieldFormatter
@@ -294,10 +297,8 @@ instance PrintfArg Quantity where
             rawVal = signChar ++ absStr
             width = fromMaybe 0 fmtWidth
             paddingLen = max 0 (width - length rawVal)
-            (isZeroPad, isLeftAdjust) = case fmtAdjust of
-              Just ZeroPad -> (True, False)
-              Just LeftAdjust -> (False, True)
-              Nothing -> (False, False)
+            isZeroPad = fmtAdjust == Just ZeroPad
+            isLeftAdjust = fmtAdjust == Just LeftAdjust
             padding = replicate paddingLen (if isZeroPad then '0' else ' ')
             -- For zero padding, the sign comes BEFORE the zeros
             formatted
