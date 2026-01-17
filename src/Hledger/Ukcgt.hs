@@ -1,4 +1,5 @@
 {-# LANGUAGE FlexibleInstances #-}
+{-# LANGUAGE InstanceSigs #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
 
@@ -84,6 +85,7 @@ import System.Exit (die)
 import System.FilePath ((</>))
 import Text.Printf
   ( FieldFormat (..),
+    FieldFormatter,
     FormatAdjustment (..),
     FormatSign (..),
     PrintfArg (..),
@@ -275,25 +277,28 @@ formatQty q = printf "%.4f" (realToFrac q :: Double)
 
 -- Allow using Quantity/Decimal in printf without losing precision.
 instance PrintfArg Quantity where
-  formatArg q fmt
-    | fmtChar fmt `elem` ['f', 'F', 'g', 'G'] =
-        let precision = fromMaybe 6 (fmtPrecision fmt)
+  formatArg :: Quantity -> FieldFormatter
+  formatArg q fmt@FieldFormat {..}
+    | fmtChar `elem` ['f', 'F', 'g', 'G'] =
+        let precision = fromMaybe 6 fmtPrecision
             rounded = roundTo (fromIntegral precision) q
             -- Get the absolute string representation
             absStr = show $ abs rounded
             -- Handle sign
-            signChar = case fmtSign fmt of
-              Just SignPlus -> if q >= 0 then "+" else "-"
-              Just SignSpace -> if q >= 0 then " " else "-"
-              Nothing -> if q < 0 then "-" else ""
+            signChar
+              | q < 0 = "-"
+              | otherwise = case fmtSign of
+                  Just SignPlus -> "+"
+                  Just SignSpace -> " "
+                  Nothing -> ""
             -- Handle padding
             rawVal = signChar ++ absStr
-            width = fromMaybe 0 (fmtWidth fmt)
+            width = fromMaybe 0 fmtWidth
             paddingLen = max 0 (width - length rawVal)
-            isZeroPad = case fmtAdjust fmt of
+            isZeroPad = case fmtAdjust of
               Just ZeroPad -> True
               _ -> False
-            isLeftAdjust = case fmtAdjust fmt of
+            isLeftAdjust = case fmtAdjust of
               Just LeftAdjust -> True
               _ -> False
             padding = replicate paddingLen (if isZeroPad then '0' else ' ')
