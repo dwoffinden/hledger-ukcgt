@@ -12,12 +12,13 @@ See https://gov.uk/capital-gains-tax.
 This tool outputs data compatible with:
 
 - [cgtcalculator.com](https://cgtcalculator.com) (default)
-- [cgt-calc](https://github.com/KapJI/capital-gains-calculator) (RAW mode)
+- [cgt-calc](https://github.com/KapJI/capital-gains-calculator)
+  (`cgt-calc --raw-file <file>`,
+  [process substitution is not supported](https://github.com/KapJI/capital-gains-calculator/issues/788))
 
 TODO:
 
 - output compatible with https://github.com/mattjgalloway/cgtcalc
-  - also https://github.com/KapJI/capital-gains-calculator?
 - perform the actual calculations, including:
   - S104 holding
   - "Bed & Breakfast" matching
@@ -56,8 +57,11 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
   - Default: `^expenses:taxes`
 - `-o, --output FORMAT`
   - Output format. Options: `cgtcalculator.com`, `cgt-calc`, `debug`.
-  - `cgtcalculator.com`: Tab-separated output (compatible with cgtcalculator.com). **No header.**
-  - `cgt-calc`: CSV output for `cgt-calc` RAW mode. **Includes header.** Prices are documented in the target currency (e.g. GBP).
+  - `cgtcalculator.com`: Tab-separated output (compatible with
+    https://cgtcalculator.com). **No header.**
+  - `cgt-calc`: CSV output for `cgt-calc --raw-file <file>` RAW mode. **Includes
+    header.** Prices are documented in the target currency (e.g. GBP). See
+    https://github.com/KapJI/capital-gains-calculator.
   - `debug`: Dumps the internal representation of the transaction rows,
     including running balance.
   - Default: `cgtcalculator.com`
