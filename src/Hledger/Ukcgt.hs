@@ -132,9 +132,11 @@ data Options = Options
 -- | Output format for the CGT data.
 data OutputFormat
   = -- | For https://cgtcalculator.com (Tab-separated)
-    OutputCgtCalculator
-  | -- | For https://github.com/KapJI/capital-gains-calculator (CSV RAW mode)
-    OutputCgtCalc
+    OutputWebCgtCalculator
+  | -- | For https://github.com/KapJI/capital-gains-calculator (CSV --raw-file mode)
+    OutputKapjiCgtCalc
+  | -- | For https://github.com/mattjgalloway/cgtcalc
+    OutputGallowayCgtCalc
   | -- | Dumps the internal representation
     OutputDebug
   deriving (Show, Eq)
@@ -199,8 +201,8 @@ opts =
       outputFormatReader
       ( long "output"
           <> short 'o'
-          <> help "Output format: cgtcalculator.com, cgt-calc, debug (default: cgtcalculator.com)"
-          <> value OutputCgtCalculator
+          <> help "Output format: cgtcalculator.com, cgt-calc, cgtcalc, debug (default: cgtcalculator.com)"
+          <> value OutputWebCgtCalculator
       )
     <*> ( flag Nothing (Just 1) (long "debug" <> internal)
             <|> optional
@@ -215,8 +217,9 @@ opts =
 
 outputFormatReader :: ReadM OutputFormat
 outputFormatReader = eitherReader $ \s -> case s of
-  "cgtcalculator.com" -> Right OutputCgtCalculator
-  "cgt-calc" -> Right OutputCgtCalc
+  "cgtcalculator.com" -> Right OutputWebCgtCalculator
+  "cgt-calc" -> Right OutputKapjiCgtCalc
+  "cgtcalc" -> Right OutputGallowayCgtCalc
   "debug" -> Right OutputDebug
   _ -> Left $ "Unknown output format: " ++ s
 
@@ -308,13 +311,17 @@ instance PrintfArg Quantity where
          in formatString formatted (fmt {fmtChar = 's', fmtPrecision = Nothing})
     | otherwise = formatRealFloat (realToFrac q :: Double) fmt
 
+-- | Helper to compute the restructuring factor from old and new quantities
+restructuringFactor :: CgtRow -> Quantity
+restructuringFactor (RestructuringRow {..}) = if rrOldQty > 0 then rrNewQty / rrOldQty else 0
+
 -- Format the CgtRow into the required string format(s)
 rowToLine :: OutputFormat -> CgtRow -> [Text]
-rowToLine OutputCgtCalculator (TradeRow {..}) =
+rowToLine OutputWebCgtCalculator (TradeRow {..}) =
   [ T.pack $
       printf
         (intercalate "\t" ["%s", "%s", "%s", "%.4f", "%.4f", "%.4f", "%.4f"])
-        (formatTradeType OutputCgtCalculator trType)
+        (formatTradeType OutputWebCgtCalculator trType)
         (formatTime defaultTimeLocale "%d/%m/%Y" trDate)
         (T.unpack trCommodity)
         trQty
@@ -322,8 +329,8 @@ rowToLine OutputCgtCalculator (TradeRow {..}) =
         trExpenses
         trTax
   ]
-rowToLine OutputCgtCalculator (RestructuringRow {..}) =
-  let factor = if rrOldQty > 0 then rrNewQty / rrOldQty else 0
+rowToLine OutputWebCgtCalculator rr@(RestructuringRow {..}) =
+  let factor = restructuringFactor rr
    in [ T.pack $
           printf
             (intercalate "\t" ["R", "%s", "%s", "%.6f"])
@@ -331,7 +338,7 @@ rowToLine OutputCgtCalculator (RestructuringRow {..}) =
             (T.unpack rrCommodity)
             factor
       ]
-rowToLine OutputCgtCalc (TradeRow {..}) =
+rowToLine OutputKapjiCgtCalc (TradeRow {..}) =
   let -- Cash flow row for cgt-calc
       -- For BUY: we transfer IN the total cost (positive quantity 1, price = cost)
       -- For SELL: we transfer OUT the proceeds (positive quantity 1, price = -proceeds)
@@ -356,7 +363,7 @@ rowToLine OutputCgtCalc (TradeRow {..}) =
           printf
             "%s,%s,%s,%.3f,%.8f,%.4f,GBP"
             (formatTime defaultTimeLocale "%Y-%m-%d" trDate)
-            (formatTradeType OutputCgtCalc trType)
+            (formatTradeType OutputKapjiCgtCalc trType)
             (T.unpack trCommodity)
             trQty
             trPrice
@@ -364,7 +371,7 @@ rowToLine OutputCgtCalc (TradeRow {..}) =
    in case trType of
         Buy -> [cashRow, tradeRow]
         Sell -> [tradeRow, cashRow]
-rowToLine OutputCgtCalc (RestructuringRow {..}) =
+rowToLine OutputKapjiCgtCalc (RestructuringRow {..}) =
   [ T.pack $
       printf
         "%s,STOCK_SPLIT,%s,%.6f,0.00,0.00,GBP"
@@ -372,6 +379,36 @@ rowToLine OutputCgtCalc (RestructuringRow {..}) =
         (T.unpack rrCommodity)
         (rrNewQty - rrOldQty)
   ]
+rowToLine OutputGallowayCgtCalc (TradeRow {..}) =
+  [ T.pack $
+      printf
+        "%s %s %s %.4f %.8f %.4f"
+        (formatTradeType OutputGallowayCgtCalc trType)
+        (formatTime defaultTimeLocale "%d/%m/%Y" trDate)
+        (T.unpack trCommodity)
+        trQty
+        trPrice
+        (trExpenses + trTax)
+  ]
+rowToLine OutputGallowayCgtCalc rr@(RestructuringRow {..}) =
+  let factor = restructuringFactor rr
+   in if factor > 1
+        then
+          [ T.pack $
+              printf
+                "SPLIT %s %s %.6f"
+                (formatTime defaultTimeLocale "%d/%m/%Y" rrDate)
+                (T.unpack rrCommodity)
+                factor
+          ]
+        else
+          [ T.pack $
+              printf
+                "UNSPLIT %s %s %.6f"
+                (formatTime defaultTimeLocale "%d/%m/%Y" rrDate)
+                (T.unpack rrCommodity)
+                (1 / factor)
+          ]
 rowToLine OutputDebug row = [T.pack $ show row]
 
 -- 3. Main Execution

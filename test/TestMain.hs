@@ -90,7 +90,7 @@ defaultOptions =
       Lib.accountRegex = defaultAccountRegex,
       Lib.feesAcctRegex = feesAcctRegex,
       Lib.stampDutyAcctRegex = stampDutyAcctRegex,
-      Lib.outputFormat = Lib.OutputCgtCalculator,
+      Lib.outputFormat = Lib.OutputWebCgtCalculator,
       Lib.hledgerDebug = Nothing
     }
 
@@ -148,7 +148,7 @@ testCgtCalcBuyAsTransfer = testCase "Correctly formats a Buy as TRANSFER for cgt
       journal = addTransaction buyTxn nulljournal
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
-  let opts = defaultOptions {Lib.commodity = comm, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputCgtCalc}
+  let opts = defaultOptions {Lib.commodity = comm, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputKapjiCgtCalc}
 
   let (_, rows) =
         Lib.processTxn
@@ -158,7 +158,7 @@ testCgtCalcBuyAsTransfer = testCase "Correctly formats a Buy as TRANSFER for cgt
           buyTxn
 
   output <- case rows of
-    [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputCgtCalc row
+    [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputKapjiCgtCalc row
     _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
   -- 10 GOOG for £10 each. Total cost = 100
   let expectedOutput =
@@ -182,7 +182,7 @@ testCgtCalcSellAsProceeds = testCase "Correctly formats a Sell with cash transfe
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
 
-  let opts = defaultOptions {Lib.commodity = comm, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputCgtCalc}
+  let opts = defaultOptions {Lib.commodity = comm, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputKapjiCgtCalc}
   let (_, rows) =
         Lib.processTxn
           oracle
@@ -191,7 +191,7 @@ testCgtCalcSellAsProceeds = testCase "Correctly formats a Sell with cash transfe
           sellTxn
 
   output <- case rows of
-    [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputCgtCalc row
+    [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputKapjiCgtCalc row
     _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
 
   -- 5 GOOG for £15 each. Total proceeds = 75.
@@ -397,7 +397,7 @@ testSplitTransactionOutput = testCase "Correctly formats a Split transaction for
           splitTxn
 
   output <- case rows of
-    [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputCgtCalculator row
+    [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputWebCgtCalculator row
     _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
   -- Expected factor = new/old = 20/10 = 2
   let expectedOutput = T.unlines ["R\t01/03/2023\tGOOG\t2.000000"]
@@ -420,7 +420,7 @@ testCgtCalcSplitOutput = testCase "Correctly formats a Split transaction for cgt
       oracle = journalPriceOracle False journal
 
   -- Manually process the transaction
-  let opts = defaultOptions {Lib.commodity = commodity, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputCgtCalc}
+  let opts = defaultOptions {Lib.commodity = commodity, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputKapjiCgtCalc}
   let (_, rows) =
         Lib.processTxn
           oracle
@@ -429,7 +429,7 @@ testCgtCalcSplitOutput = testCase "Correctly formats a Split transaction for cgt
           splitTxn
 
   output <- case rows of
-    [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputCgtCalc row
+    [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputKapjiCgtCalc row
     _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
   -- Expected change = 200 - 100 = 100
   let expectedOutput = T.unlines ["2023-03-01,STOCK_SPLIT,GOOG,100.000000,0.00,0.00,GBP"]
@@ -629,6 +629,93 @@ testDebugOutput = testCase "Debug output shows internal representation" $ do
       assertBool "Output should contain TradeRow representation" (T.isInfixOf "TradeRow" outputStr)
       assertBool "Output should contain balance field" (T.isInfixOf "trBalance =" outputStr)
 
+testGallowayCgtCalcBuy :: TestTree
+testGallowayCgtCalcBuy = testCase "Correctly formats a Buy for mattjgalloway cgtcalc" $ do
+  let buyTxn :: Transaction
+      buyTxn =
+        t
+          (fromGregorian 2023 1 10)
+          "Stock purchase"
+          [ p "assets:broker:GOOG" 10 "GOOG",
+            p "expenses:fees" 5 "GBP",
+            p "assets:bank" (-105) "GBP"
+          ]
+      journal = addTransaction buyTxn nulljournal
+      oracle = journalPriceOracle False journal
+      comm = T.pack "GOOG"
+  let opts = defaultOptions {Lib.commodity = comm, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputGallowayCgtCalc}
+
+  let (_, rows) =
+        Lib.processTxn
+          oracle
+          opts
+          (0, [])
+          buyTxn
+
+  output <- case rows of
+    [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputGallowayCgtCalc row
+    _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
+  let expectedOutput = T.unlines ["BUY 10/01/2023 GOOG 10.0000 10.00000000 5.0000"]
+  assertEqual "cgtcalc Buy output format is correct" expectedOutput output
+
+testGallowayCgtCalcSell :: TestTree
+testGallowayCgtCalcSell = testCase "Correctly formats a Sell for mattjgalloway cgtcalc" $ do
+  let sellTxn :: Transaction
+      sellTxn =
+        t
+          (fromGregorian 2023 2 15)
+          "Stock sale"
+          [ p "assets:broker:GOOG" (-5) "GOOG",
+            p "assets:bank" 75 "GBP"
+          ]
+      journal = addTransaction sellTxn nulljournal
+      oracle = journalPriceOracle False journal
+      comm = T.pack "GOOG"
+      initialBal = 10
+  let opts = defaultOptions {Lib.commodity = comm, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputGallowayCgtCalc}
+
+  let (_, rows) =
+        Lib.processTxn
+          oracle
+          opts
+          (initialBal, [])
+          sellTxn
+
+  output <- case rows of
+    [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputGallowayCgtCalc row
+    _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
+  let expectedOutput = T.unlines ["SELL 15/02/2023 GOOG 5.0000 15.00000000 0.0000"]
+  assertEqual "cgtcalc Sell output format is correct" expectedOutput output
+
+testGallowayCgtCalcSplit :: TestTree
+testGallowayCgtCalcSplit = testCase "Correctly formats a Split for mattjgalloway cgtcalc" $ do
+  let initialBal = 100
+      splitTxn :: Transaction
+      splitTxn =
+        t
+          (fromGregorian 2023 3 1)
+          "2-for-1 Split"
+          [ p "assets:broker:GOOG" 100 "GOOG",
+            p "equity:splits" (-100) "GOOG"
+          ]
+      commodity = "GOOG"
+      journal = addTransaction splitTxn nulljournal
+      oracle = journalPriceOracle False journal
+
+  let opts = defaultOptions {Lib.commodity = commodity, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputGallowayCgtCalc}
+  let (_, rows) =
+        Lib.processTxn
+          oracle
+          opts
+          (initialBal, [])
+          splitTxn
+
+  output <- case rows of
+    [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputGallowayCgtCalc row
+    _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
+  let expectedOutput = T.unlines ["SPLIT 01/03/2023 GOOG 2.000000"]
+  assertEqual "cgtcalc Split output format is correct" expectedOutput output
+
 testQuantityFormatting :: TestTree
 testQuantityFormatting =
   testGroup
@@ -720,6 +807,9 @@ tests =
       testCgtCalcSplitOutput,
       testCgtCalcBuyAsTransfer,
       testCgtCalcSellAsProceeds,
+      testGallowayCgtCalcBuy,
+      testGallowayCgtCalcSell,
+      testGallowayCgtCalcSplit,
       testQuantityFormatting,
       testQuantityModifiers
     ]
