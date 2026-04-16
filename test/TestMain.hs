@@ -643,7 +643,12 @@ testGallowayCgtCalcBuy = testCase "Correctly formats a Buy for mattjgalloway cgt
       journal = addTransaction buyTxn nulljournal
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
-  let opts = defaultOptions {Lib.commodity = comm, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputGallowayCgtCalc}
+  let opts =
+        defaultOptions
+          { Lib.commodity = comm,
+            Lib.targetCurrency = T.pack "GBP",
+            Lib.outputFormat = Lib.OutputGallowayCgtCalc
+          }
 
   let (_, rows) =
         Lib.processTxn
@@ -672,7 +677,12 @@ testGallowayCgtCalcSell = testCase "Correctly formats a Sell for mattjgalloway c
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
       initialBal = 10
-  let opts = defaultOptions {Lib.commodity = comm, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputGallowayCgtCalc}
+  let opts =
+        defaultOptions
+          { Lib.commodity = comm,
+            Lib.targetCurrency = T.pack "GBP",
+            Lib.outputFormat = Lib.OutputGallowayCgtCalc
+          }
 
   let (_, rows) =
         Lib.processTxn
@@ -702,7 +712,12 @@ testGallowayCgtCalcSplit = testCase "Correctly formats a Split for mattjgalloway
       journal = addTransaction splitTxn nulljournal
       oracle = journalPriceOracle False journal
 
-  let opts = defaultOptions {Lib.commodity = commodity, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputGallowayCgtCalc}
+  let opts =
+        defaultOptions
+          { Lib.commodity = commodity,
+            Lib.targetCurrency = T.pack "GBP",
+            Lib.outputFormat = Lib.OutputGallowayCgtCalc
+          }
   let (_, rows) =
         Lib.processTxn
           oracle
