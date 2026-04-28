@@ -5,6 +5,9 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     systems.url = "github:nix-systems/default";
     git-hooks.url = "github:cachix/git-hooks.nix";
+    git-hooks.inputs.nixpkgs.follows = "nixpkgs";
+    flint.url = "github:notashelf/flint";
+    flint.inputs.nixpkgs.follows = "nixpkgs";
   };
 
   outputs =
@@ -13,6 +16,7 @@
       nixpkgs,
       systems,
       git-hooks,
+      flint,
       ...
     }:
     let
@@ -34,6 +38,12 @@
             mdformat.enable = true;
             nixfmt-rfc-style.enable = true;
             ormolu.enable = true;
+            flint = {
+              enable = true;
+              name = "flint";
+              entry = "${flint.packages.${system}.default}/bin/flint --fail-if-multiple-versions";
+              files = "flake\\.(nix|lock)$";
+            };
           };
         };
       });
@@ -67,6 +77,7 @@
                 cabal-install
                 ghcid
               ])
+              ++ [ flint.packages.${system}.default ]
               ++ checks.enabledPackages;
 
             inputsFrom = [ self.packages.${system}.default.env ];
