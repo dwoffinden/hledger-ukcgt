@@ -80,6 +80,11 @@
               ++ [ flint.packages.${system}.default ]
               ++ checks.enabledPackages;
 
+            packages = [
+              pkgs.cgtcalc
+              pkgs.cgt-calc
+            ];
+
             inputsFrom = [ self.packages.${system}.default.env ];
           };
         }
