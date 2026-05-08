@@ -3,7 +3,6 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    systems.url = "github:nix-systems/default";
     git-hooks.url = "github:cachix/git-hooks.nix";
     git-hooks.inputs.nixpkgs.follows = "nixpkgs";
     flint.url = "github:notashelf/flint";
@@ -14,19 +13,18 @@
     {
       self,
       nixpkgs,
-      systems,
       git-hooks,
       flint,
       ...
     }:
     let
-      forEachSystem = nixpkgs.lib.genAttrs (import systems);
-      haskellPackagesFor = system: nixpkgs.legacyPackages.${system}.haskellPackages;
+      forEachSystem = nixpkgs.lib.genAttrs nixpkgs.lib.systems.flakeExposed;
+      pkgsFor = system: nixpkgs.legacyPackages.${system};
       packageName = "hledger-ukcgt";
     in
     {
       packages = forEachSystem (system: {
-        default = (haskellPackagesFor system).callCabal2nix packageName ./. { };
+        default = (pkgsFor system).haskellPackages.callCabal2nix packageName ./. { };
       });
 
       checks = forEachSystem (system: {
@@ -51,7 +49,7 @@
       formatter = forEachSystem (
         system:
         let
-          pkgs = nixpkgs.legacyPackages.${system};
+          pkgs = pkgsFor system;
           config = self.checks.${system}.pre-commit-check.config;
           script = ''
             ${pkgs.lib.getExe config.package} run --all-files --config ${config.configFile}
@@ -63,8 +61,7 @@
       devShells = forEachSystem (
         system:
         let
-          pkgs = nixpkgs.legacyPackages.${system};
-          haskellPackages = haskellPackagesFor system;
+          pkgs = pkgsFor system;
           checks = self.checks.${system}.pre-commit-check;
         in
         {
@@ -72,11 +69,13 @@
             inherit (checks) shellHook;
 
             buildInputs =
-              (with haskellPackages; [
-                haskell-language-server
-                cabal-install
-                ghcid
-              ])
+              (builtins.attrValues {
+                inherit (pkgs.haskellPackages)
+                  haskell-language-server
+                  cabal-install
+                  ghcid
+                  ;
+              })
               ++ [ flint.packages.${system}.default ]
               ++ checks.enabledPackages;
 
