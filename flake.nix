@@ -34,7 +34,7 @@
             cabal-gild.enable = true;
             hlint.enable = true;
             mdformat.enable = true;
-            nixfmt-rfc-style.enable = true;
+            nixfmt.enable = true;
             ormolu.enable = true;
             flint = {
               enable = true;
