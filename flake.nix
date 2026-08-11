@@ -84,7 +84,15 @@
               ++ checks.enabledPackages;
 
             packages = [
-              pkgs.cgtcalc
+              # patch 2026/2027 tax rates onto our old version
+              (pkgs.cgtcalc.overrideAttrs (oldAttrs: {
+                patches = (oldAttrs.patches or [ ]) ++ [
+                  (pkgs.fetchpatch {
+                    url = "https://github.com/mattjgalloway/cgtcalc/commit/4dd2cc3c3a91cab40a4a41596d5dd93a3968aabb.patch";
+                    hash = "sha256-G+kmwDcDw87xIeFYPbttRSoh3PvSz0mIMALHJBr1QJw=";
+                  })
+                ];
+              }))
               pkgs.cgt-calc
             ];
 
