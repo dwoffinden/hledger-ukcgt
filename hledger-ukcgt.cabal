@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name: hledger-ukcgt
-version: 0.2
+version: 2
 build-type: Simple
 
 library hledger-ukcgt-lib
