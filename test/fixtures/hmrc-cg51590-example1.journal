@@ -1,0 +1,37 @@
+; HMRC Capital Gains Manual CG51590 Example 1 (Ms Davy)
+; Source: https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51590
+; Crown Copyright, Open Government Licence v3.0
+;
+; Original example uses 2006-2010 dates, but cgtcalc only supports dates
+; from 6 April 2008 onward and needs tax rates which are only available
+; from recent years. We shift the dates forward while preserving the
+; structure: 3 buys into S104 pool, a sell matched by a B&B buy within
+; 30 days, and a final sell from the S104 pool.
+;
+; Expected results (matching HMRC):
+;   Disposal 1: B&B match, gain = £60  (£6,850 - £6,790)
+;   Disposal 2: S104 pool, gain = £4,444 (£7,700 - £3,256)
+
+2020-04-15 Buy 1000 shares
+  assets:broker  1000 ACME @ £1.30
+  assets:cash
+
+2020-08-04 Buy 1000 shares
+  assets:broker  1000 ACME @ £1.45
+  assets:cash
+
+2021-01-19 Buy 500 shares
+  assets:broker  500 ACME @ £1.90
+  assets:cash
+
+2022-03-16 Sell 2000 shares
+  assets:broker  -2000 ACME @ £3.425
+  assets:cash
+
+2022-04-07 Buy 2000 shares
+  assets:broker  2000 ACME @ £3.395
+  assets:cash
+
+2022-12-10 Sell 2200 shares
+  assets:broker  -2200 ACME @ £3.50
+  assets:cash

@@ -794,6 +794,56 @@ testQuantityModifiers =
           (printf "% .2f" (123.456 :: Quantity) :: String)
     ]
 
+testHmrcFixtureOutput :: TestTree
+testHmrcFixtureOutput =
+  testGroup
+    "HMRC CG51590 fixture output"
+    [ testCase "cgtcalc format" $ do
+        let opts =
+              defaultOptions
+                { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example1.journal",
+                  Lib.commodity = "ACME",
+                  Lib.outputFormat = Lib.OutputGallowayCgtCalc
+                }
+        (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+        output <- readIORef outputRef
+        assertEqual
+          "cgtcalc output matches"
+          [ "BUY 15/04/2020 ACME 1000.0000 1.30000000 0.0000",
+            "BUY 04/08/2020 ACME 1000.0000 1.45000000 0.0000",
+            "BUY 19/01/2021 ACME 500.0000 1.90000000 0.0000",
+            "SELL 16/03/2022 ACME 2000.0000 3.42500000 0.0000",
+            "BUY 07/04/2022 ACME 2000.0000 3.39500000 0.0000",
+            "SELL 10/12/2022 ACME 2200.0000 3.50000000 0.0000"
+          ]
+          output,
+      testCase "cgt-calc format" $ do
+        let opts =
+              defaultOptions
+                { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example1.journal",
+                  Lib.commodity = "ACME",
+                  Lib.outputFormat = Lib.OutputKapjiCgtCalc
+                }
+        (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+        output <- readIORef outputRef
+        assertEqual
+          "cgt-calc output matches"
+          [ "2020-04-15,TRANSFER,,1,1300.00000000,0.00,GBP",
+            "2020-04-15,BUY,ACME,1000.000,1.30000000,0.0000,GBP",
+            "2020-08-04,TRANSFER,,1,1450.00000000,0.00,GBP",
+            "2020-08-04,BUY,ACME,1000.000,1.45000000,0.0000,GBP",
+            "2021-01-19,TRANSFER,,1,950.00000000,0.00,GBP",
+            "2021-01-19,BUY,ACME,500.000,1.90000000,0.0000,GBP",
+            "2022-03-16,SELL,ACME,2000.000,3.42500000,0.0000,GBP",
+            "2022-03-16,TRANSFER,,1,-6850.00000000,0.00,GBP",
+            "2022-04-07,TRANSFER,,1,6790.00000000,0.00,GBP",
+            "2022-04-07,BUY,ACME,2000.000,3.39500000,0.0000,GBP",
+            "2022-12-10,SELL,ACME,2200.000,3.50000000,0.0000,GBP",
+            "2022-12-10,TRANSFER,,1,-7700.00000000,0.00,GBP"
+          ]
+          output
+    ]
+
 withHomeDirectory :: FilePath -> IO () -> IO ()
 withHomeDirectory tmpDir action = do
   oldHome <- lookupEnv "HOME"
@@ -826,5 +876,6 @@ tests =
       testGallowayCgtCalcSell,
       testGallowayCgtCalcSplit,
       testQuantityFormatting,
-      testQuantityModifiers
+      testQuantityModifiers,
+      testHmrcFixtureOutput
     ]

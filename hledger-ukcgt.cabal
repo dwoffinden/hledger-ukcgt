@@ -2,6 +2,8 @@ cabal-version: 3.0
 name: hledger-ukcgt
 version: 2
 build-type: Simple
+extra-source-files:
+  test/fixtures/*.journal
 
 library hledger-ukcgt-lib
   exposed-modules: Hledger.Ukcgt

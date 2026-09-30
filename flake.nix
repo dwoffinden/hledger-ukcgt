@@ -51,6 +51,30 @@
             };
           };
         };
+
+        # End-to-end integration test: HMRC CG51590 Example 1
+        # Pipes hledger-ukcgt output through cgtcalc and cgt-calc,
+        # verifying both produce the HMRC-expected CGT gains.
+        integration-hmrc-cg51590 =
+          let
+            pkgs = pkgsFor system;
+          in
+          pkgs.runCommand "integration-hmrc-cg51590"
+            {
+              nativeBuildInputs = [
+                self.packages.${system}.default
+                nixpkgs-cgtcalc.legacyPackages.${system}.cgtcalc
+                pkgs.cgt-calc
+              ];
+              LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
+              LANG = "en_US.UTF-8";
+            }
+            ''
+              bash ${./test/integration/test-hmrc-cg51590.sh} \
+                ${./test/fixtures/hmrc-cg51590-example1.journal} \
+                hledger-ukcgt
+              touch $out
+            '';
       });
 
       formatter = forEachSystem (
