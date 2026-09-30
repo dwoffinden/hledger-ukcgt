@@ -12,10 +12,10 @@ See https://gov.uk/capital-gains-tax.
 This tool outputs data compatible with:
 
 - [cgtcalculator.com](https://cgtcalculator.com) (default)
-- [cgt-calc](https://github.com/KapJI/capital-gains-calculator)
-  (`cgt-calc --raw-file <file>`,
-  [process substitution is not supported](https://github.com/KapJI/capital-gains-calculator/issues/788))
-- [cgtcalc](https://github.com/mattjgalloway/cgtcalc) (`cgtcalc <(hledger-ukcgt -o cgtcalc ...)`)
+- [cgt-calc](https://github.com/cgt-calc/capital-gains-calculator)
+  (`hledger-ukcgt -o cgtcalc > <file> && cgt-calc --raw-file <file>`,
+  [process substitution is implemented but unreleased](https://github.com/cgt-calc/capital-gains-calculator/issues/788))
+- [cgtcalc](https://github.com/mattjgalloway/cgtcalc) (`hledger-ukcgt -o cgtcalc ... | cgtcalc -`)
 
 TODO:
 

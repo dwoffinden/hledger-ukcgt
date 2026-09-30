@@ -3,6 +3,7 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    nixpkgs-cgtcalc.url = "github:NixOS/nixpkgs/pull/567578/head";
     git-hooks.url = "github:cachix/git-hooks.nix";
     git-hooks.inputs.nixpkgs.follows = "nixpkgs";
     flint.url = "github:notashelf/flint";
@@ -13,6 +14,7 @@
     {
       self,
       nixpkgs,
+      nixpkgs-cgtcalc,
       git-hooks,
       flint,
       ...
@@ -39,7 +41,7 @@
             flint = {
               enable = true;
               name = "flint";
-              entry = "${flint.packages.${system}.default}/bin/flint --fail-if-multiple-versions";
+              entry = "${flint.packages.${system}.default}/bin/flint";
               files = "flake\\.(nix|lock)$";
               pass_filenames = false;
             };
@@ -85,15 +87,7 @@
               ++ checks.enabledPackages;
 
             packages = [
-              # patch 2026/2027 tax rates onto our old version
-              (pkgs.cgtcalc.overrideAttrs (oldAttrs: {
-                patches = (oldAttrs.patches or [ ]) ++ [
-                  (pkgs.fetchpatch {
-                    url = "https://github.com/mattjgalloway/cgtcalc/commit/4dd2cc3c3a91cab40a4a41596d5dd93a3968aabb.patch";
-                    hash = "sha256-G+kmwDcDw87xIeFYPbttRSoh3PvSz0mIMALHJBr1QJw=";
-                  })
-                ];
-              }))
+              nixpkgs-cgtcalc.legacyPackages.${system}.cgtcalc
               pkgs.cgt-calc
             ];
 

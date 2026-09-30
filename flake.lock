@@ -73,11 +73,28 @@
         "type": "github"
       }
     },
+    "nixpkgs-cgtcalc": {
+      "locked": {
+        "lastModified": 1790532116,
+        "narHash": "sha256-EmVkehgP1TQHR47PznE6oFk5pulj0CMCHMjydXC54ZM=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "c84040edccc837590421bee28b76d583bcc9e29b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "pull/567578/head",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "flint": "flint",
         "git-hooks": "git-hooks",
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "nixpkgs-cgtcalc": "nixpkgs-cgtcalc"
       }
     }
   },
