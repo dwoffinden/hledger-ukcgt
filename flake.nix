@@ -3,7 +3,8 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    nixpkgs-cgtcalc.url = "github:NixOS/nixpkgs/pull/567578/head";
+    # PR 567578";
+    nixpkgs-cgtcalc.url = "github:NixOS/nixpkgs/nixos-unstable-small";
     git-hooks.url = "github:cachix/git-hooks.nix";
     git-hooks.inputs.nixpkgs.follows = "nixpkgs";
     flint.url = "github:notashelf/flint";
