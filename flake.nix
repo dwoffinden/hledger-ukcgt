@@ -3,8 +3,6 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    # PR 567578";
-    nixpkgs-cgtcalc.url = "github:NixOS/nixpkgs/nixos-unstable-small";
     git-hooks.url = "github:cachix/git-hooks.nix";
     git-hooks.inputs.nixpkgs.follows = "nixpkgs";
     flint.url = "github:notashelf/flint";
@@ -15,7 +13,6 @@
     {
       self,
       nixpkgs,
-      nixpkgs-cgtcalc,
       git-hooks,
       flint,
       ...
@@ -64,7 +61,7 @@
             {
               nativeBuildInputs = [
                 self.packages.${system}.default
-                nixpkgs-cgtcalc.legacyPackages.${system}.cgtcalc
+                pkgs.cgtcalc
                 pkgs.cgt-calc
               ];
               LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
@@ -112,7 +109,7 @@
               ++ checks.enabledPackages;
 
             packages = [
-              nixpkgs-cgtcalc.legacyPackages.${system}.cgtcalc
+              pkgs.cgtcalc
               pkgs.cgt-calc
             ];
 
