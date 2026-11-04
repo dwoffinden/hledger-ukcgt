@@ -797,51 +797,136 @@ testQuantityModifiers =
 testHmrcFixtureOutput :: TestTree
 testHmrcFixtureOutput =
   testGroup
-    "HMRC CG51590 fixture output"
-    [ testCase "cgtcalc format" $ do
-        let opts =
-              defaultOptions
-                { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example1.journal",
-                  Lib.commodity = "ACME",
-                  Lib.outputFormat = Lib.OutputGallowayCgtCalc
-                }
-        (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
-        output <- readIORef outputRef
-        assertEqual
-          "cgtcalc output matches"
-          [ "BUY 15/04/2020 ACME 1000.0000 1.30000000 0.0000",
-            "BUY 04/08/2020 ACME 1000.0000 1.45000000 0.0000",
-            "BUY 19/01/2021 ACME 500.0000 1.90000000 0.0000",
-            "SELL 16/03/2022 ACME 2000.0000 3.42500000 0.0000",
-            "BUY 07/04/2022 ACME 2000.0000 3.39500000 0.0000",
-            "SELL 10/12/2022 ACME 2200.0000 3.50000000 0.0000"
-          ]
-          output,
-      testCase "cgt-calc format" $ do
-        let opts =
-              defaultOptions
-                { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example1.journal",
-                  Lib.commodity = "ACME",
-                  Lib.outputFormat = Lib.OutputKapjiCgtCalc
-                }
-        (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
-        output <- readIORef outputRef
-        assertEqual
-          "cgt-calc output matches"
-          [ "2020-04-15,TRANSFER,,1,1300.00000000,0.00,GBP",
-            "2020-04-15,BUY,ACME,1000.000,1.30000000,0.0000,GBP",
-            "2020-08-04,TRANSFER,,1,1450.00000000,0.00,GBP",
-            "2020-08-04,BUY,ACME,1000.000,1.45000000,0.0000,GBP",
-            "2021-01-19,TRANSFER,,1,950.00000000,0.00,GBP",
-            "2021-01-19,BUY,ACME,500.000,1.90000000,0.0000,GBP",
-            "2022-03-16,SELL,ACME,2000.000,3.42500000,0.0000,GBP",
-            "2022-03-16,TRANSFER,,1,-6850.00000000,0.00,GBP",
-            "2022-04-07,TRANSFER,,1,6790.00000000,0.00,GBP",
-            "2022-04-07,BUY,ACME,2000.000,3.39500000,0.0000,GBP",
-            "2022-12-10,SELL,ACME,2200.000,3.50000000,0.0000,GBP",
-            "2022-12-10,TRANSFER,,1,-7700.00000000,0.00,GBP"
-          ]
-          output
+    "HMRC fixture output"
+    [ testGroup
+        "CG51590 Example 1 (Ms Davy)"
+        [ testCase "cgtcalc format" $ do
+            let opts =
+                  defaultOptions
+                    { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example1.journal",
+                      Lib.commodity = "ACME",
+                      Lib.outputFormat = Lib.OutputGallowayCgtCalc
+                    }
+            (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+            output <- readIORef outputRef
+            assertEqual
+              "cgtcalc output matches"
+              [ "BUY 15/04/2020 ACME 1000.0000 1.30000000 0.0000",
+                "BUY 04/08/2020 ACME 1000.0000 1.45000000 0.0000",
+                "BUY 19/01/2021 ACME 500.0000 1.90000000 0.0000",
+                "SELL 16/03/2022 ACME 2000.0000 3.42500000 0.0000",
+                "BUY 07/04/2022 ACME 2000.0000 3.39500000 0.0000",
+                "SELL 10/12/2022 ACME 2200.0000 3.50000000 0.0000"
+              ]
+              output,
+          testCase "cgt-calc format" $ do
+            let opts =
+                  defaultOptions
+                    { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example1.journal",
+                      Lib.commodity = "ACME",
+                      Lib.outputFormat = Lib.OutputKapjiCgtCalc
+                    }
+            (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+            output <- readIORef outputRef
+            assertEqual
+              "cgt-calc output matches"
+              [ "2020-04-15,TRANSFER,,1,1300.00000000,0.00,GBP",
+                "2020-04-15,BUY,ACME,1000.000,1.30000000,0.0000,GBP",
+                "2020-08-04,TRANSFER,,1,1450.00000000,0.00,GBP",
+                "2020-08-04,BUY,ACME,1000.000,1.45000000,0.0000,GBP",
+                "2021-01-19,TRANSFER,,1,950.00000000,0.00,GBP",
+                "2021-01-19,BUY,ACME,500.000,1.90000000,0.0000,GBP",
+                "2022-03-16,SELL,ACME,2000.000,3.42500000,0.0000,GBP",
+                "2022-03-16,TRANSFER,,1,-6850.00000000,0.00,GBP",
+                "2022-04-07,TRANSFER,,1,6790.00000000,0.00,GBP",
+                "2022-04-07,BUY,ACME,2000.000,3.39500000,0.0000,GBP",
+                "2022-12-10,SELL,ACME,2200.000,3.50000000,0.0000,GBP",
+                "2022-12-10,TRANSFER,,1,-7700.00000000,0.00,GBP"
+              ]
+              output
+        ],
+      testGroup
+        "CG51590 Example 2 (Mr Browne)"
+        [ testCase "cgtcalc format" $ do
+            let opts =
+                  defaultOptions
+                    { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example2.journal",
+                      Lib.commodity = "BROWNE",
+                      Lib.outputFormat = Lib.OutputGallowayCgtCalc
+                    }
+            (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+            output <- readIORef outputRef
+            assertEqual
+              "cgtcalc output matches"
+              [ "BUY 17/08/2020 BROWNE 10000.0000 0.25000000 0.0000",
+                "BUY 01/04/2021 BROWNE 10000.0000 0.26000000 0.0000",
+                "BUY 08/10/2021 BROWNE 4000.0000 0.26500000 0.0000",
+                "SELL 10/12/2022 BROWNE 7500.0000 0.40000000 0.0000"
+              ]
+              output
+        ],
+      testGroup
+        "CG51590 Example 3 (Mrs Mountain)"
+        [ testCase "cgtcalc format" $ do
+            let opts =
+                  defaultOptions
+                    { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example3.journal",
+                      Lib.commodity = "MOUNTAIN",
+                      Lib.outputFormat = Lib.OutputGallowayCgtCalc
+                    }
+            (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+            output <- readIORef outputRef
+            assertEqual
+              "cgtcalc output matches"
+              [ "BUY 27/05/2019 MOUNTAIN 7500.0000 2.80000000 0.0000",
+                "BUY 06/02/2020 MOUNTAIN 4000.0000 4.12500000 0.0000",
+                "BUY 28/07/2020 MOUNTAIN 4000.0000 4.25000000 0.0000",
+                "BUY 31/03/2021 MOUNTAIN 6000.0000 4.83333333 0.0000",
+                "SELL 13/06/2022 MOUNTAIN 16500.0000 6.95000000 0.0000"
+              ]
+              output
+        ],
+      testGroup
+        "CG51590 Example 4 (The Peninsula Trust)"
+        [ testCase "cgtcalc format" $ do
+            let opts =
+                  defaultOptions
+                    { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example4.journal",
+                      Lib.commodity = "PENINSULA",
+                      Lib.outputFormat = Lib.OutputGallowayCgtCalc
+                    }
+            (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+            output <- readIORef outputRef
+            assertEqual
+              "cgtcalc output matches"
+              [ "BUY 24/09/2019 PENINSULA 15000.0000 0.45000000 0.0000",
+                "BUY 30/01/2020 PENINSULA 9000.0000 0.40000000 0.0000",
+                "BUY 14/06/2020 PENINSULA 12000.0000 1.15000000 0.0000",
+                "BUY 26/11/2021 PENINSULA 9000.0000 1.05000000 0.0000",
+                "SELL 23/02/2022 PENINSULA 20000.0000 1.95000000 0.0000"
+              ]
+              output
+        ],
+      testGroup
+        "HS284 Example 3 (Ms Pierson / Lobster plc)"
+        [ testCase "cgtcalc format" $ do
+            let opts =
+                  defaultOptions
+                    { Lib.journalFile = Just "test/fixtures/hmrc-hs284-example3.journal",
+                      Lib.commodity = "LOBSTER",
+                      Lib.outputFormat = Lib.OutputGallowayCgtCalc
+                    }
+            (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+            output <- readIORef outputRef
+            assertEqual
+              "cgtcalc output matches"
+              [ "BUY 15/04/2018 LOBSTER 1000.0000 4.00000000 150.0000",
+                "BUY 10/09/2019 LOBSTER 500.0000 4.10000000 80.0000",
+                "SELL 20/05/2021 LOBSTER 700.0000 4.80000000 100.0000",
+                "SELL 15/02/2023 LOBSTER 400.0000 5.20000000 105.0000"
+              ]
+              output
+        ]
     ]
 
 withHomeDirectory :: FilePath -> IO () -> IO ()

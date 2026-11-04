@@ -1,0 +1,37 @@
+; HMRC Capital Gains Manual CG51590 Example 4 (The Peninsula Trust)
+; Source: https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51590
+; Crown Copyright, Open Government Licence v3.0
+;
+; Original example uses 1997-2010 dates; we shift dates forward to recent
+; tax years supported by cgtcalc/cgt-calc while preserving the structure:
+;   - Buy 15,000 shares for £6,750
+;   - 3-for-5 rights issue at 40p per share: 9,000 shares for £3,600
+;   - Buy 12,000 shares for £13,800
+;   - 1-for-4 rights issue at 105p per share: 9,000 shares for £9,450
+;   - Sell 20,000 shares for £39,000
+;
+; Expected results (matching HMRC):
+;   S104 pool before disposal: 45,000 shares, cost = £33,600
+;   Disposal of 20,000 shares for £39,000:
+;     Allowable cost = £14,933.33 (£33,600 * 20,000 / 45,000, rounded up to £14,934 by HMRC)
+;     Chargeable gain = £24,066.67 (rounded to £24,066 / £24,067)
+
+2019-09-24 Buy 15000 shares
+  assets:broker  15000 PENINSULA @@ £6750
+  assets:cash
+
+2020-01-30 Take up 3-for-5 rights issue at 40p per share
+  assets:broker  9000 PENINSULA @ £0.40
+  assets:cash
+
+2020-06-14 Buy 12000 shares
+  assets:broker  12000 PENINSULA @@ £13800
+  assets:cash
+
+2021-11-26 Take up 1-for-4 rights issue at 105p per share
+  assets:broker  9000 PENINSULA @ £1.05
+  assets:cash
+
+2022-02-23 Sell 20000 shares
+  assets:broker  -20000 PENINSULA @@ £39000
+  assets:cash

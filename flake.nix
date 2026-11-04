@@ -50,14 +50,14 @@
           };
         };
 
-        # End-to-end integration test: HMRC CG51590 Example 1
+        # End-to-end integration tests: HMRC worked examples
         # Pipes hledger-ukcgt output through cgtcalc and cgt-calc,
         # verifying both produce the HMRC-expected CGT gains.
-        integration-hmrc-cg51590 =
+        integration-hmrc =
           let
             pkgs = pkgsFor system;
           in
-          pkgs.runCommand "integration-hmrc-cg51590"
+          pkgs.runCommand "integration-hmrc"
             {
               nativeBuildInputs = [
                 self.packages.${system}.default
@@ -68,8 +68,8 @@
               LANG = "en_US.UTF-8";
             }
             ''
-              bash ${./test/integration/test-hmrc-cg51590.sh} \
-                ${./test/fixtures/hmrc-cg51590-example1.journal} \
+              bash ${./test/integration/run-all.sh} \
+                ${./test/fixtures} \
                 hledger-ukcgt
               touch $out
             '';

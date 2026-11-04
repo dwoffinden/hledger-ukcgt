@@ -1,0 +1,39 @@
+; HMRC Self Assessment Helpsheet HS284 Example 3 (Ms Pierson / Lobster plc)
+; Source: https://www.gov.uk/government/publications/shares-and-capital-gains-tax-hs284-self-assessment-helpsheet
+; Crown Copyright, Open Government Licence v3.0
+;
+; Original example uses 2016-2025 dates; we shift the disposals to
+; 2021/22 and 2022/23 so they fall in separate tax years supported by the
+; packaged versions of cgtcalc and cgt-calc:
+;   - Buy 1,000 shares at £4.00 + £150 dealing costs (pool: 1,000 shares, £4,150)
+;   - Buy 500 shares at £4.10 + £80 dealing costs (pool: 1,500 shares, £6,280)
+;   - Sell 700 shares at £4.80 (£3,360 proceeds) with £100 dealing costs
+;   - Sell 400 shares at £5.20 (£2,080 proceeds) with £105 dealing costs
+;
+; Expected results (matching HMRC):
+;   Disposal 1 (700 shares, 2021/22):
+;     Allowable cost = £2,930.67 (£6,280 * 700 / 1,500, rounded to £2,931 by HMRC) + £100 fee = £3,030.67
+;     Chargeable gain = £329.33 (rounded to £329 by HMRC)
+;   Disposal 2 (400 shares, 2022/23):
+;     Allowable cost = £1,674.67 (£3,349.33 * 400 / 800, rounded to £1,675 by HMRC) + £105 fee = £1,779.67
+;     Chargeable gain = £300.33 (rounded to £300 by HMRC)
+
+2018-04-15 Buy 1000 Lobster plc shares
+  assets:broker  1000 LOBSTER @ £4.00
+  expenses:fees  £150.00
+  assets:cash
+
+2019-09-10 Buy 500 Lobster plc shares
+  assets:broker  500 LOBSTER @ £4.10
+  expenses:fees  £80.00
+  assets:cash
+
+2021-05-20 Sell 700 Lobster plc shares
+  assets:broker  -700 LOBSTER @ £4.80
+  expenses:fees  £100.00
+  assets:cash
+
+2023-02-15 Sell 400 Lobster plc shares
+  assets:broker  -400 LOBSTER @ £5.20
+  expenses:fees  £105.00
+  assets:cash

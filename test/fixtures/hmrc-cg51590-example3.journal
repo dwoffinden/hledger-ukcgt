@@ -1,0 +1,35 @@
+; HMRC Capital Gains Manual CG51590 Example 3 (Mrs Mountain)
+; Source: https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51590
+; Crown Copyright, Open Government Licence v3.0
+;
+; Original example illustrates pre-2008 holdings (including 31 March 1982
+; rebasing to £21,000) pooling into a single Section 104 holding of 21,500
+; shares at a total cost of £83,500, followed by a disposal of 16,500 shares.
+; We shift the acquisition dates to recent years supported by cgtcalc/cgt-calc
+; using the 1982 rebased value (£21,000) for the first acquisition.
+;
+; Expected results (matching HMRC):
+;   S104 pool before disposal: 21,500 shares, cost = £83,500
+;   Disposal of 16,500 shares for £114,675:
+;     Allowable cost = £64,081.40 (£83,500 * 16,500 / 21,500, rounded to £64,081 by HMRC)
+;     Chargeable gain = £50,593.60 (rounded to £50,594 by HMRC)
+
+2019-05-27 Buy 7500 shares (rebased 1982 value)
+  assets:broker  7500 MOUNTAIN @@ £21000
+  assets:cash
+
+2020-02-06 Buy 4000 shares
+  assets:broker  4000 MOUNTAIN @@ £16500
+  assets:cash
+
+2020-07-28 Buy 4000 shares
+  assets:broker  4000 MOUNTAIN @@ £17000
+  assets:cash
+
+2021-03-31 Buy 6000 shares
+  assets:broker  6000 MOUNTAIN @@ £29000
+  assets:cash
+
+2022-06-13 Sell 16500 shares
+  assets:broker  -16500 MOUNTAIN @@ £114675
+  assets:cash
