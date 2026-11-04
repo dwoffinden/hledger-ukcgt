@@ -11,8 +11,53 @@
 #   5. HMRC HS284 Example 3 (Ms Pierson / Lobster plc): S104 pool with dealing fees
 set -euo pipefail
 
-FIXTURES_DIR="$1"
-HLEDGER_UKCGT="$2"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DEFAULT_FIXTURES_DIR="$(cd "$SCRIPT_DIR/../fixtures" && pwd)"
+
+usage() {
+  cat << EOF
+Usage: $(basename "$0") [FIXTURES_DIR] [HLEDGER_UKCGT_CMD]
+
+Run end-to-end HMRC Capital Gains Tax integration tests against cgtcalc and cgt-calc.
+
+Arguments:
+  FIXTURES_DIR       Directory containing HMRC .journal fixtures
+                     (default: $DEFAULT_FIXTURES_DIR)
+  HLEDGER_UKCGT_CMD  hledger-ukcgt executable or command
+                     (default: 'hledger-ukcgt' if on PATH, otherwise 'cabal run -v0 hledger-ukcgt --')
+
+Options:
+  -h, --help         Show this help message and exit
+EOF
+}
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  usage
+  exit 0
+fi
+
+FIXTURES_DIR="${1:-$DEFAULT_FIXTURES_DIR}"
+
+if [[ -n "${2:-}" ]]; then
+  HLEDGER_UKCGT=("$2")
+elif command -v hledger-ukcgt >/dev/null 2>&1; then
+  HLEDGER_UKCGT=("hledger-ukcgt")
+elif command -v cabal >/dev/null 2>&1; then
+  HLEDGER_UKCGT=("cabal" "run" "-v0" "hledger-ukcgt" "--")
+else
+  echo "Error: 'hledger-ukcgt' (or 'cabal') not found on PATH." >&2
+  echo "Run inside 'nix develop', pass the binary path as the 2nd argument, or run 'nix flake check'." >&2
+  echo >&2
+  usage >&2
+  exit 1
+fi
+
+for tool in cgtcalc cgt-calc; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "Error: required tool '$tool' not found on PATH (try running inside 'nix develop')." >&2
+    exit 1
+  fi
+done
 
 failures=0
 
@@ -83,7 +128,7 @@ run_cgt_calc() {
   local commodity="$2"
   local year="$3"
   echo "Date,Action,Symbol,Quantity,Price,Fees,Currency" > "$tmpfile"
-  "$HLEDGER_UKCGT" -f "$journal" -c "$commodity" -o cgt-calc >> "$tmpfile"
+  "${HLEDGER_UKCGT[@]}" -f "$journal" -c "$commodity" -o cgt-calc >> "$tmpfile"
   cgt-calc --raw-file "$tmpfile" --exchange-rates-file "$dummy_fx" --no-report --year "$year" 2>&1
 }
 
@@ -94,7 +139,7 @@ run_cgt_calc() {
 echo "=== CG51590 Example 1 (Ms Davy) ==="
 j1="$FIXTURES_DIR/hmrc-cg51590-example1.journal"
 
-out=$("$HLEDGER_UKCGT" -f "$j1" -c ACME -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j1" -c ACME -o cgtcalc | cgtcalc -)
 assert_contains "CG51590 Ex1 cgtcalc: B&B gain £60" "GAIN of £60" "$out"
 assert_contains "CG51590 Ex1 cgtcalc: S104 gain £4444" "GAIN of £4444" "$out"
 
@@ -121,7 +166,7 @@ fi
 echo "=== CG51590 Example 2 (Mr Browne) ==="
 j2="$FIXTURES_DIR/hmrc-cg51590-example2.journal"
 
-out=$("$HLEDGER_UKCGT" -f "$j2" -c BROWNE -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j2" -c BROWNE -o cgtcalc | cgtcalc -)
 assert_contains "CG51590 Ex2 cgtcalc: S104 gain £1075" "GAIN of £1075" "$out"
 
 if out=$(run_cgt_calc "$j2" BROWNE 2022); then
@@ -140,7 +185,7 @@ fi
 echo "=== CG51590 Example 3 (Mrs Mountain) ==="
 j3="$FIXTURES_DIR/hmrc-cg51590-example3.journal"
 
-out=$("$HLEDGER_UKCGT" -f "$j3" -c MOUNTAIN -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j3" -c MOUNTAIN -o cgtcalc | cgtcalc -)
 assert_contains "CG51590 Ex3 cgtcalc: S104 gain £50593" "GAIN of £50593" "$out"
 
 if out=$(run_cgt_calc "$j3" MOUNTAIN 2022); then
@@ -159,7 +204,7 @@ fi
 echo "=== CG51590 Example 4 (The Peninsula Trust) ==="
 j4="$FIXTURES_DIR/hmrc-cg51590-example4.journal"
 
-out=$("$HLEDGER_UKCGT" -f "$j4" -c PENINSULA -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j4" -c PENINSULA -o cgtcalc | cgtcalc -)
 assert_contains "CG51590 Ex4 cgtcalc: S104 gain £24066" "GAIN of £24066" "$out"
 
 if out=$(run_cgt_calc "$j4" PENINSULA 2021); then
@@ -180,7 +225,7 @@ fi
 echo "=== HS284 Example 3 (Ms Pierson / Lobster plc) ==="
 j5="$FIXTURES_DIR/hmrc-hs284-example3.journal"
 
-out=$("$HLEDGER_UKCGT" -f "$j5" -c LOBSTER -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j5" -c LOBSTER -o cgtcalc | cgtcalc -)
 assert_contains "HS284 Ex3 cgtcalc: Disposal 1 gain £329" "GAIN of £329" "$out"
 assert_contains "HS284 Ex3 cgtcalc: Disposal 2 gain £300" "GAIN of £300" "$out"
 
