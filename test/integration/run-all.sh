@@ -12,7 +12,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEFAULT_FIXTURES_DIR="$(cd "$SCRIPT_DIR/../fixtures" && pwd)"
 
 usage() {
   cat << EOF
@@ -22,7 +21,7 @@ Run end-to-end HMRC Capital Gains Tax integration tests against cgtcalc and cgt-
 
 Arguments:
   FIXTURES_DIR       Directory containing HMRC .journal fixtures
-                     (default: $DEFAULT_FIXTURES_DIR)
+                     (default: ../fixtures relative to this script)
   HLEDGER_UKCGT_CMD  hledger-ukcgt executable or command
                      (default: 'hledger-ukcgt' if on PATH, otherwise 'cabal run -v0 hledger-ukcgt --')
 
@@ -36,7 +35,7 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   exit 0
 fi
 
-FIXTURES_DIR="${1:-$DEFAULT_FIXTURES_DIR}"
+FIXTURES_DIR="${1:-$SCRIPT_DIR/../fixtures}"
 
 if [[ -n "${2:-}" ]]; then
   HLEDGER_UKCGT=("$2")
