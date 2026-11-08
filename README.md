@@ -13,8 +13,7 @@ This tool outputs data compatible with:
 
 - [cgtcalculator.com](https://cgtcalculator.com) (default)
 - [cgt-calc](https://github.com/cgt-calc/capital-gains-calculator)
-  (`hledger-ukcgt -o cgtcalc > <file> && cgt-calc --raw-file <file>`,
-  [process substitution is implemented but unreleased](https://github.com/cgt-calc/capital-gains-calculator/issues/788))
+  (`hledger-ukcgt -o cgt-calc ... | cgt-calc --raw-file -`)
 - [cgtcalc](https://github.com/mattjgalloway/cgtcalc) (`hledger-ukcgt -o cgtcalc ... | cgtcalc -`)
 
 TODO:
@@ -59,9 +58,9 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
   - Output format. Options: `cgtcalculator.com`, `cgt-calc`, `cgtcalc`, `debug`.
   - `cgtcalculator.com`: Tab-separated output (compatible with
     https://cgtcalculator.com). **No header.**
-  - `cgt-calc`: CSV output for `cgt-calc --raw-file <file>` RAW mode. **Includes
+  - `cgt-calc`: CSV output for `cgt-calc --raw-file <file>` RAW mode. **No
     header.** Prices are documented in the target currency (e.g. GBP). See
-    https://github.com/KapJI/capital-gains-calculator.
+    https://github.com/cgt-calc/capital-gains-calculator.
   - `cgtcalc`: Space-separated output compatible with `cgtcalc`. See
     https://github.com/mattjgalloway/cgtcalc.
   - `debug`: Dumps the internal representation of the transaction rows,
