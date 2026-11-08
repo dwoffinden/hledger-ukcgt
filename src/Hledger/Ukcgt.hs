@@ -1,8 +1,5 @@
-{-# LANGUAGE FlexibleInstances #-}
-{-# LANGUAGE InstanceSigs #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
-{-# LANGUAGE StandaloneDeriving #-}
 
 module Hledger.Ukcgt
   ( main,
@@ -21,7 +18,7 @@ where
 
 import Control.Monad (when)
 import Control.Monad.Trans.Except (runExceptT)
-import Data.Decimal (Decimal, roundTo)
+import Data.Decimal (Decimal, DecimalRaw (..), roundTo)
 import Data.List (find, intercalate, replicate, sortBy)
 import Data.Maybe (fromMaybe, maybe)
 import Data.Text (Text)
@@ -53,6 +50,7 @@ import Hledger.Data.Valuation (PriceOracle, journalPriceOracle)
 import Hledger.Query (Query (Acct), matchesAccount)
 import Hledger.Read (readJournalFile)
 import Hledger.Read.InputOptions (definputopts)
+import Hledger.Ukcgt.Printf ()
 import Hledger.Utils.Regex (Regexp, reString, toRegexCI, toRegexCI')
 import Options.Applicative
   ( Mod,
@@ -84,16 +82,7 @@ import System.Directory (doesFileExist, getHomeDirectory)
 import System.Environment (lookupEnv)
 import System.Exit (die)
 import System.FilePath ((</>))
-import Text.Printf
-  ( FieldFormat (..),
-    FieldFormatter,
-    FormatAdjustment (..),
-    FormatSign (..),
-    PrintfArg (..),
-    formatRealFloat,
-    formatString,
-    printf,
-  )
+import Text.Printf (printf)
 
 -- Custom ReadM for Regexp from String
 regexpReader :: ReadM Regexp
@@ -278,38 +267,6 @@ instance Show CgtRow where
 
 formatQty :: Quantity -> String
 formatQty q = printf "%.4f" (realToFrac q :: Double)
-
-deriving instance Eq FormatAdjustment
-
--- Allow using Quantity/Decimal in printf without losing precision.
-instance PrintfArg Quantity where
-  formatArg :: Quantity -> FieldFormatter
-  formatArg q fmt@FieldFormat {..}
-    | fmtChar `elem` ['f', 'F', 'g', 'G'] =
-        let rounded = maybe q (\p -> roundTo (fromIntegral p) q) fmtPrecision
-            -- Get the absolute string representation
-            absStr = show $ abs rounded
-            -- Handle sign
-            signChar
-              | q < 0 = "-"
-              | otherwise = case fmtSign of
-                  Just SignPlus -> "+"
-                  Just SignSpace -> " "
-                  Nothing -> ""
-            -- Handle padding
-            rawVal = signChar ++ absStr
-            width = fromMaybe 0 fmtWidth
-            paddingLen = max 0 (width - length rawVal)
-            isZeroPad = fmtAdjust == Just ZeroPad
-            isLeftAdjust = fmtAdjust == Just LeftAdjust
-            padding = replicate paddingLen (if isZeroPad then '0' else ' ')
-            -- For zero padding, the sign comes BEFORE the zeros
-            formatted
-              | isZeroPad = signChar ++ padding ++ absStr
-              | isLeftAdjust = rawVal ++ padding
-              | otherwise = padding ++ rawVal
-         in formatString formatted (fmt {fmtChar = 's', fmtPrecision = Nothing})
-    | otherwise = formatRealFloat (realToFrac q :: Double) fmt
 
 -- | Helper to compute the restructuring factor from old and new quantities
 restructuringFactor :: CgtRow -> Quantity

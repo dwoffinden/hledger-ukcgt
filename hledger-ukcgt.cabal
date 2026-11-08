@@ -6,7 +6,10 @@ extra-source-files:
   test/fixtures/*.journal
 
 library hledger-ukcgt-lib
-  exposed-modules: Hledger.Ukcgt
+  exposed-modules:
+    Hledger.Ukcgt
+    Hledger.Ukcgt.Printf
+
   hs-source-dirs: src
   build-depends:
     Decimal,

@@ -785,7 +785,22 @@ testQuantityFormatting =
         assertEqual
           "Formats negative value with %+012.2e"
           "-000001.23e2"
-          (printf "%+012.2e" ((-123.456) :: Quantity) :: String)
+          (printf "%+012.2e" ((-123.456) :: Quantity) :: String),
+      testCase "Exponential format extreme decimal places (precision loss check)" $
+        assertEqual
+          "Formats 20 decimal places in exponential format without precision loss"
+          "1.23456789012345678901e-1"
+          (printf "%.20e" (0.123456789012345678901 :: Quantity) :: String),
+      testCase "Exponential format rounding rollover (9.99 -> 1.0e1)" $
+        assertEqual
+          "Handles rounding rollover to next power of 10"
+          "1.0e1"
+          (printf "%.1e" (9.99 :: Quantity) :: String),
+      testCase "Exponential format zero" $
+        assertEqual
+          "Formats zero in exponential format"
+          "0.00e0"
+          (printf "%.2e" (0 :: Quantity) :: String)
     ]
 
 testQuantityModifiers :: TestTree
