@@ -1,0 +1,24 @@
+; HMRC Cryptoassets Manual CRYPTO22251 (Example 1 - Victoria)
+; Source: https://www.gov.uk/hmrc-internal-manuals/cryptoassets-manual/crypto22251
+; Crown Copyright, Open Government Licence v3.0
+;
+; Basic Section 104 pool disposal:
+;   - Buy 100 TOKENA for £1,000
+;   - Buy 50 TOKENA for £125,000 (S104 pool: 150 TOKENA, cost £126,000)
+;   - Sell 50 TOKENA for £300,000
+;
+; Expected results (matching HMRC):
+;   Allowable cost = £42,000 (£126,000 * 50 / 150)
+;   Chargeable gain = £258,000 (£300,000 - £42,000)
+
+2021-01-01 Victoria bought 100 token A for £1,000
+  assets:broker  100 TOKENA @@ £1000
+  assets:cash
+
+2021-09-18 Victoria bought 50 token A for £125,000
+  assets:broker  50 TOKENA @@ £125000
+  assets:cash
+
+2021-12-01 Victoria sells 50 token A for £300,000
+  assets:broker  -50 TOKENA @@ £300000
+  assets:cash

@@ -8,7 +8,16 @@
 #   2. HMRC CG51590 Example 2 (Mr Browne): S104 pool with 1-for-5 rights issue
 #   3. HMRC CG51590 Example 3 (Mrs Mountain): Multi-acquisition S104 pool part-disposal
 #   4. HMRC CG51590 Example 4 (The Peninsula Trust): S104 pool with two rights issues
-#   5. HMRC HS284 Example 3 (Ms Pierson / Lobster plc): S104 pool with dealing fees
+#   5. HMRC HS284 Example 2 (Mr Schneider / Mesopotamia plc): Partial B&B loss + S104 pool
+#   6. HMRC HS284 Example 3 (Ms Pierson / Lobster plc): S104 pool with dealing fees
+#   7. HMRC CRYPTO22251 (Victoria): Basic S104 pool disposal
+#   8. HMRC CRYPTO22252 (Martyn): Application of the same-day rule
+#   9. HMRC CRYPTO22253 (Rachel): Application of the 30-day rule across multiple buys/sells
+#  10. HMRC CRYPTO22254 (Daniel): Interaction of same-day rule with S104 pool
+#  11. HMRC CRYPTO22255 (Melanie): Interaction of 30-day rule with S104 pool
+#  12. HMRC CRYPTO22256 (Gulferaz): Interaction of same-day, 30-day and S104 pool
+#  13. HMRC CRYPTO22257 (Elina): Crypto-to-crypto exchange across two S104 pools
+#  14. HMRC CRYPTO22280 (Terri): Fees satisfied in tokens
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -214,7 +223,29 @@ else
   fail "CG51590 Ex4 cgt-calc 2021/22: command failed"
 fi
 
-# ── 5. HMRC HS284 Example 3 (Ms Pierson / Lobster plc) ──────────────
+# ── 5. HMRC HS284 Example 2 (Mr Schneider / Mesopotamia plc) ────────
+# S104 pool (9,500 shares @ £1.00 = £9,500)
+# Disposal (2021-08-30, tax year 2021/22): 4,000 shares for £6,000, followed by
+# B&B purchase of 500 shares on 2021-09-11 for £850:
+#   - 500 shares B&B match: proceeds £750 - cost £850 = £100 loss
+#   - 3,500 shares S104 match: proceeds £5,250 - cost £3,500 = £1,750 gain
+#   - Net gain = £1,650, total allowable costs = £4,350
+
+echo "=== HS284 Example 2 (Mr Schneider / Mesopotamia plc) ==="
+j_hs284_ex2="$FIXTURES_DIR/hmrc-hs284-example2.journal"
+
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_hs284_ex2" -c MESO -o cgtcalc | cgtcalc -)
+assert_contains "HS284 Ex2 cgtcalc: net gain £1650" "GAIN of £1650" "$out"
+
+if out=$(run_cgt_calc "$j_hs284_ex2" MESO 2021); then
+  assert_contains "HS284 Ex2 cgt-calc 2021/22: net gain £1650" "Capital gain: £1650.00" "$out"
+  assert_contains "HS284 Ex2 cgt-calc 2021/22: costs £4350" "Allowable costs: £4350.00" "$out"
+else
+  echo "$out" >&2
+  fail "HS284 Ex2 cgt-calc 2021/22: command failed"
+fi
+
+# ── 6. HMRC HS284 Example 3 (Ms Pierson / Lobster plc) ──────────────
 # S104 pool with dealing costs (1,500 shares, cost £6,280)
 # Disposal 1 (2021-05-20, tax year 2021/22): 700 shares for £3,360 with £100 fee
 #   Pool cost = £2,930.67 (£2,931) + £100 fee = £3,030.67, gain = £329.33 (£329)
@@ -242,6 +273,190 @@ if out=$(run_cgt_calc "$j5" LOBSTER 2022); then
 else
   echo "$out" >&2
   fail "HS284 Ex3 cgt-calc 2022/23: command failed"
+fi
+
+# ── 7. HMRC CRYPTO22251 (Victoria) ──────────────────────────────────
+# Basic S104 pool disposal: 150 TOKENA (cost £126,000), sell 50 for £300,000
+# Allowable cost = £42,000, gain = £258,000
+
+echo "=== CRYPTO22251 (Victoria) ==="
+j_c1="$FIXTURES_DIR/hmrc-crypto22251.journal"
+
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c1" -c TOKENA -o cgtcalc | cgtcalc -)
+assert_contains "CRYPTO22251 cgtcalc: S104 gain £258000" "GAIN of £258000" "$out"
+
+if out=$(run_cgt_calc "$j_c1" TOKENA 2021); then
+  assert_contains "CRYPTO22251 cgt-calc 2021/22: gain £258000" "Capital gain: £258000.00" "$out"
+  assert_contains "CRYPTO22251 cgt-calc 2021/22: costs £42000" "Allowable costs: £42000.00" "$out"
+else
+  echo "$out" >&2
+  fail "CRYPTO22251 cgt-calc 2021/22: command failed"
+fi
+
+# ── 8. HMRC CRYPTO22252 (Martyn) ────────────────────────────────────
+# Same-day rule: sell 1,000 (£800) + sell 500 (£600) = 1,500 (£1,400) matched
+# against 1,500 of 1,600 bought same day (£1,000) -> cost = £937.50, gain = £462.50
+
+echo "=== CRYPTO22252 (Martyn) ==="
+j_c2="$FIXTURES_DIR/hmrc-crypto22252.journal"
+
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c2" -c TOKENB -o cgtcalc | cgtcalc -)
+assert_contains "CRYPTO22252 cgtcalc: same-day gain £462" "GAIN of £462" "$out"
+
+if out=$(run_cgt_calc "$j_c2" TOKENB 2021); then
+  assert_contains "CRYPTO22252 cgt-calc 2021/22: gain £462.50" "Capital gain: £462.50" "$out"
+  assert_contains "CRYPTO22252 cgt-calc 2021/22: costs £937.50" "Allowable costs: £937.50" "$out"
+else
+  echo "$out" >&2
+  fail "CRYPTO22252 cgt-calc 2021/22: command failed"
+fi
+
+# ── 9. HMRC CRYPTO22253 (Rachel) ────────────────────────────────────
+# 30-day rule across 2 disposals:
+#   - 2021-03-31 (tax year 2020/21): sell 1,000 (£400), matched B&B with
+#     700 (£175) on 21 Apr + 300 (£60) on 28 Apr -> cost = £235, gain = £165
+#   - 2021-04-20 (tax year 2021/22): sell 500 (£150), matched B&B with
+#     200 (£40) on 28 Apr + 300 (£90) on 1 May -> cost = £130, gain = £20
+
+echo "=== CRYPTO22253 (Rachel) ==="
+j_c3="$FIXTURES_DIR/hmrc-crypto22253.journal"
+
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c3" -c TOKENC -o cgtcalc | cgtcalc -)
+assert_contains "CRYPTO22253 cgtcalc: Disposal 1 B&B gain £165" "GAIN of £165" "$out"
+assert_contains "CRYPTO22253 cgtcalc: Disposal 2 B&B gain £20" "GAIN of £20" "$out"
+
+if out=$(run_cgt_calc "$j_c3" TOKENC 2020); then
+  assert_contains "CRYPTO22253 cgt-calc 2020/21: gain £165" "Capital gain: £165.00" "$out"
+  assert_contains "CRYPTO22253 cgt-calc 2020/21: costs £235" "Allowable costs: £235.00" "$out"
+else
+  echo "$out" >&2
+  fail "CRYPTO22253 cgt-calc 2020/21: command failed"
+fi
+
+if out=$(run_cgt_calc "$j_c3" TOKENC 2021); then
+  assert_contains "CRYPTO22253 cgt-calc 2021/22: gain £20" "Capital gain: £20.00" "$out"
+  assert_contains "CRYPTO22253 cgt-calc 2021/22: costs £130" "Allowable costs: £130.00" "$out"
+else
+  echo "$out" >&2
+  fail "CRYPTO22253 cgt-calc 2021/22: command failed"
+fi
+
+# ── 10. HMRC CRYPTO22254 (Daniel) ───────────────────────────────────
+# Same-day rule + S104 pool on 2021-01-31 (tax year 2020/21):
+#   Sold 7,000 (£642), bought 6,500 (£500) same day + 500 from S104 (£62.50)
+#   Total allowable cost = £562.50, net gain = £79.50 (£79)
+
+echo "=== CRYPTO22254 (Daniel) ==="
+j_c4="$FIXTURES_DIR/hmrc-crypto22254.journal"
+
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c4" -c TOKEND -o cgtcalc | cgtcalc -)
+assert_contains "CRYPTO22254 cgtcalc: net gain £79" "GAIN of £79" "$out"
+
+if out=$(run_cgt_calc "$j_c4" TOKEND 2020); then
+  assert_contains "CRYPTO22254 cgt-calc 2020/21: gain £79.50" "Capital gain: £79.50" "$out"
+  assert_contains "CRYPTO22254 cgt-calc 2020/21: costs £562.50" "Allowable costs: £562.50" "$out"
+else
+  echo "$out" >&2
+  fail "CRYPTO22254 cgt-calc 2020/21: command failed"
+fi
+
+# ── 11. HMRC CRYPTO22255 (Melanie) ──────────────────────────────────
+# 30-day rule + S104 pool:
+#   500 B&B (£20,000 - £17,500 = £2,500) + 3,500 S104 (£140,000 - £50,000 = £90,000)
+#   Total gain = £92,500 (cgtcalc truncates £14.28571429 * 3,500 -> £92,499),
+#   total allowable cost = £67,500
+
+echo "=== CRYPTO22255 (Melanie) ==="
+j_c5="$FIXTURES_DIR/hmrc-crypto22255.journal"
+
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c5" -c TOKENE -o cgtcalc | cgtcalc -)
+assert_contains "CRYPTO22255 cgtcalc: total gain £92499" "GAIN of £92499" "$out"
+assert_contains "CRYPTO22255 cgtcalc: allowable costs £67500" "allowable costs = 67500" "$out"
+
+if out=$(run_cgt_calc "$j_c5" TOKENE 2021); then
+  assert_contains "CRYPTO22255 cgt-calc 2021/22: gain £92500" "Capital gain: £92500.00" "$out"
+  assert_contains "CRYPTO22255 cgt-calc 2021/22: costs £67500" "Allowable costs: £67500.00" "$out"
+else
+  echo "$out" >&2
+  fail "CRYPTO22255 cgt-calc 2021/22: command failed"
+fi
+
+# ── 12. HMRC CRYPTO22256 (Gulferaz) ─────────────────────────────────
+# Same-day + 30-day + S104 pool:
+#   - 31 Jul disposal: gain = £15,000 (£5,000 same-day + £10,000 B&B)
+#   - 5 Aug disposal: gain = £10,000 (B&B)
+#   - 7 Aug disposal: loss = £163,636.36 (£150,000 - £313,636.36 S104; £163,637 rounded)
+#   - Total gains = £25,000, loss = £163,636.36, total costs = £538,636.36
+
+echo "=== CRYPTO22256 (Gulferaz) ==="
+j_c6="$FIXTURES_DIR/hmrc-crypto22256.journal"
+
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c6" -c TOKENF -o cgtcalc | cgtcalc -)
+assert_contains "CRYPTO22256 cgtcalc: 31 Jul gain £15000" "GAIN of £15000" "$out"
+assert_contains "CRYPTO22256 cgtcalc: 5 Aug gain £10000" "GAIN of £10000" "$out"
+assert_contains "CRYPTO22256 cgtcalc: 7 Aug loss £163637" "LOSS of £163637" "$out"
+
+if out=$(run_cgt_calc "$j_c6" TOKENF 2021); then
+  assert_contains "CRYPTO22256 cgt-calc 2021/22: gain £25000" "Capital gain: £25000.00" "$out"
+  assert_contains "CRYPTO22256 cgt-calc 2021/22: loss £163636.36" "Capital loss: £163636.36" "$out"
+  assert_contains "CRYPTO22256 cgt-calc 2021/22: costs £538636.36" "Allowable costs: £538636.36" "$out"
+else
+  echo "$out" >&2
+  fail "CRYPTO22256 cgt-calc 2021/22: command failed"
+fi
+
+# ── 13. HMRC CRYPTO22257 (Elina) ────────────────────────────────────
+# Crypto-to-crypto exchange across TOKENG and TOKENH:
+#   TOKENG: 31 Aug gain = £280, 16 Sep loss = £120 (costs = £5,770)
+#   TOKENH: 31 Aug gain = £266.67 (£266), 4 Sep gain = £18, 27 Oct loss = £1,416.67 (£1,417) (costs = £6,040)
+
+echo "=== CRYPTO22257 (Elina - TOKENG & TOKENH) ==="
+j_c7="$FIXTURES_DIR/hmrc-crypto22257.journal"
+
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -c TOKENG -o cgtcalc | cgtcalc -)
+assert_contains "CRYPTO22257 TOKENG cgtcalc: 31 Aug gain £280" "GAIN of £280" "$out"
+assert_contains "CRYPTO22257 TOKENG cgtcalc: 16 Sep loss £120" "LOSS of £120" "$out"
+
+if out=$(run_cgt_calc "$j_c7" TOKENG 2021); then
+  assert_contains "CRYPTO22257 TOKENG cgt-calc 2021/22: gain £280" "Capital gain: £280.00" "$out"
+  assert_contains "CRYPTO22257 TOKENG cgt-calc 2021/22: loss £120" "Capital loss: £120.00" "$out"
+  assert_contains "CRYPTO22257 TOKENG cgt-calc 2021/22: costs £5770" "Allowable costs: £5770.00" "$out"
+else
+  echo "$out" >&2
+  fail "CRYPTO22257 TOKENG cgt-calc 2021/22: command failed"
+fi
+
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -c TOKENH -o cgtcalc | cgtcalc -)
+assert_contains "CRYPTO22257 TOKENH cgtcalc: 31 Aug gain £266" "GAIN of £266" "$out"
+assert_contains "CRYPTO22257 TOKENH cgtcalc: 4 Sep gain £18" "GAIN of £18" "$out"
+assert_contains "CRYPTO22257 TOKENH cgtcalc: 27 Oct loss £1417" "LOSS of £1417" "$out"
+
+if out=$(run_cgt_calc "$j_c7" TOKENH 2021); then
+  assert_contains "CRYPTO22257 TOKENH cgt-calc 2021/22: gain £284.67" "Capital gain: £284.67" "$out"
+  assert_contains "CRYPTO22257 TOKENH cgt-calc 2021/22: loss £1416.67" "Capital loss: £1416.67" "$out"
+  assert_contains "CRYPTO22257 TOKENH cgt-calc 2021/22: costs £6040" "Allowable costs: £6040.00" "$out"
+else
+  echo "$out" >&2
+  fail "CRYPTO22257 TOKENH cgt-calc 2021/22: command failed"
+fi
+
+# ── 14. HMRC CRYPTO22280 (Terri) ────────────────────────────────────
+# Fees satisfied in tokens:
+#   Disposed 1,001 TOKEN (proceeds £5,005), S104 cost £2,002 + £5 fee = £2,007
+#   Chargeable gain = £2,998
+
+echo "=== CRYPTO22280 (Terri - Fees in tokens) ==="
+j_c8="$FIXTURES_DIR/hmrc-crypto22280.journal"
+
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c8" -c TOKEN -o cgtcalc | cgtcalc -)
+assert_contains "CRYPTO22280 cgtcalc: gain £2998" "GAIN of £2998" "$out"
+
+if out=$(run_cgt_calc "$j_c8" TOKEN 2021); then
+  assert_contains "CRYPTO22280 cgt-calc 2021/22: gain £2998" "Capital gain: £2998.00" "$out"
+  assert_contains "CRYPTO22280 cgt-calc 2021/22: costs £2007" "Allowable costs: £2007.00" "$out"
+else
+  echo "$out" >&2
+  fail "CRYPTO22280 cgt-calc 2021/22: command failed"
 fi
 
 # ── Result ───────────────────────────────────────────────────────────

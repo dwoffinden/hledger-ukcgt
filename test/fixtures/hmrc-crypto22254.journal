@@ -1,0 +1,47 @@
+; HMRC Cryptoassets Manual CRYPTO22254 (Example 4 - Daniel)
+; Source: https://www.gov.uk/hmrc-internal-manuals/cryptoassets-manual/crypto22254
+; Crown Copyright, Open Government Licence v3.0
+;
+; Interaction of same-day rule with Section 104 pool:
+;   - Holds 8,000 TOKEND in S104 pool (cost £1,000)
+;   - 31 January:
+;     - Disposal of 5,000 TOKEND for £500
+;     - Acquisition of 4,000 TOKEND for £320
+;     - Acquisition of 1,000 TOKEND for £75
+;     - Acquisition of 1,000 TOKEND for £70
+;     - Disposal of 2,000 TOKEND for £142
+;     - Acquisition of 500 TOKEND for £35
+;
+; Same-day totals: disposed 7,000 TOKEND for £642; acquired 6,500 TOKEND for £500.
+;   - 6,500 matched same-day: proceeds = £596.14, cost = £500 -> gain = £96.14
+;   - 500 matched against S104 pool: proceeds = £45.86, cost = £62.50 (£1,000 * 500 / 8,000)
+;     -> loss = £16.64
+;   - Net gain = £79.50 (£642 - £562.50; HMRC rounds £62.50 to £63 -> £79)
+
+2021-01-01 Daniel holds 8,000 token D in S104 pool
+  assets:broker  8000 TOKEND @@ £1000
+  assets:cash
+
+2021-01-31 Disposal of 5,000 token D for £500
+  assets:broker  -5000 TOKEND @@ £500
+  assets:cash
+
+2021-01-31 Acquisition of 4,000 token D for £320
+  assets:broker  4000 TOKEND @@ £320
+  assets:cash
+
+2021-01-31 Acquisition of 1,000 token D for £75
+  assets:broker  1000 TOKEND @@ £75
+  assets:cash
+
+2021-01-31 Acquisition of 1,000 token D for £70
+  assets:broker  1000 TOKEND @@ £70
+  assets:cash
+
+2021-01-31 Disposal of 2,000 token D for £142
+  assets:broker  -2000 TOKEND @@ £142
+  assets:cash
+
+2021-01-31 Acquisition of 500 token D for £35
+  assets:broker  500 TOKEND @@ £35
+  assets:cash

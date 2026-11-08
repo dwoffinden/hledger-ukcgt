@@ -1,0 +1,25 @@
+; HMRC Self Assessment Helpsheet HS284 Example 2 (Mr Schneider / Mesopotamia plc)
+; Source: https://www.gov.uk/government/publications/shares-and-capital-gains-tax-hs284-self-assessment-helpsheet
+; Crown Copyright, Open Government Licence v3.0
+;
+; Mr Schneider held 9,500 shares in a Section 104 holding (HMRC does not
+; specify the historical cost of the 9,500 shares, so we use £1.00/share = £9,500).
+; On 30 August he sold 4,000 shares for £6,000, and on 11 September (within
+; 30 days) he bought 500 shares for £850:
+;   - 500 shares matched under the 30-day B&B rule:
+;     Proceeds = £750 (£6,000 * 500 / 4,000), cost = £850 -> loss = £100
+;   - 3,500 shares matched against the Section 104 holding:
+;     Proceeds = £5,250 (£6,000 * 3,500 / 4,000), cost = £3,500 -> gain = £1,750
+;   - Net gain for tax year 2021/22 = £1,650 (£1,750 - £100)
+
+2020-01-01 Initial S104 holding of 9500 shares
+  assets:broker  9500 MESO @ £1.00
+  assets:cash
+
+2021-08-30 Sell 4000 shares for £6000
+  assets:broker  -4000 MESO @@ £6000
+  assets:cash
+
+2021-09-11 Buy 500 shares for £850
+  assets:broker  500 MESO @@ £850
+  assets:cash

@@ -306,9 +306,17 @@ rowToLine OutputKapjiCgtCalc (TradeRow {..}) =
       -- hard-code GBP for cgt-calc output. We also always convert prices to GBP even though
       -- cgt-calc can do some conversion itself.
       -- TODO: add a flag to disable automatic currency conversion? Give cgt-calc our prices?
+      -- Pre-round quantity, price, and fees to match the exact decimal precisions
+      -- formatted on the BUY/SELL line below (%.3f, %.8f, %.4f). cgt-calc computes
+      -- the cash balance change from those formatted CSV fields and errors if a BUY
+      -- leaves a negative broker balance (even by sub-penny amounts like -0.00006
+      -- when unit prices have repeating decimals).
+      roundedQty = roundTo 3 trQty
+      roundedPrice = roundTo 8 trPrice
+      roundedFees = roundTo 4 (trExpenses + trTax)
       cashAmount = case trType of
-        Buy -> (trQty * trPrice) + trExpenses + trTax
-        Sell -> -((trQty * trPrice) - trExpenses - trTax)
+        Buy -> (roundedQty * roundedPrice) + roundedFees
+        Sell -> -((roundedQty * roundedPrice) - roundedFees)
       cashRow =
         T.pack $
           printf

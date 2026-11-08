@@ -943,6 +943,25 @@ testHmrcFixtureOutput =
               output
         ],
       testGroup
+        "HS284 Example 2 (Mr Schneider / Mesopotamia plc)"
+        [ testCase "cgtcalc format" $ do
+            let opts =
+                  defaultOptions
+                    { Lib.journalFile = Just "test/fixtures/hmrc-hs284-example2.journal",
+                      Lib.commodity = "MESO",
+                      Lib.outputFormat = Lib.OutputGallowayCgtCalc
+                    }
+            (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+            output <- readIORef outputRef
+            assertEqual
+              "cgtcalc output matches"
+              [ "BUY 01/01/2020 MESO 9500.0000 1.00000000 0.0000",
+                "SELL 30/08/2021 MESO 4000.0000 1.50000000 0.0000",
+                "BUY 11/09/2021 MESO 500.0000 1.70000000 0.0000"
+              ]
+              output
+        ],
+      testGroup
         "HS284 Example 3 (Ms Pierson / Lobster plc)"
         [ testCase "cgtcalc format" $ do
             let opts =
@@ -959,6 +978,191 @@ testHmrcFixtureOutput =
                 "BUY 10/09/2019 LOBSTER 500.0000 4.10000000 80.0000",
                 "SELL 20/05/2021 LOBSTER 700.0000 4.80000000 100.0000",
                 "SELL 15/02/2023 LOBSTER 400.0000 5.20000000 105.0000"
+              ]
+              output
+        ],
+      testGroup
+        "CRYPTO22251 (Victoria)"
+        [ testCase "cgtcalc format" $ do
+            let opts =
+                  defaultOptions
+                    { Lib.journalFile = Just "test/fixtures/hmrc-crypto22251.journal",
+                      Lib.commodity = "TOKENA",
+                      Lib.outputFormat = Lib.OutputGallowayCgtCalc
+                    }
+            (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+            output <- readIORef outputRef
+            assertEqual
+              "cgtcalc output matches"
+              [ "BUY 01/01/2021 TOKENA 100.0000 10.00000000 0.0000",
+                "BUY 18/09/2021 TOKENA 50.0000 2500.00000000 0.0000",
+                "SELL 01/12/2021 TOKENA 50.0000 6000.00000000 0.0000"
+              ]
+              output
+        ],
+      testGroup
+        "CRYPTO22252 (Martyn)"
+        [ testCase "cgtcalc format" $ do
+            let opts =
+                  defaultOptions
+                    { Lib.journalFile = Just "test/fixtures/hmrc-crypto22252.journal",
+                      Lib.commodity = "TOKENB",
+                      Lib.outputFormat = Lib.OutputGallowayCgtCalc
+                    }
+            (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+            output <- readIORef outputRef
+            assertEqual
+              "cgtcalc output matches"
+              [ "BUY 01/01/2021 TOKENB 5000.0000 0.10000000 0.0000",
+                "SELL 23/06/2021 TOKENB 1000.0000 0.80000000 0.0000",
+                "BUY 23/06/2021 TOKENB 1600.0000 0.62500000 0.0000",
+                "SELL 23/06/2021 TOKENB 500.0000 1.20000000 0.0000"
+              ]
+              output
+        ],
+      testGroup
+        "CRYPTO22253 (Rachel)"
+        [ testCase "cgtcalc format" $ do
+            let opts =
+                  defaultOptions
+                    { Lib.journalFile = Just "test/fixtures/hmrc-crypto22253.journal",
+                      Lib.commodity = "TOKENC",
+                      Lib.outputFormat = Lib.OutputGallowayCgtCalc
+                    }
+            (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+            output <- readIORef outputRef
+            assertEqual
+              "cgtcalc output matches"
+              [ "BUY 01/01/2021 TOKENC 2000.0000 0.50000000 0.0000",
+                "SELL 31/03/2021 TOKENC 1000.0000 0.40000000 0.0000",
+                "SELL 20/04/2021 TOKENC 500.0000 0.30000000 0.0000",
+                "BUY 21/04/2021 TOKENC 700.0000 0.25000000 0.0000",
+                "BUY 28/04/2021 TOKENC 500.0000 0.20000000 0.0000",
+                "BUY 01/05/2021 TOKENC 500.0000 0.30000000 0.0000"
+              ]
+              output
+        ],
+      testGroup
+        "CRYPTO22254 (Daniel)"
+        [ testCase "cgtcalc format" $ do
+            let opts =
+                  defaultOptions
+                    { Lib.journalFile = Just "test/fixtures/hmrc-crypto22254.journal",
+                      Lib.commodity = "TOKEND",
+                      Lib.outputFormat = Lib.OutputGallowayCgtCalc
+                    }
+            (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+            output <- readIORef outputRef
+            assertEqual
+              "cgtcalc output matches"
+              [ "BUY 01/01/2021 TOKEND 8000.0000 0.12500000 0.0000",
+                "SELL 31/01/2021 TOKEND 5000.0000 0.10000000 0.0000",
+                "BUY 31/01/2021 TOKEND 4000.0000 0.08000000 0.0000",
+                "BUY 31/01/2021 TOKEND 1000.0000 0.07500000 0.0000",
+                "BUY 31/01/2021 TOKEND 1000.0000 0.07000000 0.0000",
+                "SELL 31/01/2021 TOKEND 2000.0000 0.07100000 0.0000",
+                "BUY 31/01/2021 TOKEND 500.0000 0.07000000 0.0000"
+              ]
+              output
+        ],
+      testGroup
+        "CRYPTO22255 (Melanie)"
+        [ testCase "cgtcalc format" $ do
+            let opts =
+                  defaultOptions
+                    { Lib.journalFile = Just "test/fixtures/hmrc-crypto22255.journal",
+                      Lib.commodity = "TOKENE",
+                      Lib.outputFormat = Lib.OutputGallowayCgtCalc
+                    }
+            (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+            output <- readIORef outputRef
+            assertEqual
+              "cgtcalc output matches"
+              [ "BUY 01/01/2021 TOKENE 14000.0000 14.28571429 0.0000",
+                "SELL 30/08/2021 TOKENE 4000.0000 40.00000000 0.0000",
+                "BUY 11/09/2021 TOKENE 500.0000 35.00000000 0.0000"
+              ]
+              output
+        ],
+      testGroup
+        "CRYPTO22256 (Gulferaz)"
+        [ testCase "cgtcalc format" $ do
+            let opts =
+                  defaultOptions
+                    { Lib.journalFile = Just "test/fixtures/hmrc-crypto22256.journal",
+                      Lib.commodity = "TOKENF",
+                      Lib.outputFormat = Lib.OutputGallowayCgtCalc
+                    }
+            (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+            output <- readIORef outputRef
+            assertEqual
+              "cgtcalc output matches"
+              [ "BUY 01/01/2021 TOKENF 100000.0000 3.00000000 0.0000",
+                "BUY 31/07/2021 TOKENF 10000.0000 4.50000000 0.0000",
+                "SELL 31/07/2021 TOKENF 30000.0000 5.00000000 0.0000",
+                "SELL 05/08/2021 TOKENF 20000.0000 5.00000000 0.0000",
+                "BUY 06/08/2021 TOKENF 50000.0000 4.50000000 0.0000",
+                "SELL 07/08/2021 TOKENF 100000.0000 1.50000000 0.0000"
+              ]
+              output
+        ],
+      testGroup
+        "CRYPTO22257 (Elina)"
+        [ testCase "TOKENG cgtcalc format" $ do
+            let opts =
+                  defaultOptions
+                    { Lib.journalFile = Just "test/fixtures/hmrc-crypto22257.journal",
+                      Lib.commodity = "TOKENG",
+                      Lib.outputFormat = Lib.OutputGallowayCgtCalc
+                    }
+            (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+            output <- readIORef outputRef
+            assertEqual
+              "cgtcalc output matches"
+              [ "BUY 01/01/2021 TOKENG 100000.0000 3.00000000 0.0000",
+                "SELL 31/08/2021 TOKENG 1000.0000 3.20000000 0.0000",
+                "BUY 31/08/2021 TOKENG 600.0000 2.83333333 0.0000",
+                "SELL 31/08/2021 TOKENG 550.0000 3.00000000 0.0000",
+                "BUY 04/09/2021 TOKENG 180.0000 3.11111111 0.0000",
+                "SELL 16/09/2021 TOKENG 400.0000 2.70000000 0.0000",
+                "BUY 27/10/2021 TOKENG 900.0000 2.66666667 0.0000"
+              ]
+              output,
+          testCase "TOKENH cgtcalc format" $ do
+            let opts =
+                  defaultOptions
+                    { Lib.journalFile = Just "test/fixtures/hmrc-crypto22257.journal",
+                      Lib.commodity = "TOKENH",
+                      Lib.outputFormat = Lib.OutputGallowayCgtCalc
+                    }
+            (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+            output <- readIORef outputRef
+            assertEqual
+              "cgtcalc output matches"
+              [ "BUY 31/08/2021 TOKENH 10000.0000 0.32000000 0.0000",
+                "SELL 31/08/2021 TOKENH 5000.0000 0.38400000 0.0000",
+                "BUY 31/08/2021 TOKENH 5000.0000 0.35200000 0.0000",
+                "SELL 04/09/2021 TOKENH 2000.0000 0.27900000 0.0000",
+                "BUY 16/09/2021 TOKENH 4000.0000 0.27000000 0.0000",
+                "SELL 27/10/2021 TOKENH 12000.0000 0.20250000 0.0000"
+              ]
+              output
+        ],
+      testGroup
+        "CRYPTO22280 (Terri)"
+        [ testCase "cgtcalc format" $ do
+            let opts =
+                  defaultOptions
+                    { Lib.journalFile = Just "test/fixtures/hmrc-crypto22280.journal",
+                      Lib.commodity = "TOKEN",
+                      Lib.outputFormat = Lib.OutputGallowayCgtCalc
+                    }
+            (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+            output <- readIORef outputRef
+            assertEqual
+              "cgtcalc output matches"
+              [ "BUY 01/01/2021 TOKEN 10000.0000 2.00000000 0.0000",
+                "SELL 01/08/2021 TOKEN 1001.0000 5.00000000 5.0000"
               ]
               output
         ]

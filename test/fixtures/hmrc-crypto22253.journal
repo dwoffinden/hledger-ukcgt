@@ -1,0 +1,36 @@
+; HMRC Cryptoassets Manual CRYPTO22253 (Example 3 - Rachel)
+; Source: https://www.gov.uk/hmrc-internal-manuals/cryptoassets-manual/crypto22253
+; Crown Copyright, Open Government Licence v3.0
+;
+; Application of the 30-day rule across two disposals and three acquisitions:
+;   - Holds 2,000 TOKENC in S104 pool (cost £1,000)
+;   - 31 March: disposes of 1,000 TOKENC for £400 (matched with 700 on 21 Apr
+;     for £175 + 300 on 28 Apr for £60 -> cost = £235, gain = £165)
+;   - 20 April: disposes of 500 TOKENC for £150 (matched with remaining 200 on
+;     28 Apr for £40 + 300 on 1 May for £90 -> cost = £130, gain = £20)
+;   - Remaining 200 TOKENC acquired on 1 May (cost £60) enters S104 pool
+;     -> 2,200 TOKENC, cost £1,060
+
+2021-01-01 Rachel holds 2,000 token C in S104 pool
+  assets:broker  2000 TOKENC @@ £1000
+  assets:cash
+
+2021-03-31 Rachel disposes of 1,000 token C for £400
+  assets:broker  -1000 TOKENC @@ £400
+  assets:cash
+
+2021-04-20 Rachel disposes of 500 token C for £150
+  assets:broker  -500 TOKENC @@ £150
+  assets:cash
+
+2021-04-21 Rachel acquires 700 token C for £175
+  assets:broker  700 TOKENC @@ £175
+  assets:cash
+
+2021-04-28 Rachel acquires 500 token C for £100
+  assets:broker  500 TOKENC @@ £100
+  assets:cash
+
+2021-05-01 Rachel acquires 500 token C for £150
+  assets:broker  500 TOKENC @@ £150
+  assets:cash

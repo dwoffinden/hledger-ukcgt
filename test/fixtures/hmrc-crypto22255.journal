@@ -1,0 +1,25 @@
+; HMRC Cryptoassets Manual CRYPTO22255 (Example 5 - Melanie)
+; Source: https://www.gov.uk/hmrc-internal-manuals/cryptoassets-manual/crypto22255
+; Crown Copyright, Open Government Licence v3.0
+;
+; Interaction of 30-day rule with Section 104 pool:
+;   - Holds 14,000 TOKENE in S104 pool (cost £200,000)
+;   - 30 August: sells 4,000 TOKENE for £160,000
+;   - 11 September: buys 500 TOKENE for £17,500
+;
+; Matching:
+;   - 500 matched under 30-day B&B rule: proceeds = £20,000, cost = £17,500 -> gain = £2,500
+;   - 3,500 matched against S104 pool: proceeds = £140,000, cost = £50,000 -> gain = £90,000
+;   - Total gain = £92,500, total allowable cost = £67,500
+
+2021-01-01 Melanie holds 14,000 token E in S104 pool
+  assets:broker  14000 TOKENE @@ £200000
+  assets:cash
+
+2021-08-30 Melanie sells 4,000 token E for £160,000
+  assets:broker  -4000 TOKENE @@ £160000
+  assets:cash
+
+2021-09-11 Melanie buys 500 token E for £17,500
+  assets:broker  500 TOKENE @@ £17500
+  assets:cash

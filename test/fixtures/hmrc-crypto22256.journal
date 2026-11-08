@@ -1,0 +1,42 @@
+; HMRC Cryptoassets Manual CRYPTO22256 (Example 6 - Gulferaz)
+; Source: https://www.gov.uk/hmrc-internal-manuals/cryptoassets-manual/crypto22256
+; Crown Copyright, Open Government Licence v3.0
+;
+; Interaction of same-day rule, 30-day rule and Section 104 pool:
+;   - Holds 100,000 TOKENF in S104 pool (cost £300,000)
+;   - 31 July: acquires 10,000 TOKENF for £45,000
+;   - 31 July: disposes of 30,000 TOKENF for £150,000
+;     (10,000 matched same-day: cost £45,000, gain £5,000;
+;      20,000 matched B&B with 6 Aug: cost £90,000, gain £10,000;
+;      combined 31 July disposal gain = £15,000)
+;   - 5 August: disposes of 20,000 TOKENF for £100,000
+;     (matched B&B with 6 Aug: cost £90,000, gain £10,000)
+;   - 6 August: acquires 50,000 TOKENF for £225,000
+;     (40,000 matched B&B above; remaining 10,000 at £45,000 enters S104 pool
+;      -> 110,000 TOKENF, cost £345,000)
+;   - 7 August: disposes of 100,000 TOKENF for £150,000
+;     (matched S104 pool: cost = £313,636.36, loss = £163,636.36)
+
+2021-01-01 Gulferaz holds 100,000 token F in S104 pool
+  assets:broker  100000 TOKENF @@ £300000
+  assets:cash
+
+2021-07-31 Acquisition of 10,000 token F for £45,000
+  assets:broker  10000 TOKENF @@ £45000
+  assets:cash
+
+2021-07-31 Disposal of 30,000 token F for £150,000
+  assets:broker  -30000 TOKENF @@ £150000
+  assets:cash
+
+2021-08-05 Disposal of 20,000 token F for £100,000
+  assets:broker  -20000 TOKENF @@ £100000
+  assets:cash
+
+2021-08-06 Acquisition of 50,000 token F for £225,000
+  assets:broker  50000 TOKENF @@ £225000
+  assets:cash
+
+2021-08-07 Disposal of 100,000 token F for £150,000
+  assets:broker  -100000 TOKENF @@ £150000
+  assets:cash

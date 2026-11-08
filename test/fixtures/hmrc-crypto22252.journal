@@ -1,0 +1,31 @@
+; HMRC Cryptoassets Manual CRYPTO22252 (Example 2 - Martyn)
+; Source: https://www.gov.uk/hmrc-internal-manuals/cryptoassets-manual/crypto22252
+; Crown Copyright, Open Government Licence v3.0
+;
+; Application of the same-day rule:
+;   - Holds 5,000 TOKENB in S104 pool (cost £500)
+;   - 23 June morning: disposes of 1,000 TOKENB for £800
+;   - 23 June afternoon: acquires 1,600 TOKENB for £1,000
+;   - 23 June evening: disposes of 500 TOKENB for £600
+;
+; Same-day pooling combines the two disposals (1,500 TOKENB for £1,400) and
+; matches them against 1,500 of the 1,600 TOKENB acquired that day:
+;   Allowable cost = £937.50 (£1,000 * 1,500 / 1,600; HMRC rounds to £938)
+;   Chargeable gain = £462.50 (£1,400 - £937.50; HMRC rounds to £462)
+;   Remaining 100 TOKENB (cost £62.50) enters S104 pool -> 5,100 TOKENB, £562.50
+
+2021-01-01 Martyn holds 5,000 token B in S104 pool
+  assets:broker  5000 TOKENB @@ £500
+  assets:cash
+
+2021-06-23 Morning disposal of 1,000 token B for £800
+  assets:broker  -1000 TOKENB @@ £800
+  assets:cash
+
+2021-06-23 Afternoon acquisition of 1,600 token B for £1,000
+  assets:broker  1600 TOKENB @@ £1000
+  assets:cash
+
+2021-06-23 Evening disposal of 500 token B for £600
+  assets:broker  -500 TOKENB @@ £600
+  assets:cash

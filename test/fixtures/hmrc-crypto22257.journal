@@ -1,0 +1,57 @@
+; HMRC Cryptoassets Manual CRYPTO22257 (Example 7 - Elina)
+; Source: https://www.gov.uk/hmrc-internal-manuals/cryptoassets-manual/crypto22257
+; Crown Copyright, Open Government Licence v3.0
+;
+; Disposal of tokens to acquire different tokens (crypto-to-crypto exchange).
+; Under TCGA92, when exchanging token A for token B, the disposal proceeds of
+; token A are the market value of token B received, and the acquisition cost of
+; token B is the market value of token A given up.
+;
+; Expected results:
+;   TOKENG:
+;     - 31 Aug disposals (1,550 TOKENG, proceeds £4,850):
+;       - 600 same-day match (cost £1,700) -> gain £177.42
+;       - 180 B&B match with 4 Sep (cost £560) -> gain £3.23
+;       - 770 S104 match (cost £2,310) -> gain £99.35
+;       - Total 31 Aug gain = £280.00 (proceeds £4,850, cost £4,570)
+;     - 16 Sep disposal (400 TOKENG, proceeds £1,080):
+;       - S104 match (cost £1,200) -> loss £120.00
+;   TOKENH:
+;     - 31 Aug disposal (5,000 TOKENH, proceeds £1,920):
+;       - Same-day match (cost £1,653.33 = £4,960 * 5,000 / 15,000) -> gain £266.67
+;     - 4 Sep disposal (2,000 TOKENH, proceeds £558):
+;       - B&B match with 16 Sep (cost £540) -> gain £18.00
+;     - 27 Oct disposal (12,000 TOKENH, proceeds £2,430):
+;       - S104 match (cost £3,846.67) -> loss £1,416.67
+
+2021-01-01 Elina holds 100,000 token G in S104 pool
+  assets:broker  100000 TOKENG @@ £300000
+  assets:cash
+
+2021-08-31 Exchange 1,000 token G (£3,200) for 10,000 token H (£3,200)
+  assets:broker  -1000 TOKENG @@ £3200
+  assets:broker  10000 TOKENH @@ £3200
+
+2021-08-31 Exchange 5,000 token H (£1,700) for 600 token G (£1,920)
+  assets:broker  -5000 TOKENH @@ £1920
+  assets:broker  600 TOKENG @@ £1700
+  equity:conversion
+
+2021-08-31 Exchange 550 token G (£1,760) for 5,000 token H (£1,650)
+  assets:broker  -550 TOKENG @@ £1650
+  assets:broker  5000 TOKENH @@ £1760
+  equity:conversion
+
+2021-09-04 Exchange 2,000 token H (£560) for 180 token G (£558)
+  assets:broker  -2000 TOKENH @@ £558
+  assets:broker  180 TOKENG @@ £560
+  equity:conversion
+
+2021-09-16 Exchange 400 token G (£1,080) for 4,000 token H (£1,080)
+  assets:broker  -400 TOKENG @@ £1080
+  assets:broker  4000 TOKENH @@ £1080
+
+2021-10-27 Exchange 12,000 token H (£2,400) for 900 token G (£2,430)
+  assets:broker  -12000 TOKENH @@ £2430
+  assets:broker  900 TOKENG @@ £2400
+  equity:conversion

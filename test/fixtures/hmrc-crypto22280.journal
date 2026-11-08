@@ -1,0 +1,22 @@
+; HMRC Cryptoassets Manual CRYPTO22280 (Terri - Fees satisfied in tokens)
+; Source: https://www.gov.uk/hmrc-internal-manuals/cryptoassets-manual/crypto22280
+; Crown Copyright, Open Government Licence v3.0
+;
+; Terri holds 10,000 tokens in a Section 104 pool (cost £20,000, i.e. £2/token).
+; On 1 August she sells 1,000 tokens for £5,000 and pays an exchange fee of
+; 0.1% in tokens (1 token, worth £5.00):
+;   - Disposing of the 1 token to pay the fee is itself a chargeable disposal
+;     with proceeds £5.00, combined same-day with the 1,000-token sale:
+;     Total disposed = 1,001 tokens, total proceeds = £5,005.00
+;   - Allowable S104 pool cost for 1,001 tokens = £2,002.00 (£20,000 * 1,001 / 10,000)
+;   - Deductible exchange fee = £5.00
+;   - Total allowable costs = £2,007.00, chargeable gain = £2,998.00
+
+2021-01-01 Terri holds 10,000 tokens in S104 pool
+  assets:broker  10000 TOKEN @@ £20000
+  assets:cash
+
+2021-08-01 Terri sells 1,000 tokens for £5,000 with 1 token (£5) fee
+  assets:broker  -1001 TOKEN @@ £5005
+  expenses:fees  £5
+  assets:cash    £5000
