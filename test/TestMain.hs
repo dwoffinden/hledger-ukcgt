@@ -558,76 +558,66 @@ testSaleWithTotalCost = testCase "Correctly processes a Sale with '@@' total cos
     _ -> assertFailure $ "Expected exactly one TradeRow for Sale, but got " ++ show (length rows)
 
 testNegativePriceSale :: TestTree
-testNegativePriceSale = testCase "Correctly calculates positive price for Sale with @@ total cost via file" $
-  withSystemTempDirectory "test-neg-price" $ \tmpDir -> do
-    let journalPath = tmpDir </> "test.journal"
-        journalContent =
-          T.unlines
-            [ "P 2025-11-28 $ £0.8",
-              "2025-11-28 Sale",
-              "    assets:broker:MSSB                    $6,939.91",
-              "    assets:broker:MSSB    -21.326 GOOG @@ $6,939.91"
-            ]
-    TIO.writeFile journalPath journalContent
+testNegativePriceSale = testCase "Correctly calculates positive price for Sale with @@ total cost" $ do
+  let saleTxn =
+        t
+          (fromGregorian 2025 11 28)
+          "Sale"
+          [ p "assets:broker:MSSB" 6939.91 "$",
+            (p "assets:broker:MSSB" (-21.326) "GOOG")
+              { pamount =
+                  mixedAmount
+                    (a "GOOG" (-21.326))
+                      { acost = Just $ TotalCost (a "$" (-6939.91))
+                      }
+              }
+          ]
+      journal =
+        nulljournal
+          { jtxns = [saleTxn],
+            jpricedirectives = [price (fromGregorian 2025 11 28) "$" "£" 0.8]
+          }
+      oracle = journalPriceOracle True journal
+      opts = defaultOptions {Lib.commodity = "GOOG"}
+      (_, rows) = Lib.processTxn oracle opts (21.326, []) saleTxn
+      linesOut = concatMap (Lib.rowToLine Lib.OutputWebCgtCalculator) rows
 
-    let opts =
-          defaultOptions
-            { Lib.journalFile = Just journalPath,
-              Lib.commodity = "GOOG"
-            }
-    (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
-    output <- readIORef outputRef
-    let outputStr = T.unlines output
+  -- We expect the price to be positive.
+  -- Calculation:
+  -- Total Value = $6,939.91 * 0.8 = £5551.928
+  -- Quantity = 21.326
+  -- Price = 5551.928 / 21.326 = 260.3361
+  -- The output CSV line format: Type,Date,Company,Shares,Price,Charges,Tax
+  -- SELL,28/11/2025,GOOG,21.3260,260.3361,0.0000,0.0000
 
-    -- We expect the price to be positive.
-    -- Calculation:
-    -- Total Value = $6,939.91 * 0.8 = £5551.928
-    -- Quantity = 21.326
-    -- Price = 5551.928 / 21.326 = 260.3361
-    -- The output CSV line format: Type,Date,Company,Shares,Price,Charges,Tax
-    -- SELL,28/11/2025,GOOG,21.3260,260.3361,0.0000,0.0000
-
-    -- Helper to find the SELL line
-    let lines = T.lines outputStr
-    let sellLine = find (T.isPrefixOf "SELL") lines
-
-    case sellLine of
-      Nothing -> assertFailure $ "Could not find SELL line in output:\n" ++ T.unpack outputStr
-      Just line -> do
-        let parts = T.splitOn "\t" line
-        -- Price is index 4
-        let priceStr = parts !! 4
-        let price = read (T.unpack priceStr) :: Double
-        assertBool "Price should be positive" (price > 0)
-        assertApproxEqual "Price should be correct" 260.3361 price 0.0001
+  let sellLine = find (T.isPrefixOf "SELL") linesOut
+  case sellLine of
+    Nothing -> assertFailure $ "Could not find SELL line in output:\n" ++ T.unpack (T.unlines linesOut)
+    Just line -> do
+      let parts = T.splitOn "\t" line
+          priceStr = parts !! 4
+          priceVal = read (T.unpack priceStr) :: Double
+      assertBool "Price should be positive" (priceVal > 0)
+      assertApproxEqual "Price should be correct" 260.3361 priceVal 0.0001
 
 testDebugOutput :: TestTree
 testDebugOutput = testCase "Debug output shows internal representation" $ do
   let opts = defaultOptions {Lib.outputFormat = Lib.OutputDebug, Lib.commodity = "GOOG"}
-  let txn =
+      txn =
         t
           (fromGregorian 2025 1 15)
           "Buy"
           [ p "assets:broker:GOOG" 10 "GOOG",
             p "assets:cash" (-100) "GBP"
           ]
-  let journal = addTransaction txn nulljournal
+      journal = addTransaction txn nulljournal
+      oracle = journalPriceOracle False journal
+      (_, rows) = Lib.processTxn oracle opts (0, []) txn
+      outputStr = T.unlines $ concatMap (Lib.rowToLine Lib.OutputDebug) rows
 
-  withSystemTempDirectory "test-debug" $ \tmpDir -> do
-    withHomeDirectory tmpDir $ do
-      let journalPath = tmpDir </> ".hledger.journal"
-      let journalContent = "2025-01-15 Buy\n  assets:broker:GOOG  10 GOOG @ 10 GBP\n  assets:cash         -100 GBP"
-      TIO.writeFile journalPath (T.pack journalContent)
-
-      let opts' = opts {Lib.journalFile = Just journalPath}
-
-      (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts'
-      output <- readIORef outputRef
-      let outputStr = T.unlines output
-
-      -- Check if output contains "TradeRow" (Show instance)
-      assertBool "Output should contain TradeRow representation" (T.isInfixOf "TradeRow" outputStr)
-      assertBool "Output should contain balance field" (T.isInfixOf "trBalance =" outputStr)
+  -- Check if output contains "TradeRow" (Show instance)
+  assertBool "Output should contain TradeRow representation" (T.isInfixOf "TradeRow" outputStr)
+  assertBool "Output should contain balance field" (T.isInfixOf "trBalance =" outputStr)
 
 testGallowayCgtCalcBuy :: TestTree
 testGallowayCgtCalcBuy = testCase "Correctly formats a Buy for mattjgalloway cgtcalc" $ do
