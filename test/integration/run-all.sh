@@ -82,7 +82,9 @@ assert_contains() {
   local label="$1"
   local expected="$2"
   local actual="$3"
-  if echo "$actual" | grep -qF "$expected"; then
+  local normalized
+  normalized="$(echo "$actual" | tr -s ' ')"
+  if echo "$normalized" | grep -qF "$expected"; then
     pass "$label"
   else
     fail "$label: expected '$expected' in output"
@@ -152,16 +154,16 @@ assert_contains "CG51590 Ex1 cgtcalc: B&B gain £60" "GAIN of £60" "$out"
 assert_contains "CG51590 Ex1 cgtcalc: S104 gain £4444" "GAIN of £4444" "$out"
 
 if out=$(run_cgt_calc "$j1" ACME 2021); then
-  assert_contains "CG51590 Ex1 cgt-calc 2021/22: gain £60" "Capital gain: £60.00" "$out"
-  assert_contains "CG51590 Ex1 cgt-calc 2021/22: costs £6790" "Allowable costs: £6790.00" "$out"
+  assert_contains "CG51590 Ex1 cgt-calc 2021/22: gain £60" "Total gain: £60.00" "$out"
+  assert_contains "CG51590 Ex1 cgt-calc 2021/22: costs £6790" "Allowable costs: £6,790.00" "$out"
 else
   echo "$out" >&2
   fail "CG51590 Ex1 cgt-calc 2021/22: command failed"
 fi
 
 if out=$(run_cgt_calc "$j1" ACME 2022); then
-  assert_contains "CG51590 Ex1 cgt-calc 2022/23: gain £4444" "Capital gain: £4444.00" "$out"
-  assert_contains "CG51590 Ex1 cgt-calc 2022/23: costs £3256" "Allowable costs: £3256.00" "$out"
+  assert_contains "CG51590 Ex1 cgt-calc 2022/23: gain £4444" "Total gain: £4,444.00" "$out"
+  assert_contains "CG51590 Ex1 cgt-calc 2022/23: costs £3256" "Allowable costs: £3,256.00" "$out"
 else
   echo "$out" >&2
   fail "CG51590 Ex1 cgt-calc 2022/23: command failed"
@@ -178,8 +180,8 @@ out=$("${HLEDGER_UKCGT[@]}" -f "$j2" -c BROWNE -o cgtcalc | cgtcalc -)
 assert_contains "CG51590 Ex2 cgtcalc: S104 gain £1075" "GAIN of £1075" "$out"
 
 if out=$(run_cgt_calc "$j2" BROWNE 2022); then
-  assert_contains "CG51590 Ex2 cgt-calc 2022/23: gain £1075" "Capital gain: £1075.00" "$out"
-  assert_contains "CG51590 Ex2 cgt-calc 2022/23: costs £1925" "Allowable costs: £1925.00" "$out"
+  assert_contains "CG51590 Ex2 cgt-calc 2022/23: gain £1075" "Total gain: £1,075.00" "$out"
+  assert_contains "CG51590 Ex2 cgt-calc 2022/23: costs £1925" "Allowable costs: £1,925.00" "$out"
 else
   echo "$out" >&2
   fail "CG51590 Ex2 cgt-calc 2022/23: command failed"
@@ -197,8 +199,8 @@ out=$("${HLEDGER_UKCGT[@]}" -f "$j3" -c MOUNTAIN -o cgtcalc | cgtcalc -)
 assert_contains "CG51590 Ex3 cgtcalc: S104 gain £50593" "GAIN of £50593" "$out"
 
 if out=$(run_cgt_calc "$j3" MOUNTAIN 2022); then
-  assert_contains "CG51590 Ex3 cgt-calc 2022/23: gain £50593.60" "Capital gain: £50593.60" "$out"
-  assert_contains "CG51590 Ex3 cgt-calc 2022/23: costs £64081.40" "Allowable costs: £64081.40" "$out"
+  assert_contains "CG51590 Ex3 cgt-calc 2022/23: gain £50593.60" "Total gain: £50,593.60" "$out"
+  assert_contains "CG51590 Ex3 cgt-calc 2022/23: costs £64081.40" "Allowable costs: £64,081.40" "$out"
 else
   echo "$out" >&2
   fail "CG51590 Ex3 cgt-calc 2022/23: command failed"
@@ -216,8 +218,8 @@ out=$("${HLEDGER_UKCGT[@]}" -f "$j4" -c PENINSULA -o cgtcalc | cgtcalc -)
 assert_contains "CG51590 Ex4 cgtcalc: S104 gain £24066" "GAIN of £24066" "$out"
 
 if out=$(run_cgt_calc "$j4" PENINSULA 2021); then
-  assert_contains "CG51590 Ex4 cgt-calc 2021/22: gain £24066.67" "Capital gain: £24066.67" "$out"
-  assert_contains "CG51590 Ex4 cgt-calc 2021/22: costs £14933.33" "Allowable costs: £14933.33" "$out"
+  assert_contains "CG51590 Ex4 cgt-calc 2021/22: gain £24066.67" "Total gain: £24,066.67" "$out"
+  assert_contains "CG51590 Ex4 cgt-calc 2021/22: costs £14933.33" "Allowable costs: £14,933.33" "$out"
 else
   echo "$out" >&2
   fail "CG51590 Ex4 cgt-calc 2021/22: command failed"
@@ -238,8 +240,8 @@ out=$("${HLEDGER_UKCGT[@]}" -f "$j_hs284_ex2" -c MESO -o cgtcalc | cgtcalc -)
 assert_contains "HS284 Ex2 cgtcalc: net gain £1650" "GAIN of £1650" "$out"
 
 if out=$(run_cgt_calc "$j_hs284_ex2" MESO 2021); then
-  assert_contains "HS284 Ex2 cgt-calc 2021/22: net gain £1650" "Capital gain: £1650.00" "$out"
-  assert_contains "HS284 Ex2 cgt-calc 2021/22: costs £4350" "Allowable costs: £4350.00" "$out"
+  assert_contains "HS284 Ex2 cgt-calc 2021/22: net gain £1650" "Total gain: £1,650.00" "$out"
+  assert_contains "HS284 Ex2 cgt-calc 2021/22: costs £4350" "Allowable costs: £4,350.00" "$out"
 else
   echo "$out" >&2
   fail "HS284 Ex2 cgt-calc 2021/22: command failed"
@@ -260,16 +262,16 @@ assert_contains "HS284 Ex3 cgtcalc: Disposal 1 gain £329" "GAIN of £329" "$out
 assert_contains "HS284 Ex3 cgtcalc: Disposal 2 gain £300" "GAIN of £300" "$out"
 
 if out=$(run_cgt_calc "$j5" LOBSTER 2021); then
-  assert_contains "HS284 Ex3 cgt-calc 2021/22: gain £329.33" "Capital gain: £329.33" "$out"
-  assert_contains "HS284 Ex3 cgt-calc 2021/22: costs £3030.67" "Allowable costs: £3030.67" "$out"
+  assert_contains "HS284 Ex3 cgt-calc 2021/22: gain £329.33" "Total gain: £329.33" "$out"
+  assert_contains "HS284 Ex3 cgt-calc 2021/22: costs £3030.67" "Allowable costs: £3,030.67" "$out"
 else
   echo "$out" >&2
   fail "HS284 Ex3 cgt-calc 2021/22: command failed"
 fi
 
 if out=$(run_cgt_calc "$j5" LOBSTER 2022); then
-  assert_contains "HS284 Ex3 cgt-calc 2022/23: gain £300.33" "Capital gain: £300.33" "$out"
-  assert_contains "HS284 Ex3 cgt-calc 2022/23: costs £1779.67" "Allowable costs: £1779.67" "$out"
+  assert_contains "HS284 Ex3 cgt-calc 2022/23: gain £300.33" "Total gain: £300.33" "$out"
+  assert_contains "HS284 Ex3 cgt-calc 2022/23: costs £1779.67" "Allowable costs: £1,779.67" "$out"
 else
   echo "$out" >&2
   fail "HS284 Ex3 cgt-calc 2022/23: command failed"
@@ -286,8 +288,8 @@ out=$("${HLEDGER_UKCGT[@]}" -f "$j_c1" -c TOKENA -o cgtcalc | cgtcalc -)
 assert_contains "CRYPTO22251 cgtcalc: S104 gain £258000" "GAIN of £258000" "$out"
 
 if out=$(run_cgt_calc "$j_c1" TOKENA 2021); then
-  assert_contains "CRYPTO22251 cgt-calc 2021/22: gain £258000" "Capital gain: £258000.00" "$out"
-  assert_contains "CRYPTO22251 cgt-calc 2021/22: costs £42000" "Allowable costs: £42000.00" "$out"
+  assert_contains "CRYPTO22251 cgt-calc 2021/22: gain £258000" "Total gain: £258,000.00" "$out"
+  assert_contains "CRYPTO22251 cgt-calc 2021/22: costs £42000" "Allowable costs: £42,000.00" "$out"
 else
   echo "$out" >&2
   fail "CRYPTO22251 cgt-calc 2021/22: command failed"
@@ -304,7 +306,7 @@ out=$("${HLEDGER_UKCGT[@]}" -f "$j_c2" -c TOKENB -o cgtcalc | cgtcalc -)
 assert_contains "CRYPTO22252 cgtcalc: same-day gain £462" "GAIN of £462" "$out"
 
 if out=$(run_cgt_calc "$j_c2" TOKENB 2021); then
-  assert_contains "CRYPTO22252 cgt-calc 2021/22: gain £462.50" "Capital gain: £462.50" "$out"
+  assert_contains "CRYPTO22252 cgt-calc 2021/22: gain £462.50" "Total gain: £462.50" "$out"
   assert_contains "CRYPTO22252 cgt-calc 2021/22: costs £937.50" "Allowable costs: £937.50" "$out"
 else
   echo "$out" >&2
@@ -326,7 +328,7 @@ assert_contains "CRYPTO22253 cgtcalc: Disposal 1 B&B gain £165" "GAIN of £165"
 assert_contains "CRYPTO22253 cgtcalc: Disposal 2 B&B gain £20" "GAIN of £20" "$out"
 
 if out=$(run_cgt_calc "$j_c3" TOKENC 2020); then
-  assert_contains "CRYPTO22253 cgt-calc 2020/21: gain £165" "Capital gain: £165.00" "$out"
+  assert_contains "CRYPTO22253 cgt-calc 2020/21: gain £165" "Total gain: £165.00" "$out"
   assert_contains "CRYPTO22253 cgt-calc 2020/21: costs £235" "Allowable costs: £235.00" "$out"
 else
   echo "$out" >&2
@@ -334,7 +336,7 @@ else
 fi
 
 if out=$(run_cgt_calc "$j_c3" TOKENC 2021); then
-  assert_contains "CRYPTO22253 cgt-calc 2021/22: gain £20" "Capital gain: £20.00" "$out"
+  assert_contains "CRYPTO22253 cgt-calc 2021/22: gain £20" "Total gain: £20.00" "$out"
   assert_contains "CRYPTO22253 cgt-calc 2021/22: costs £130" "Allowable costs: £130.00" "$out"
 else
   echo "$out" >&2
@@ -353,7 +355,7 @@ out=$("${HLEDGER_UKCGT[@]}" -f "$j_c4" -c TOKEND -o cgtcalc | cgtcalc -)
 assert_contains "CRYPTO22254 cgtcalc: net gain £79" "GAIN of £79" "$out"
 
 if out=$(run_cgt_calc "$j_c4" TOKEND 2020); then
-  assert_contains "CRYPTO22254 cgt-calc 2020/21: gain £79.50" "Capital gain: £79.50" "$out"
+  assert_contains "CRYPTO22254 cgt-calc 2020/21: gain £79.50" "Total gain: £79.50" "$out"
   assert_contains "CRYPTO22254 cgt-calc 2020/21: costs £562.50" "Allowable costs: £562.50" "$out"
 else
   echo "$out" >&2
@@ -374,8 +376,8 @@ assert_contains "CRYPTO22255 cgtcalc: total gain £92499" "GAIN of £92499" "$ou
 assert_contains "CRYPTO22255 cgtcalc: allowable costs £67500" "allowable costs = 67500" "$out"
 
 if out=$(run_cgt_calc "$j_c5" TOKENE 2021); then
-  assert_contains "CRYPTO22255 cgt-calc 2021/22: gain £92500" "Capital gain: £92500.00" "$out"
-  assert_contains "CRYPTO22255 cgt-calc 2021/22: costs £67500" "Allowable costs: £67500.00" "$out"
+  assert_contains "CRYPTO22255 cgt-calc 2021/22: gain £92500" "Total gain: £92,500.00" "$out"
+  assert_contains "CRYPTO22255 cgt-calc 2021/22: costs £67500" "Allowable costs: £67,500.00" "$out"
 else
   echo "$out" >&2
   fail "CRYPTO22255 cgt-calc 2021/22: command failed"
@@ -397,9 +399,9 @@ assert_contains "CRYPTO22256 cgtcalc: 5 Aug gain £10000" "GAIN of £10000" "$ou
 assert_contains "CRYPTO22256 cgtcalc: 7 Aug loss £163637" "LOSS of £163637" "$out"
 
 if out=$(run_cgt_calc "$j_c6" TOKENF 2021); then
-  assert_contains "CRYPTO22256 cgt-calc 2021/22: gain £25000" "Capital gain: £25000.00" "$out"
-  assert_contains "CRYPTO22256 cgt-calc 2021/22: loss £163636.36" "Capital loss: £163636.36" "$out"
-  assert_contains "CRYPTO22256 cgt-calc 2021/22: costs £538636.36" "Allowable costs: £538636.36" "$out"
+  assert_contains "CRYPTO22256 cgt-calc 2021/22: gain £25000" "Gain: £25,000.00" "$out"
+  assert_contains "CRYPTO22256 cgt-calc 2021/22: loss £163636.36" "Loss: £163,636.36" "$out"
+  assert_contains "CRYPTO22256 cgt-calc 2021/22: costs £538636.36" "Allowable costs: £538,636.36" "$out"
 else
   echo "$out" >&2
   fail "CRYPTO22256 cgt-calc 2021/22: command failed"
@@ -418,9 +420,9 @@ assert_contains "CRYPTO22257 TOKENG cgtcalc: 31 Aug gain £280" "GAIN of £280" 
 assert_contains "CRYPTO22257 TOKENG cgtcalc: 16 Sep loss £120" "LOSS of £120" "$out"
 
 if out=$(run_cgt_calc "$j_c7" TOKENG 2021); then
-  assert_contains "CRYPTO22257 TOKENG cgt-calc 2021/22: gain £280" "Capital gain: £280.00" "$out"
-  assert_contains "CRYPTO22257 TOKENG cgt-calc 2021/22: loss £120" "Capital loss: £120.00" "$out"
-  assert_contains "CRYPTO22257 TOKENG cgt-calc 2021/22: costs £5770" "Allowable costs: £5770.00" "$out"
+  assert_contains "CRYPTO22257 TOKENG cgt-calc 2021/22: gain £280" "Gain: £280.00" "$out"
+  assert_contains "CRYPTO22257 TOKENG cgt-calc 2021/22: loss £120" "Loss: £120.00" "$out"
+  assert_contains "CRYPTO22257 TOKENG cgt-calc 2021/22: costs £5770" "Allowable costs: £5,770.00" "$out"
 else
   echo "$out" >&2
   fail "CRYPTO22257 TOKENG cgt-calc 2021/22: command failed"
@@ -432,9 +434,9 @@ assert_contains "CRYPTO22257 TOKENH cgtcalc: 4 Sep gain £18" "GAIN of £18" "$o
 assert_contains "CRYPTO22257 TOKENH cgtcalc: 27 Oct loss £1417" "LOSS of £1417" "$out"
 
 if out=$(run_cgt_calc "$j_c7" TOKENH 2021); then
-  assert_contains "CRYPTO22257 TOKENH cgt-calc 2021/22: gain £284.67" "Capital gain: £284.67" "$out"
-  assert_contains "CRYPTO22257 TOKENH cgt-calc 2021/22: loss £1416.67" "Capital loss: £1416.67" "$out"
-  assert_contains "CRYPTO22257 TOKENH cgt-calc 2021/22: costs £6040" "Allowable costs: £6040.00" "$out"
+  assert_contains "CRYPTO22257 TOKENH cgt-calc 2021/22: gain £284.67" "Gain: £284.67" "$out"
+  assert_contains "CRYPTO22257 TOKENH cgt-calc 2021/22: loss £1416.67" "Loss: £1,416.67" "$out"
+  assert_contains "CRYPTO22257 TOKENH cgt-calc 2021/22: costs £6040" "Allowable costs: £6,040.00" "$out"
 else
   echo "$out" >&2
   fail "CRYPTO22257 TOKENH cgt-calc 2021/22: command failed"
@@ -452,8 +454,8 @@ out=$("${HLEDGER_UKCGT[@]}" -f "$j_c8" -c TOKEN -o cgtcalc | cgtcalc -)
 assert_contains "CRYPTO22280 cgtcalc: gain £2998" "GAIN of £2998" "$out"
 
 if out=$(run_cgt_calc "$j_c8" TOKEN 2021); then
-  assert_contains "CRYPTO22280 cgt-calc 2021/22: gain £2998" "Capital gain: £2998.00" "$out"
-  assert_contains "CRYPTO22280 cgt-calc 2021/22: costs £2007" "Allowable costs: £2007.00" "$out"
+  assert_contains "CRYPTO22280 cgt-calc 2021/22: gain £2998" "Total gain: £2,998.00" "$out"
+  assert_contains "CRYPTO22280 cgt-calc 2021/22: costs £2007" "Allowable costs: £2,007.00" "$out"
 else
   echo "$out" >&2
   fail "CRYPTO22280 cgt-calc 2021/22: command failed"
