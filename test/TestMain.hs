@@ -765,7 +765,27 @@ testQuantityFormatting =
         assertEqual
           "Uses inherent precision when none specified"
           "123.456" -- 123.456 :: Quantity has 3 decimal places
-          (printf "%f" (123.456 :: Quantity) :: String)
+          (printf "%f" (123.456 :: Quantity) :: String),
+      testCase "Exponential format (%e)" $
+        assertEqual
+          "Formats with %e"
+          "1.23456e2"
+          (printf "%e" (123.456 :: Quantity) :: String),
+      testCase "Uppercase exponential format (%E) with precision" $
+        assertEqual
+          "Formats with %.2E"
+          "1.23E2"
+          (printf "%.2E" (123.456 :: Quantity) :: String),
+      testCase "Exponential format for small value" $
+        assertEqual
+          "Formats small value with %.3e"
+          "1.250e-4"
+          (printf "%.3e" (0.000125 :: Quantity) :: String),
+      testCase "Exponential format for negative value with modifiers" $
+        assertEqual
+          "Formats negative value with %+012.2e"
+          "-000001.23e2"
+          (printf "%+012.2e" ((-123.456) :: Quantity) :: String)
     ]
 
 testQuantityModifiers :: TestTree
