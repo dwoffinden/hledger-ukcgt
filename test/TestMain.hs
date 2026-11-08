@@ -163,10 +163,38 @@ testCgtCalcBuyAsTransfer = testCase "Correctly formats a Buy as TRANSFER for cgt
   -- 10 GOOG for £10 each. Total cost = 100
   let expectedOutput =
         T.unlines
-          [ "2023-01-10,TRANSFER,,1,100.00000000,0.00,GBP",
+          [ "2023-01-10,TRANSFER,,1,100,0.00,GBP",
             "2023-01-10,BUY,GOOG,10.000,10.00000000,0.0000,GBP"
           ]
   assertEqual "cgt-calc Buy with cash transfer output format is correct" expectedOutput output
+
+testCgtCalcTransferFullPrecision :: TestTree
+testCgtCalcTransferFullPrecision = testCase "Preserves 11-dp product in cgt-calc TRANSFER for fractional qty * 8-dp price" $ do
+  -- Reproduces the -8.0E-10 GBP negative balance error in cgt-calc when a
+  -- fractional share quantity (1.59, 3 dp) multiplied by an 8-dp unit price
+  -- (657.27837112) produces a 10/11-dp amount (1045.0726100808) that would
+  -- be truncated if TRANSFER used %.8f.
+  let buyTxn :: Transaction
+      buyTxn =
+        t
+          (fromGregorian 2017 3 25)
+          "Fractional stock purchase"
+          [ p "assets:broker:GOOG" 1.59 "GOOG",
+            p "assets:bank" (-1045.0726100808) "GBP"
+          ]
+      journal = addTransaction buyTxn nulljournal
+      oracle = journalPriceOracle False journal
+      opts = defaultOptions {Lib.commodity = "GOOG", Lib.targetCurrency = "GBP", Lib.outputFormat = Lib.OutputKapjiCgtCalc}
+      (_, rows) = Lib.processTxn oracle opts (0, []) buyTxn
+  output <- case rows of
+    [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputKapjiCgtCalc row
+    _ -> assertFailure $ "expected one row, but got " ++ show (length rows)
+  let expectedOutput =
+        T.unlines
+          [ "2017-03-25,TRANSFER,,1,1045.0726100808,0.00,GBP",
+            "2017-03-25,BUY,GOOG,1.590,657.27837112,0.0000,GBP"
+          ]
+  assertEqual "cgt-calc TRANSFER preserves full 11-dp product" expectedOutput output
 
 testCgtCalcSellAsProceeds :: TestTree
 testCgtCalcSellAsProceeds = testCase "Correctly formats a Sell with cash transfer for cgt-calc" $ do
@@ -195,11 +223,11 @@ testCgtCalcSellAsProceeds = testCase "Correctly formats a Sell with cash transfe
     _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
 
   -- 5 GOOG for £15 each. Total proceeds = 75.
-  -- Cash transfer row should be -75.0000
+  -- Cash transfer row should be -75
   let expectedOutput =
         T.unlines
           [ "2023-02-15,SELL,GOOG,5.000,15.00000000,0.0000,GBP",
-            "2023-02-15,TRANSFER,,1,-75.00000000,0.00,GBP"
+            "2023-02-15,TRANSFER,,1,-75,0.00,GBP"
           ]
   assertEqual "cgt-calc Sell with cash transfer output format is correct" expectedOutput output
 
@@ -855,18 +883,19 @@ testHmrcFixtureOutput =
             output <- readIORef outputRef
             assertEqual
               "cgt-calc output matches"
-              [ "2020-04-15,TRANSFER,,1,1300.00000000,0.00,GBP",
+              [ "Date,Action,Symbol,Quantity,Price,Fees,Currency",
+                "2020-04-15,TRANSFER,,1,1300,0.00,GBP",
                 "2020-04-15,BUY,ACME,1000.000,1.30000000,0.0000,GBP",
-                "2020-08-04,TRANSFER,,1,1450.00000000,0.00,GBP",
+                "2020-08-04,TRANSFER,,1,1450,0.00,GBP",
                 "2020-08-04,BUY,ACME,1000.000,1.45000000,0.0000,GBP",
-                "2021-01-19,TRANSFER,,1,950.00000000,0.00,GBP",
+                "2021-01-19,TRANSFER,,1,950,0.00,GBP",
                 "2021-01-19,BUY,ACME,500.000,1.90000000,0.0000,GBP",
                 "2022-03-16,SELL,ACME,2000.000,3.42500000,0.0000,GBP",
-                "2022-03-16,TRANSFER,,1,-6850.00000000,0.00,GBP",
-                "2022-04-07,TRANSFER,,1,6790.00000000,0.00,GBP",
+                "2022-03-16,TRANSFER,,1,-6850,0.00,GBP",
+                "2022-04-07,TRANSFER,,1,6790,0.00,GBP",
                 "2022-04-07,BUY,ACME,2000.000,3.39500000,0.0000,GBP",
                 "2022-12-10,SELL,ACME,2200.000,3.50000000,0.0000,GBP",
-                "2022-12-10,TRANSFER,,1,-7700.00000000,0.00,GBP"
+                "2022-12-10,TRANSFER,,1,-7700,0.00,GBP"
               ]
               output
         ],
@@ -1185,6 +1214,7 @@ tests =
       testNegativePriceSale,
       testCgtCalcSplitOutput,
       testCgtCalcBuyAsTransfer,
+      testCgtCalcTransferFullPrecision,
       testCgtCalcSellAsProceeds,
       testGallowayCgtCalcBuy,
       testGallowayCgtCalcSell,

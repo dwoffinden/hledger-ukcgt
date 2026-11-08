@@ -58,7 +58,7 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
   - Output format. Options: `cgtcalculator.com`, `cgt-calc`, `cgtcalc`, `debug`.
   - `cgtcalculator.com`: Tab-separated output (compatible with
     https://cgtcalculator.com). **No header.**
-  - `cgt-calc`: CSV output for `cgt-calc --raw-file <file>` RAW mode. **No
+  - `cgt-calc`: CSV output for `cgt-calc --raw-file <file>` RAW mode. **Includes
     header.** Prices are documented in the target currency (e.g. GBP). See
     https://github.com/cgt-calc/capital-gains-calculator.
   - `cgtcalc`: Space-separated output compatible with `cgtcalc`. See

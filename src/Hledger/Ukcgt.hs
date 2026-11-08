@@ -310,7 +310,10 @@ rowToLine OutputKapjiCgtCalc (TradeRow {..}) =
       -- formatted on the BUY/SELL line below (%.3f, %.8f, %.4f). cgt-calc computes
       -- the cash balance change from those formatted CSV fields and errors if a BUY
       -- leaves a negative broker balance (even by sub-penny amounts like -0.00006
-      -- when unit prices have repeating decimals).
+      -- when unit prices have repeating decimals, or -8.0E-10 when a 3-dp quantity
+      -- multiplied by an 8-dp price produces an 11-dp product). Because roundedQty
+      -- has 3 decimal places and roundedPrice has 8 decimal places, cashAmount has
+      -- up to 11 decimal places, and %f prints its exact inherent precision.
       roundedQty = roundTo 3 trQty
       roundedPrice = roundTo 8 trPrice
       roundedFees = roundTo 4 (trExpenses + trTax)
@@ -320,7 +323,7 @@ rowToLine OutputKapjiCgtCalc (TradeRow {..}) =
       cashRow =
         T.pack $
           printf
-            "%s,TRANSFER,,1,%.8f,0.00,GBP"
+            "%s,TRANSFER,,1,%f,0.00,GBP"
             (formatTime defaultTimeLocale "%Y-%m-%d" trDate)
             cashAmount
       tradeRow =
@@ -405,7 +408,10 @@ runApp outputFn opts@Options {..} = do
       relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns journal
       (_, rows) = foldl (processTxn oracle opts) (0, []) relevantTxns
   -- Output
-  let outputRows = concatMap (rowToLine outputFormat) (reverse rows)
+  let headerRows = case outputFormat of
+        OutputKapjiCgtCalc -> ["Date,Action,Symbol,Quantity,Price,Fees,Currency"]
+        _ -> []
+      outputRows = headerRows ++ concatMap (rowToLine outputFormat) (reverse rows)
   mapM_ outputFn outputRows
 
 amountHasCommodity :: CommoditySymbol -> Amount -> Bool

@@ -92,13 +92,12 @@ assert_contains() {
   fi
 }
 
-# cgt-calc needs a file path (no stdin support), a writable HOME,
-# and an exchange rates file to prevent network calls in the nix sandbox.
+# cgt-calc needs a writable HOME and an exchange rates file to prevent
+# network calls in the nix sandbox.
 # cgt-calc ships with pre-packaged ERI (Excess Reported Income) data that
 # references June dates from 2018-2024 in non-GBP currencies, so we provide
 # dummy rates for those dates to prevent it from attempting to download them.
 export HOME="${TMPDIR:-/tmp}"
-tmpfile="$HOME/hledger-ukcgt-cgt-calc-test.csv"
 dummy_fx="$HOME/hledger-ukcgt-cgt-calc-fx.csv"
 cat << "EOF" > "$dummy_fx"
 month,currency,rate
@@ -131,15 +130,13 @@ month,currency,rate
 2024-06-30,MXN,23.3
 2024-06-30,USD,1.27
 EOF
-trap 'rm -f "$tmpfile" "$dummy_fx"' EXIT
+trap 'rm -f "$dummy_fx"' EXIT
 
 run_cgt_calc() {
   local journal="$1"
   local commodity="$2"
   local year="$3"
-  echo "Date,Action,Symbol,Quantity,Price,Fees,Currency" > "$tmpfile"
-  "${HLEDGER_UKCGT[@]}" -f "$journal" -c "$commodity" -o cgt-calc >> "$tmpfile"
-  cgt-calc --raw-file "$tmpfile" --exchange-rates-file "$dummy_fx" --no-report --year "$year" 2>&1
+  "${HLEDGER_UKCGT[@]}" -f "$journal" -c "$commodity" -o cgt-calc | cgt-calc --raw-file - --exchange-rates-file "$dummy_fx" --no-report --year "$year" 2>&1
 }
 
 # ── 1. HMRC CG51590 Example 1 (Ms Davy) ─────────────────────────────
