@@ -130,10 +130,47 @@ testBuyTransaction = testCase "Correctly identifies a Buy and creates a TradeRow
       assertEqual "Transaction type is Buy" Lib.Buy trType
       assertEqual "Quantity is correct" 10 trQty
       assertApproxEqual "Unit price is correct (10)" 10 trPrice 0.0001
+      assertEqual "Gross amount is exact (100)" 100 trGrossAmount
       assertEqual "Total fees are correct" 5 trExpenses
       assertEqual "Total tax is correct" 0 trTax -- No explicit tax in buyTxn
       assertEqual "Balance is correct" 10 trBalance
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
+
+testExactGrossAmountRepeatingDecimal :: TestTree
+testExactGrossAmountRepeatingDecimal = testCase "Preserves exact trGrossAmount for @@ total cost with repeating decimal price" $ do
+  let buyTxn =
+        t
+          (fromGregorian 2021 1 1)
+          "Buy 14000 TOKENE for £200000"
+          [ (p "assets:crypto" 14000 "TOKENE")
+              { pamount =
+                  mixedAmount
+                    (a "TOKENE" 14000)
+                      { acost = Just $ TotalCost (a "£" 200000)
+                      }
+              },
+            p "assets:cash" (-200000) "£"
+          ]
+      journal = addTransaction buyTxn nulljournal
+      oracle = journalPriceOracle False journal
+      opts = defaultOptions {Lib.commodity = "TOKENE"}
+      (_, rows) = Lib.processTxn oracle opts (0, []) buyTxn
+  case rows of
+    [TradeRow {..}] ->
+      assertEqual "Exact gross amount preserved without division rounding" 200000 trGrossAmount
+    _ -> assertFailure $ "Expected one TradeRow, got " ++ show (length rows)
+
+testTextOutputScaffold :: TestTree
+testTextOutputScaffold = testCase "Runs OutputText (-o text) via runApp" $ do
+  let opts =
+        defaultOptions
+          { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example1.journal",
+            Lib.commodity = "ACME",
+            Lib.outputFormat = Lib.OutputText
+          }
+  (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+  output <- readIORef outputRef
+  assertBool "Output mentions commodity" (any (T.isInfixOf "ACME") output)
 
 testCgtCalcBuyAsTransfer :: TestTree
 testCgtCalcBuyAsTransfer = testCase "Correctly formats a Buy as TRANSFER for cgt-calc" $ do
@@ -1201,6 +1238,8 @@ tests =
   testGroup
     "hledger-ukcgt Core Tests"
     [ testBuyTransaction,
+      testExactGrossAmountRepeatingDecimal,
+      testTextOutputScaffold,
       testSellTransaction,
       testSplitTransaction,
       testLedgerFileEnvVar,

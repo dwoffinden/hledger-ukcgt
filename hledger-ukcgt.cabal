@@ -8,7 +8,9 @@ extra-source-files:
 library hledger-ukcgt-lib
   exposed-modules:
     Hledger.Ukcgt
+    Hledger.Ukcgt.Calc
     Hledger.Ukcgt.Printf
+    Hledger.Ukcgt.Types
 
   hs-source-dirs: src
   build-depends:

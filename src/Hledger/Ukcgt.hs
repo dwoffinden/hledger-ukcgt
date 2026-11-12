@@ -50,7 +50,9 @@ import Hledger.Data.Valuation (PriceOracle, journalPriceOracle)
 import Hledger.Query (Query (Acct), matchesAccount)
 import Hledger.Read (readJournalFile)
 import Hledger.Read.InputOptions (definputopts)
+import Hledger.Ukcgt.Calc (renderTextReport)
 import Hledger.Ukcgt.Printf ()
+import Hledger.Ukcgt.Types (CgtRow (..), TradeType (..), restructuringFactor)
 import Hledger.Utils.Regex (Regexp, reString, toRegexCI, toRegexCI')
 import Options.Applicative
   ( Mod,
@@ -120,9 +122,11 @@ data Options = Options
 
 -- | Output format for the CGT data.
 data OutputFormat
-  = -- | For https://cgtcalculator.com (Tab-separated)
+  = -- | Native UK CGT plain-text calculation report
+    OutputText
+  | -- | For https://cgtcalculator.com (Tab-separated)
     OutputWebCgtCalculator
-  | -- | For https://github.com/KapJI/capital-gains-calculator (CSV --raw-file mode)
+  | -- | For https://github.com/cgt-calc/capital-gains-calculator (CSV --raw-file mode)
     OutputKapjiCgtCalc
   | -- | For https://github.com/mattjgalloway/cgtcalc
     OutputGallowayCgtCalc
@@ -190,7 +194,7 @@ opts =
       outputFormatReader
       ( long "output"
           <> short 'o'
-          <> help "Output format: cgtcalculator.com, cgt-calc, cgtcalc, debug (default: cgtcalculator.com)"
+          <> help "Output format: text, cgtcalculator.com, cgt-calc, cgtcalc, debug (default: cgtcalculator.com)"
           <> value OutputWebCgtCalculator
       )
     <*> ( flag Nothing (Just 1) (long "debug" <> internal)
@@ -206,74 +210,24 @@ opts =
 
 outputFormatReader :: ReadM OutputFormat
 outputFormatReader = eitherReader $ \s -> case s of
+  "text" -> Right OutputText
   "cgtcalculator.com" -> Right OutputWebCgtCalculator
   "cgt-calc" -> Right OutputKapjiCgtCalc
   "cgtcalc" -> Right OutputGallowayCgtCalc
   "debug" -> Right OutputDebug
   _ -> Left $ "Unknown output format: " ++ s
 
--- | Type of trade (Buy or Sell)
-data TradeType = Buy | Sell
-  deriving (Show, Eq)
-
 -- | Format TradeType as a string for output.
 formatTradeType :: OutputFormat -> TradeType -> String
 formatTradeType _ Buy = "BUY"
 formatTradeType _ Sell = "SELL"
 
--- 2. Data Structure for Calculator
--- https://cgtcalculator.com/instructions.htm
-data CgtRow
-  = TradeRow
-      { trDate :: Day,
-        trType :: TradeType,
-        trCommodity :: Text,
-        trQty :: Quantity,
-        trPrice :: Quantity,
-        trExpenses :: Quantity,
-        trTax :: Quantity,
-        trBalance :: Quantity,
-        trNotes :: Text
-      }
-  | RestructuringRow
-      { rrDate :: Day,
-        rrCommodity :: Text,
-        rrOldQty :: Quantity,
-        rrNewQty :: Quantity
-      }
-
-instance Show CgtRow where
-  show TradeRow {..} =
-    printf
-      ( "TradeRow {trDate = %s, trType = %s, trCommodity = %s, trQty = %.3f, trPrice = %.6f, "
-          ++ "trExpenses = %.3f, trTax = %.3f, trBalance = %.3f, trNotes = %s}"
-      )
-      (show trDate)
-      (show trType)
-      (show trCommodity)
-      trQty
-      trPrice
-      trExpenses
-      trTax
-      trBalance
-      (show trNotes)
-  show RestructuringRow {..} =
-    printf
-      "RestructuringRow {rrDate = %s, rrCommodity = %s, rrOldQty = %.4f, rrNewQty = %.4f}"
-      (show rrDate)
-      (show rrCommodity)
-      rrOldQty
-      rrNewQty
-
 formatQty :: Quantity -> String
 formatQty q = printf "%.4f" (realToFrac q :: Double)
 
--- | Helper to compute the restructuring factor from old and new quantities
-restructuringFactor :: CgtRow -> Quantity
-restructuringFactor (RestructuringRow {..}) = if rrOldQty > 0 then rrNewQty / rrOldQty else 0
-
 -- Format the CgtRow into the required string format(s)
 rowToLine :: OutputFormat -> CgtRow -> [Text]
+rowToLine OutputText _ = [] -- OutputText is rendered across all rows via renderTextReport
 rowToLine OutputWebCgtCalculator (TradeRow {..}) =
   [ T.pack $
       printf
@@ -407,11 +361,15 @@ runApp outputFn opts@Options {..} = do
   let oracle = journalPriceOracle True journal
       relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns journal
       (_, rows) = foldl (processTxn oracle opts) (0, []) relevantTxns
+      chronologicalRows = reverse rows
   -- Output
-  let headerRows = case outputFormat of
-        OutputKapjiCgtCalc -> ["Date,Action,Symbol,Quantity,Price,Fees,Currency"]
-        _ -> []
-      outputRows = headerRows ++ concatMap (rowToLine outputFormat) (reverse rows)
+  outputRows <- case outputFormat of
+    OutputText -> either die return (renderTextReport commodity targetCurrency chronologicalRows)
+    OutputKapjiCgtCalc ->
+      return $
+        "Date,Action,Symbol,Quantity,Price,Fees,Currency"
+          : concatMap (rowToLine outputFormat) chronologicalRows
+    _ -> return $ concatMap (rowToLine outputFormat) chronologicalRows
   mapM_ outputFn outputRows
 
 amountHasCommodity :: CommoditySymbol -> Amount -> Bool
@@ -503,6 +461,7 @@ processTxn oracle Options {..} (currentBal, rows) t =
         -- 2. Spin-off / Grant (Positive Change, No Cash Cost)
         | netChange > 0 && totalValue < 0.01 && isIncomeOrEquity =
             let mktPrice = getMarketValue oracle (tdate t) commodity targetCurrency
+                grossAmount = mktPrice * netChange
              in Just $
                   TradeRow
                     (tdate t)
@@ -510,18 +469,17 @@ processTxn oracle Options {..} (currentBal, rows) t =
                     commodity
                     netChange
                     mktPrice
+                    grossAmount
                     totalFees
                     totalStampDuty
                     newBal
                     "Spin-off/Grant (Mkt Val Est)"
         -- 3. Standard Buy (Positive Change, Paid Cash)
         | netChange > 0 =
-            let price =
-                  if netChange /= 0
-                    then case valueFromCost of
-                      Just _ -> totalValue / netChange -- Value from @/@@ is pre-fees
-                      Nothing -> (totalValue - totalFees - totalStampDuty) / netChange
-                    else 0
+            let grossAmount = case valueFromCost of
+                  Just _ -> totalValue -- Value from @/@@ is pre-fees
+                  Nothing -> totalValue - totalFees - totalStampDuty
+                price = if netChange /= 0 then grossAmount / netChange else 0
              in Just $
                   TradeRow
                     (tdate t)
@@ -529,13 +487,15 @@ processTxn oracle Options {..} (currentBal, rows) t =
                     commodity
                     netChange
                     price
+                    grossAmount
                     totalFees
                     totalStampDuty
                     newBal
                     (tdescription t)
         -- 4. Standard Sell (Negative Change)
         | netChange < 0 =
-            let price = if netChange /= 0 then totalValue / abs netChange else 0
+            let grossAmount = totalValue
+                price = if netChange /= 0 then grossAmount / abs netChange else 0
              in Just $
                   TradeRow
                     (tdate t)
@@ -543,6 +503,7 @@ processTxn oracle Options {..} (currentBal, rows) t =
                     commodity
                     (abs netChange)
                     price
+                    grossAmount
                     totalFees
                     totalStampDuty
                     newBal
