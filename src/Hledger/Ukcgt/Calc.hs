@@ -1,13 +1,266 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RecordWildCards #-}
 
 module Hledger.Ukcgt.Calc
-  ( renderTextReport,
+  ( -- * Tax Year & Allowances
+    TaxYear (..),
+    taxYearOf,
+    taxYearStart,
+    taxYearEnd,
+    formatTaxYear,
+    annualExemptAmount,
+
+    -- * Core CGT Domain Types
+    S104Pool (..),
+    emptyPool,
+    MatchRule (..),
+    MatchPiece (..),
+    MatchedDisposal (..),
+    disposalAcquisitionCost,
+    disposalAllowableCost,
+    disposalGainLoss,
+    TaxYearSummary (..),
+    buildTaxYearSummary,
+    CgtReport (..),
+    CalcError (..),
+    formatCalcError,
+
+    -- * Precision Helpers
+    quantityToRational,
+
+    -- * Rendering
+    renderTextReport,
   )
 where
 
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as T
+import Data.Time (Day, fromGregorian, toGregorian)
+import Hledger.Data.Types (Quantity)
 import Hledger.Ukcgt.Types (CgtRow)
+import Text.Printf (printf)
+
+-- | UK tax year identified by the calendar year in which it begins.
+-- For example, @TaxYear 2025@ runs from @2025-04-06@ to @2026-04-05@ inclusive.
+newtype TaxYear = TaxYear {unTaxYear :: Integer}
+  deriving (Eq, Ord, Show)
+
+-- | Determine which UK tax year a calendar date falls into.
+taxYearOf :: Day -> TaxYear
+taxYearOf day =
+  let (year, month, dayOfMonth) = toGregorian day
+   in if (month, dayOfMonth) < (4, 6)
+        then TaxYear (year - 1)
+        else TaxYear year
+
+-- | First day of a UK tax year (6 April).
+taxYearStart :: TaxYear -> Day
+taxYearStart (TaxYear y) = fromGregorian y 4 6
+
+-- | Last day of a UK tax year (5 April of the following calendar year).
+taxYearEnd :: TaxYear -> Day
+taxYearEnd (TaxYear y) = fromGregorian (y + 1) 4 5
+
+-- | Format a UK tax year in standard @YYYY/YY@ notation (or @YYYY/YYYY@ across a century boundary).
+formatTaxYear :: TaxYear -> Text
+formatTaxYear (TaxYear y) =
+  let nextY = y + 1
+      suffix =
+        if nextY `mod` 100 == 0
+          then show nextY
+          else printf "%02d" (nextY `mod` 100)
+   in T.pack (show y ++ "/" ++ suffix)
+
+-- | Statutory UK Capital Gains Tax Annual Exempt Amount (AEA) in GBP for individuals,
+-- from 2008/09 (when modern Section 104 pooling took effect) onwards.
+--
+-- Sources:
+--   * https://www.gov.uk/guidance/capital-gains-tax-rates-and-allowances#tax-free-allowances-for-capital-gains-tax
+--   * Treasury Orders SI 2008/708, 2009/824, 2010/923, 2011/899, 2013/662 and FA 2012 s.34
+annualExemptAmountTable :: Map TaxYear Rational
+annualExemptAmountTable =
+  Map.fromList
+    [ (TaxYear 2008, 9600),
+      (TaxYear 2009, 10100),
+      (TaxYear 2010, 10100),
+      (TaxYear 2011, 10600),
+      (TaxYear 2012, 10600),
+      (TaxYear 2013, 10900),
+      (TaxYear 2014, 11000),
+      (TaxYear 2015, 11100),
+      (TaxYear 2016, 11100),
+      (TaxYear 2017, 11300),
+      (TaxYear 2018, 11700),
+      (TaxYear 2019, 12000),
+      (TaxYear 2020, 12300),
+      (TaxYear 2021, 12300),
+      (TaxYear 2022, 12300),
+      (TaxYear 2023, 6000),
+      (TaxYear 2024, 3000),
+      (TaxYear 2025, 3000),
+      (TaxYear 2026, 3000)
+    ]
+
+-- | Look up the individual UK CGT Annual Exempt Amount (in GBP) for a given tax year.
+-- Returns 'Nothing' for pre-2008/09 tax years or future years not yet legislated.
+annualExemptAmount :: TaxYear -> Maybe Rational
+annualExemptAmount ty = Map.lookup ty annualExemptAmountTable
+
+-- | Exact state of a Section 104 holding at a point in time.
+data S104Pool = S104Pool
+  { poolQty :: Rational,
+    poolCost :: Rational
+  }
+  deriving (Eq, Show)
+
+-- | Empty Section 104 pool.
+emptyPool :: S104Pool
+emptyPool = S104Pool {poolQty = 0, poolCost = 0}
+
+-- | Statutory share-identification rule under TCGA 1992.
+data MatchRule
+  = -- | TCGA 1992 s.105(1): matched against acquisitions on the same day.
+    SameDay
+  | -- | TCGA 1992 s.106A(5): matched against a re-acquisition within the next 30 days.
+    BedAndBreakfast Day
+  | -- | TCGA 1992 s.104: matched against the Section 104 pool.
+    Section104
+  deriving (Eq, Show)
+
+-- | A portion of a disposal matched under a single identification rule.
+data MatchPiece = MatchPiece
+  { mpRule :: MatchRule,
+    -- | Quantity matched (in disposal-date share units).
+    mpQty :: Rational,
+    -- | Apportioned allowable acquisition cost (including acquisition fees and stamp duty).
+    mpAcquisitionCost :: Rational
+  }
+  deriving (Eq, Show)
+
+-- | A same-day aggregated disposal together with its matched acquisition pieces.
+data MatchedDisposal = MatchedDisposal
+  { mdDate :: Day,
+    mdQty :: Rational,
+    -- | Gross disposal proceeds before deducting incidental disposal costs.
+    mdGrossProceeds :: Rational,
+    -- | Incidental costs of disposal (selling fees and taxes).
+    mdDisposalCosts :: Rational,
+    -- | Breakdown of how 'mdQty' was matched across 'SameDay', 'BedAndBreakfast', and 'Section104'.
+    mdMatches :: [MatchPiece],
+    -- | Section 104 pool immediately after processing this disposal on 'mdDate'.
+    mdPoolAfter :: S104Pool
+  }
+  deriving (Eq, Show)
+
+-- | Total allowable acquisition cost across all matched pieces of a disposal.
+disposalAcquisitionCost :: MatchedDisposal -> Rational
+disposalAcquisitionCost = sum . map mpAcquisitionCost . mdMatches
+
+-- | Total allowable cost of a disposal (acquisition cost plus incidental disposal costs),
+-- matching HMRC SA108 reporting.
+disposalAllowableCost :: MatchedDisposal -> Rational
+disposalAllowableCost md = disposalAcquisitionCost md + mdDisposalCosts md
+
+-- | Chargeable gain (positive) or allowable loss (negative) on a disposal.
+disposalGainLoss :: MatchedDisposal -> Rational
+disposalGainLoss md = mdGrossProceeds md - disposalAllowableCost md
+
+-- | Aggregated UK CGT figures for a single tax year.
+data TaxYearSummary = TaxYearSummary
+  { tysTaxYear :: TaxYear,
+    tysDisposals :: [MatchedDisposal],
+    tysDisposalCount :: Int,
+    tysGrossProceeds :: Rational,
+    tysAllowableCosts :: Rational,
+    -- | Total gains from disposals in the year that produced a gain (before deducting losses).
+    tysTotalGains :: Rational,
+    -- | Total losses (as a non-negative number) from disposals in the year that produced a loss.
+    tysTotalLosses :: Rational,
+    -- | Net gain or loss for the year ('tysTotalGains - tysTotalLosses').
+    tysNetGain :: Rational,
+    -- | Statutory Annual Exempt Amount (if known for this tax year).
+    tysAnnualExemptAmount :: Maybe Rational,
+    -- | Net gain after deducting the Annual Exempt Amount (floored at 0),
+    -- assuming no other commodities or brought-forward losses.
+    tysTaxableGainSingleCommodity :: Maybe Rational,
+    -- | Section 104 pool at the end of the tax year (5 April).
+    tysClosingPool :: S104Pool
+  }
+  deriving (Eq, Show)
+
+-- | Build a 'TaxYearSummary' from the disposals falling in that tax year and its closing S104 pool.
+buildTaxYearSummary :: TaxYear -> [MatchedDisposal] -> S104Pool -> TaxYearSummary
+buildTaxYearSummary tysTaxYear tysDisposals tysClosingPool =
+  let tysDisposalCount = length tysDisposals
+      tysGrossProceeds = sum (map mdGrossProceeds tysDisposals)
+      tysAllowableCosts = sum (map disposalAllowableCost tysDisposals)
+      gainsAndLosses = map disposalGainLoss tysDisposals
+      tysTotalGains = sum [g | g <- gainsAndLosses, g > 0]
+      tysTotalLosses = sum [negate g | g <- gainsAndLosses, g < 0]
+      tysNetGain = tysTotalGains - tysTotalLosses
+      tysAnnualExemptAmount = annualExemptAmount tysTaxYear
+      tysTaxableGainSingleCommodity =
+        fmap (\aea -> max 0 (tysNetGain - aea)) tysAnnualExemptAmount
+   in TaxYearSummary {..}
+
+-- | Full multi-year UK CGT calculation result for a single commodity.
+data CgtReport = CgtReport
+  { crTaxYears :: [TaxYearSummary],
+    crFinalPool :: S104Pool
+  }
+  deriving (Eq, Show)
+
+-- | Errors that prevent a valid UK CGT calculation.
+data CalcError
+  = InsufficientShares
+      { errDate :: Day,
+        errCommodity :: Text,
+        errUnmatchedQty :: Rational,
+        errPoolAvailable :: Rational
+      }
+  | InvalidRestructuring
+      { errDate :: Day,
+        errCommodity :: Text,
+        errOldQty :: Rational,
+        errNewQty :: Rational,
+        errPoolQty :: Rational
+      }
+  | NonPositiveTradeQuantity
+      { errDate :: Day,
+        errCommodity :: Text,
+        errQty :: Rational
+      }
+  deriving (Eq, Show)
+
+-- | Render a human-readable error message for CLI output.
+formatCalcError :: CalcError -> String
+formatCalcError InsufficientShares {..} =
+  printf
+    "CGT calculation error on %s for %s: cannot match %.6f shares from Section 104 pool (only %.6f available). Check for missing earlier acquisition transactions."
+    (show errDate)
+    (T.unpack errCommodity)
+    (fromRational errUnmatchedQty :: Double)
+    (fromRational errPoolAvailable :: Double)
+formatCalcError InvalidRestructuring {..} =
+  printf
+    "CGT calculation error on %s for %s: invalid restructuring (%f -> %f) with Section 104 pool quantity %f."
+    (show errDate)
+    (T.unpack errCommodity)
+    (fromRational errOldQty :: Double)
+    (fromRational errNewQty :: Double)
+    (fromRational errPoolQty :: Double)
+formatCalcError NonPositiveTradeQuantity {..} =
+  printf
+    "CGT calculation error on %s for %s: trade quantity must be positive, got %f."
+    (show errDate)
+    (T.unpack errCommodity)
+    (fromRational errQty :: Double)
+
+-- | Convert a hledger 'Quantity' ('Data.Decimal.Decimal') losslessly to an exact 'Rational'.
+quantityToRational :: Quantity -> Rational
+quantityToRational = toRational
 
 -- | Render a plain-text UK CGT report for a single commodity from chronological 'CgtRow's.
 renderTextReport :: Text -> Text -> [CgtRow] -> Either String [Text]

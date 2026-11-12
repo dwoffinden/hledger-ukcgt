@@ -27,6 +27,7 @@ import Hledger.Data.Types
 import Hledger.Data.Valuation (PriceOracle, journalPriceOracle)
 import Hledger.Ukcgt (CgtRow (..))
 import qualified Hledger.Ukcgt as Lib
+import qualified Hledger.Ukcgt.Calc as Calc
 import Hledger.Utils.Regex (Regexp, toRegexCI')
 import System.Environment (lookupEnv, setEnv, unsetEnv)
 import System.FilePath ((</>))
@@ -1224,6 +1225,69 @@ testHmrcFixtureOutput =
         ]
     ]
 
+testCalcCoreTypes :: TestTree
+testCalcCoreTypes =
+  testGroup
+    "UK CGT core domain types & tax year helpers"
+    [ testCase "5 April belongs to ending tax year; 6 April starts new tax year" $ do
+        assertEqual "2021-04-05 is 2020/21" (Calc.TaxYear 2020) (Calc.taxYearOf (fromGregorian 2021 4 5))
+        assertEqual "2021-04-06 is 2021/22" (Calc.TaxYear 2021) (Calc.taxYearOf (fromGregorian 2021 4 6))
+        assertEqual "2022-01-15 is 2021/22" (Calc.TaxYear 2021) (Calc.taxYearOf (fromGregorian 2022 1 15))
+        assertEqual "2022-04-05 is 2021/22" (Calc.TaxYear 2021) (Calc.taxYearOf (fromGregorian 2022 4 5))
+        assertEqual "2022-04-06 is 2022/23" (Calc.TaxYear 2022) (Calc.taxYearOf (fromGregorian 2022 4 6)),
+      testCase "taxYearStart and taxYearEnd return 6 April and 5 April" $ do
+        assertEqual "Start of 2025/26" (fromGregorian 2025 4 6) (Calc.taxYearStart (Calc.TaxYear 2025))
+        assertEqual "End of 2025/26" (fromGregorian 2026 4 5) (Calc.taxYearEnd (Calc.TaxYear 2025)),
+      testCase "formatTaxYear formats standard and century-boundary years" $ do
+        assertEqual "2008/09" "2008/09" (Calc.formatTaxYear (Calc.TaxYear 2008))
+        assertEqual "2021/22" "2021/22" (Calc.formatTaxYear (Calc.TaxYear 2021))
+        assertEqual "1999/2000" "1999/2000" (Calc.formatTaxYear (Calc.TaxYear 1999)),
+      testCase "annualExemptAmount covers 2008/09..2026/27 and returns Nothing outside range" $ do
+        assertEqual "Pre-2008 is Nothing" Nothing (Calc.annualExemptAmount (Calc.TaxYear 2007))
+        assertEqual "2008/09 is £9,600" (Just 9600) (Calc.annualExemptAmount (Calc.TaxYear 2008))
+        assertEqual "2022/23 is £12,300" (Just 12300) (Calc.annualExemptAmount (Calc.TaxYear 2022))
+        assertEqual "2023/24 is £6,000" (Just 6000) (Calc.annualExemptAmount (Calc.TaxYear 2023))
+        assertEqual "2024/25 is £3,000" (Just 3000) (Calc.annualExemptAmount (Calc.TaxYear 2024))
+        assertEqual "2026/27 is £3,000" (Just 3000) (Calc.annualExemptAmount (Calc.TaxYear 2026))
+        assertEqual "Unlegislated future year is Nothing" Nothing (Calc.annualExemptAmount (Calc.TaxYear 2027)),
+      testCase "buildTaxYearSummary aggregates gains, losses, AEA, and taxable gain" $ do
+        let dGain =
+              Calc.MatchedDisposal
+                { Calc.mdDate = fromGregorian 2024 6 1,
+                  Calc.mdQty = 100,
+                  Calc.mdGrossProceeds = 10050,
+                  Calc.mdDisposalCosts = 50,
+                  Calc.mdMatches = [Calc.MatchPiece Calc.Section104 100 2000],
+                  Calc.mdPoolAfter = Calc.S104Pool 50 1000
+                }
+            dLoss =
+              Calc.MatchedDisposal
+                { Calc.mdDate = fromGregorian 2024 9 1,
+                  Calc.mdQty = 50,
+                  Calc.mdGrossProceeds = 500,
+                  Calc.mdDisposalCosts = 0,
+                  Calc.mdMatches = [Calc.MatchPiece Calc.Section104 50 1500],
+                  Calc.mdPoolAfter = Calc.emptyPool
+                }
+            summary = Calc.buildTaxYearSummary (Calc.TaxYear 2024) [dGain, dLoss] Calc.emptyPool
+        -- dGain: proceeds 10050 - allowable cost (2000 + 50) = +8000
+        -- dLoss: proceeds 500 - allowable cost 1500 = -1000
+        assertEqual "Disposal count" 2 (Calc.tysDisposalCount summary)
+        assertEqual "Gross proceeds" 10550 (Calc.tysGrossProceeds summary)
+        assertEqual "Allowable costs" 3550 (Calc.tysAllowableCosts summary)
+        assertEqual "Total gains" 8000 (Calc.tysTotalGains summary)
+        assertEqual "Total losses" 1000 (Calc.tysTotalLosses summary)
+        assertEqual "Net gain" 7000 (Calc.tysNetGain summary)
+        assertEqual "AEA for 2024/25" (Just 3000) (Calc.tysAnnualExemptAmount summary)
+        assertEqual "Taxable gain after £3,000 AEA" (Just 4000) (Calc.tysTaxableGainSingleCommodity summary)
+
+        -- Also check flooring at 0 when net gain < AEA or net loss
+        let summaryBelowAea = Calc.buildTaxYearSummary (Calc.TaxYear 2022) [dGain, dLoss] Calc.emptyPool
+        assertEqual "Net gain £7,000 vs £12,300 AEA -> £0 taxable" (Just 0) (Calc.tysTaxableGainSingleCommodity summaryBelowAea)
+        let summaryNetLoss = Calc.buildTaxYearSummary (Calc.TaxYear 2024) [dLoss] Calc.emptyPool
+        assertEqual "Net loss -£1,000 -> £0 taxable" (Just 0) (Calc.tysTaxableGainSingleCommodity summaryNetLoss)
+    ]
+
 withHomeDirectory :: FilePath -> IO () -> IO ()
 withHomeDirectory tmpDir action = do
   oldHome <- lookupEnv "HOME"
@@ -1260,5 +1324,6 @@ tests =
       testGallowayCgtCalcSplit,
       testQuantityFormatting,
       testQuantityModifiers,
+      testCalcCoreTypes,
       testHmrcFixtureOutput
     ]
