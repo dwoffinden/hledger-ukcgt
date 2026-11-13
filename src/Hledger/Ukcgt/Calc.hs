@@ -294,6 +294,80 @@ eventDate AcqEvent {..} = aeDate
 eventDate DispEvent {..} = deDate
 eventDate RestructEvent {..} = reDate
 
+isRestructEvent :: TimelineEvent -> Bool
+isRestructEvent RestructEvent {} = True
+isRestructEvent _ = False
+
+-- | Pool same-day acquisitions and same-day disposals and match them under TCGA 1992 s.105(1).
+-- Corporate restructuring events act as intra-day boundaries so pre- and post-split
+-- share quantities are never mixed without scaling.
+matchSameDay :: [TimelineEvent] -> [TimelineEvent]
+matchSameDay =
+  concatMap matchGroup . groupBy sameSession
+  where
+    sameSession a b =
+      not (isRestructEvent a)
+        && not (isRestructEvent b)
+        && eventDate a == eventDate b
+
+    matchGroup [] = []
+    matchGroup [r@RestructEvent {}] = [r]
+    matchGroup grp =
+      case (aggregateAcqs grp, aggregateDisps grp) of
+        (Nothing, Nothing) -> grp
+        (Just acq, Nothing) -> [acq]
+        (Nothing, Just disp) -> [disp]
+        (Just acq@AcqEvent {..}, Just disp@DispEvent {..}) ->
+          let matchedQty = min deUnmatchedQty aeRemQty
+           in if matchedQty <= 0
+                then [acq, disp]
+                else
+                  let (matchedCost, remAcqQty, remAcqCost)
+                        | matchedQty == aeRemQty = (aeRemCost, 0, 0)
+                        | otherwise =
+                            let c = aeRemCost * (matchedQty / aeRemQty)
+                             in (c, aeRemQty - matchedQty, aeRemCost - c)
+                      piece = MatchPiece SameDay matchedQty matchedCost
+                      disp' =
+                        disp
+                          { deUnmatchedQty = deUnmatchedQty - matchedQty,
+                            dePriorMatches = dePriorMatches ++ [piece]
+                          }
+                   in if remAcqQty > 0
+                        then
+                          [ acq {aeRemQty = remAcqQty, aeRemCost = remAcqCost},
+                            disp'
+                          ]
+                        else [disp']
+        (Just a, Just d) -> [a, d]
+
+    aggregateAcqs grp =
+      case [e | e@AcqEvent {} <- grp] of
+        [] -> Nothing
+        first@AcqEvent {} : rest ->
+          let allAcqs = first : rest
+           in Just
+                first
+                  { aeRemQty = sum [aeRemQty | AcqEvent {..} <- allAcqs],
+                    aeRemCost = sum [aeRemCost | AcqEvent {..} <- allAcqs]
+                  }
+        _ -> Nothing
+
+    aggregateDisps grp =
+      case [e | e@DispEvent {} <- grp] of
+        [] -> Nothing
+        first@DispEvent {} : rest ->
+          let allDisps = first : rest
+           in Just
+                first
+                  { deTotalQty = sum [deTotalQty | DispEvent {..} <- allDisps],
+                    deUnmatchedQty = sum [deUnmatchedQty | DispEvent {..} <- allDisps],
+                    deGrossProceeds = sum [deGrossProceeds | DispEvent {..} <- allDisps],
+                    deDisposalCosts = sum [deDisposalCosts | DispEvent {..} <- allDisps],
+                    dePriorMatches = concat [dePriorMatches | DispEvent {..} <- allDisps]
+                  }
+        _ -> Nothing
+
 -- | Convert 'CgtRow's into validated 'TimelineEvent's in stable chronological order.
 toTimelineEvents :: [CgtRow] -> Either CalcError [TimelineEvent]
 toTimelineEvents rows = sortOn eventDate <$> traverse toEvent rows
@@ -411,7 +485,7 @@ poolAtOrBefore cutoff history =
 -- | Calculate UK CGT across all tax years from a list of 'CgtRow's for a single commodity.
 calculateCgt :: [CgtRow] -> Either CalcError CgtReport
 calculateCgt rows = do
-  events <- toTimelineEvents rows
+  events <- matchSameDay <$> toTimelineEvents rows
   (poolHistory, disposals, finalPool) <- walkS104 events
   let grouped =
         groupBy

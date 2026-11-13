@@ -1454,6 +1454,103 @@ testCalcS104Pool =
           (Calc.calculateCgt rows)
     ]
 
+testCalcSameDay :: TestTree
+testCalcSameDay =
+  testGroup
+    "Same-day aggregation & matching (s.105)"
+    [ testCase "HMRC CRYPTO22252 (Martyn - same-day match with excess buy entering S104 pool)" $ do
+        report <- calcFixture "test/fixtures/hmrc-crypto22252.journal" "TOKENB"
+        assertEqual "Final S104 pool is (5100, 562.50)" (Calc.S104Pool 5100 (1125 / 2)) (Calc.crFinalPool report)
+        case Calc.crTaxYears report of
+          [tys] -> do
+            assertEqual "Tax year is 2021/22" (Calc.TaxYear 2021) (Calc.tysTaxYear tys)
+            assertEqual "Two same-day sells count as 1 disposal" 1 (Calc.tysDisposalCount tys)
+            assertEqual "Gross proceeds £1,400" 1400 (Calc.tysGrossProceeds tys)
+            assertEqual "Allowable costs £937.50" (1875 / 2) (Calc.tysAllowableCosts tys)
+            assertEqual "Net gain £462.50" (925 / 2) (Calc.tysNetGain tys)
+            assertEqual "Closing pool is (5100, 562.50)" (Calc.S104Pool 5100 (1125 / 2)) (Calc.tysClosingPool tys)
+            case Calc.tysDisposals tys of
+              [md] -> do
+                assertEqual
+                  "Matched wholly under SameDay"
+                  [Calc.MatchPiece Calc.SameDay 1500 (1875 / 2)]
+                  (Calc.mdMatches md)
+                assertEqual
+                  "Post-disposal pool includes excess 100 tokens (£62.50)"
+                  (Calc.S104Pool 5100 (1125 / 2))
+                  (Calc.mdPoolAfter md)
+              other -> assertFailure $ "Expected 1 disposal, got " ++ show (length other)
+          other -> assertFailure $ "Expected 1 tax year summary, got " ++ show (length other),
+      testCase "HMRC CRYPTO22254 (Daniel - same-day match overflowing into S104 pool)" $ do
+        report <- calcFixture "test/fixtures/hmrc-crypto22254.journal" "TOKEND"
+        assertEqual "Final S104 pool is (7500, 937.50)" (Calc.S104Pool 7500 (1875 / 2)) (Calc.crFinalPool report)
+        case Calc.crTaxYears report of
+          [tys] -> do
+            assertEqual "Tax year is 2020/21" (Calc.TaxYear 2020) (Calc.tysTaxYear tys)
+            assertEqual "Same-day sells count as 1 disposal" 1 (Calc.tysDisposalCount tys)
+            assertEqual "Gross proceeds £642" 642 (Calc.tysGrossProceeds tys)
+            assertEqual "Allowable costs £562.50" (1125 / 2) (Calc.tysAllowableCosts tys)
+            assertEqual "Total gains £79.50" (159 / 2) (Calc.tysTotalGains tys)
+            assertEqual "Total losses £0" 0 (Calc.tysTotalLosses tys)
+            assertEqual "Net gain £79.50" (159 / 2) (Calc.tysNetGain tys)
+            case Calc.tysDisposals tys of
+              [md] ->
+                assertEqual
+                  "Matched 6,500 SameDay (£500) + 500 Section104 (£62.50)"
+                  [ Calc.MatchPiece Calc.SameDay 6500 500,
+                    Calc.MatchPiece Calc.Section104 500 (125 / 2)
+                  ]
+                  (Calc.mdMatches md)
+              other -> assertFailure $ "Expected 1 disposal, got " ++ show (length other)
+          other -> assertFailure $ "Expected 1 tax year summary, got " ++ show (length other),
+      testCase "Same-day sell recorded before buy with empty S104 pool succeeds" $ do
+        let d = fromGregorian 2024 6 10
+            rows =
+              [ mkTradeRow d Lib.Sell "GOOG" 100 1200 10,
+                mkTradeRow d Lib.Buy "GOOG" 100 1000 5
+              ]
+        case Calc.calculateCgt rows of
+          Left err -> assertFailure (Calc.formatCalcError err)
+          Right report -> do
+            assertEqual "Final pool remains empty" Calc.emptyPool (Calc.crFinalPool report)
+            case Calc.crTaxYears report of
+              [tys] -> do
+                assertEqual "Allowable costs £1,015 (£1,005 buy + £10 sell fee)" 1015 (Calc.tysAllowableCosts tys)
+                assertEqual "Net gain £185" 185 (Calc.tysNetGain tys)
+              other -> assertFailure $ "Expected 1 tax year, got " ++ show (length other),
+      testCase "Same-day partial match apportions buy fees and stamp duty pro-rata" $ do
+        let d = fromGregorian 2024 6 10
+            buy1 = (mkTradeRow d Lib.Buy "BARC" 100 1000 10) {trTax = 5}
+            buy2 = (mkTradeRow d Lib.Buy "BARC" 100 1200 10) {trTax = 6}
+            sell = mkTradeRow d Lib.Sell "BARC" 150 1800 15
+        case Calc.calculateCgt [buy1, sell, buy2] of
+          Left err -> assertFailure (Calc.formatCalcError err)
+          Right report -> do
+            -- Total acquired: 200 shares for £2,231. 150/200 matched -> 6693/4; 50/200 left -> 2231/4.
+            assertEqual "Remaining 50 shares carry 1/4 of cost + fees + tax" (Calc.S104Pool 50 (2231 / 4)) (Calc.crFinalPool report)
+            case Calc.crTaxYears report of
+              [tys] -> do
+                assertEqual "Allowable cost is 6693/4 + 15 = 6753/4" (6753 / 4) (Calc.tysAllowableCosts tys)
+                assertEqual "Gain is 1800 - 6753/4 = 447/4" (447 / 4) (Calc.tysNetGain tys)
+              other -> assertFailure $ "Expected 1 tax year, got " ++ show (length other),
+      testCase "Intra-day stock split acts as a boundary between pre-split and post-split trades" $ do
+        let d = fromGregorian 2024 6 10
+            rows =
+              [ mkTradeRow d Lib.Buy "GSK" 100 1000 0,
+                RestructuringRow d "GSK" 100 200,
+                mkTradeRow d Lib.Sell "GSK" 50 400 0
+              ]
+        case Calc.calculateCgt rows of
+          Left err -> assertFailure (Calc.formatCalcError err)
+          Right report -> do
+            assertEqual "Final pool is (150, 750)" (Calc.S104Pool 150 750) (Calc.crFinalPool report)
+            case Calc.crTaxYears report of
+              [tys] -> do
+                assertEqual "Allowable cost £250" 250 (Calc.tysAllowableCosts tys)
+                assertEqual "Gain £150" 150 (Calc.tysNetGain tys)
+              other -> assertFailure $ "Expected 1 tax year, got " ++ show (length other)
+    ]
+
 withHomeDirectory :: FilePath -> IO () -> IO ()
 withHomeDirectory tmpDir action = do
   oldHome <- lookupEnv "HOME"
@@ -1492,5 +1589,6 @@ tests =
       testQuantityModifiers,
       testCalcCoreTypes,
       testCalcS104Pool,
+      testCalcSameDay,
       testHmrcFixtureOutput
     ]
