@@ -25,21 +25,27 @@ module Hledger.Ukcgt.Calc
     CalcError (..),
     formatCalcError,
 
+    -- * Calculation Engine
+    calculateCgt,
+
     -- * Precision Helpers
     quantityToRational,
+    roundToPence,
 
     -- * Rendering
     renderTextReport,
   )
 where
 
+import Data.Decimal (roundTo)
+import Data.List (foldl', groupBy, sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Time (Day, fromGregorian, toGregorian)
 import Hledger.Data.Types (Quantity)
-import Hledger.Ukcgt.Types (CgtRow)
+import Hledger.Ukcgt.Types (CgtRow (..), TradeType (..))
 import Text.Printf (printf)
 
 -- | UK tax year identified by the calendar year in which it begins.
@@ -258,14 +264,185 @@ formatCalcError NonPositiveTradeQuantity {..} =
     (T.unpack errCommodity)
     (fromRational errQty :: Double)
 
+-- | Internal timeline event with exact 'Rational' quantities and costs.
+data TimelineEvent
+  = AcqEvent
+      { aeDate :: Day,
+        aeCommodity :: Text,
+        aeRemQty :: Rational,
+        aeRemCost :: Rational
+      }
+  | DispEvent
+      { deDate :: Day,
+        deCommodity :: Text,
+        deTotalQty :: Rational,
+        deUnmatchedQty :: Rational,
+        deGrossProceeds :: Rational,
+        deDisposalCosts :: Rational,
+        dePriorMatches :: [MatchPiece]
+      }
+  | RestructEvent
+      { reDate :: Day,
+        reCommodity :: Text,
+        reOldQty :: Rational,
+        reNewQty :: Rational
+      }
+  deriving (Eq, Show)
+
+eventDate :: TimelineEvent -> Day
+eventDate AcqEvent {..} = aeDate
+eventDate DispEvent {..} = deDate
+eventDate RestructEvent {..} = reDate
+
+-- | Convert 'CgtRow's into validated 'TimelineEvent's in stable chronological order.
+toTimelineEvents :: [CgtRow] -> Either CalcError [TimelineEvent]
+toTimelineEvents rows = sortOn eventDate <$> traverse toEvent rows
+  where
+    toEvent TradeRow {..} =
+      let qty = quantityToRational trQty
+          gross = quantityToRational trGrossAmount
+          incidental = quantityToRational trExpenses + quantityToRational trTax
+       in if qty <= 0
+            then Left (NonPositiveTradeQuantity trDate trCommodity qty)
+            else case trType of
+              Buy ->
+                Right
+                  AcqEvent
+                    { aeDate = trDate,
+                      aeCommodity = trCommodity,
+                      aeRemQty = qty,
+                      aeRemCost = gross + incidental
+                    }
+              Sell ->
+                Right
+                  DispEvent
+                    { deDate = trDate,
+                      deCommodity = trCommodity,
+                      deTotalQty = qty,
+                      deUnmatchedQty = qty,
+                      deGrossProceeds = gross,
+                      deDisposalCosts = incidental,
+                      dePriorMatches = []
+                    }
+    toEvent RestructuringRow {..} =
+      Right
+        RestructEvent
+          { reDate = rrDate,
+            reCommodity = rrCommodity,
+            reOldQty = quantityToRational rrOldQty,
+            reNewQty = quantityToRational rrNewQty
+          }
+
+-- | Walk the timeline chronologically to apply Section 104 pooling and restructurings.
+walkS104 ::
+  [TimelineEvent] ->
+  Either CalcError ([(Day, S104Pool)], [MatchedDisposal], S104Pool)
+walkS104 events = do
+  (revHistory, revDisposals, finalPool) <- foldl' step (Right ([], [], emptyPool)) events
+  Right (reverse revHistory, reverse revDisposals, finalPool)
+  where
+    step acc ev = do
+      (history, disposals, pool@S104Pool {..}) <- acc
+      case ev of
+        AcqEvent {..}
+          | aeRemQty <= 0 -> Right (history, disposals, pool)
+          | otherwise ->
+              let pool' = S104Pool (poolQty + aeRemQty) (poolCost + aeRemCost)
+               in Right ((aeDate, pool') : history, disposals, pool')
+        RestructEvent {..}
+          | reOldQty <= 0 || reNewQty <= 0 || poolQty <= 0 ->
+              Left
+                InvalidRestructuring
+                  { errDate = reDate,
+                    errCommodity = reCommodity,
+                    errOldQty = reOldQty,
+                    errNewQty = reNewQty,
+                    errPoolQty = poolQty
+                  }
+          | otherwise ->
+              let factor = reNewQty / reOldQty
+                  pool' = S104Pool (poolQty * factor) poolCost
+               in Right ((reDate, pool') : history, disposals, pool')
+        DispEvent {..}
+          | deUnmatchedQty <= 0 ->
+              let md =
+                    MatchedDisposal
+                      { mdDate = deDate,
+                        mdQty = deTotalQty,
+                        mdGrossProceeds = deGrossProceeds,
+                        mdDisposalCosts = deDisposalCosts,
+                        mdMatches = dePriorMatches,
+                        mdPoolAfter = pool
+                      }
+               in Right ((deDate, pool) : history, md : disposals, pool)
+          | deUnmatchedQty > poolQty ->
+              Left
+                InsufficientShares
+                  { errDate = deDate,
+                    errCommodity = deCommodity,
+                    errUnmatchedQty = deUnmatchedQty,
+                    errPoolAvailable = poolQty
+                  }
+          | otherwise ->
+              let (allocatedCost, pool')
+                    | deUnmatchedQty == poolQty = (poolCost, emptyPool)
+                    | otherwise =
+                        let c = poolCost * (deUnmatchedQty / poolQty)
+                         in (c, S104Pool (poolQty - deUnmatchedQty) (poolCost - c))
+                  s104Piece = MatchPiece Section104 deUnmatchedQty allocatedCost
+                  md =
+                    MatchedDisposal
+                      { mdDate = deDate,
+                        mdQty = deTotalQty,
+                        mdGrossProceeds = deGrossProceeds,
+                        mdDisposalCosts = deDisposalCosts,
+                        mdMatches = dePriorMatches ++ [s104Piece],
+                        mdPoolAfter = pool'
+                      }
+               in Right ((deDate, pool') : history, md : disposals, pool')
+
+-- | Look up the Section 104 pool state as of the end of the given date.
+poolAtOrBefore :: Day -> [(Day, S104Pool)] -> S104Pool
+poolAtOrBefore cutoff history =
+  case [p | (d, p) <- history, d <= cutoff] of
+    [] -> emptyPool
+    ps -> last ps
+
+-- | Calculate UK CGT across all tax years from a list of 'CgtRow's for a single commodity.
+calculateCgt :: [CgtRow] -> Either CalcError CgtReport
+calculateCgt rows = do
+  events <- toTimelineEvents rows
+  (poolHistory, disposals, finalPool) <- walkS104 events
+  let grouped =
+        groupBy
+          (\a b -> taxYearOf (mdDate a) == taxYearOf (mdDate b))
+          disposals
+      summaries =
+        [ buildTaxYearSummary ty ds (poolAtOrBefore (taxYearEnd ty) poolHistory)
+        | ds@(d : _) <- grouped,
+          let ty = taxYearOf (mdDate d)
+        ]
+  Right
+    CgtReport
+      { crTaxYears = summaries,
+        crFinalPool = finalPool
+      }
+
 -- | Convert a hledger 'Quantity' ('Data.Decimal.Decimal') losslessly to an exact 'Rational'.
 quantityToRational :: Quantity -> Rational
 quantityToRational = toRational
 
+-- | Round an exact 'Rational' currency amount to 2 decimal places (half-to-even).
+roundToPence :: Rational -> Quantity
+roundToPence = roundTo 2 . fromRational
+
 -- | Render a plain-text UK CGT report for a single commodity from chronological 'CgtRow's.
 renderTextReport :: Text -> Text -> [CgtRow] -> Either String [Text]
 renderTextReport commodity _targetCurrency rows =
-  Right
-    [ "UK Capital Gains Tax Report (" <> commodity <> ")",
-      "Transactions processed: " <> T.pack (show (length rows))
-    ]
+  case calculateCgt rows of
+    Left err -> Left (formatCalcError err)
+    Right CgtReport {..} ->
+      Right
+        [ "UK Capital Gains Tax Report (" <> commodity <> ")",
+          "Tax years with disposals: " <> T.pack (show (length crTaxYears))
+        ]

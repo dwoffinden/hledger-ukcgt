@@ -1288,6 +1288,172 @@ testCalcCoreTypes =
         assertEqual "Net loss -£1,000 -> £0 taxable" (Just 0) (Calc.tysTaxableGainSingleCommodity summaryNetLoss)
     ]
 
+calcFixture :: FilePath -> Text -> IO Calc.CgtReport
+calcFixture path comm = do
+  let opts = defaultOptions {Lib.commodity = comm}
+  rowsRes <- Lib.readJournalRows path opts
+  rows <- either assertFailure return rowsRes
+  either (assertFailure . Calc.formatCalcError) return (Calc.calculateCgt rows)
+
+mkTradeRow :: Day -> Lib.TradeType -> Text -> Quantity -> Quantity -> Quantity -> CgtRow
+mkTradeRow d ty comm qty gross fees =
+  TradeRow
+    { trDate = d,
+      trType = ty,
+      trCommodity = comm,
+      trQty = qty,
+      trPrice = if qty /= 0 then gross / qty else 0,
+      trGrossAmount = gross,
+      trExpenses = fees,
+      trTax = 0,
+      trBalance = 0,
+      trNotes = ""
+    }
+
+testCalcS104Pool :: TestTree
+testCalcS104Pool =
+  testGroup
+    "Section 104 pooling & corporate restructurings"
+    [ testCase "HMRC CG51590 Example 2 (Mr Browne - rights issue)" $ do
+        report <- calcFixture "test/fixtures/hmrc-cg51590-example2.journal" "BROWNE"
+        case Calc.crTaxYears report of
+          [tys] -> do
+            assertEqual "Tax year is 2022/23" (Calc.TaxYear 2022) (Calc.tysTaxYear tys)
+            assertEqual "Allowable costs £1,925" 1925 (Calc.tysAllowableCosts tys)
+            assertEqual "Net gain £1,075" 1075 (Calc.tysNetGain tys)
+            assertEqual "Closing pool (16500, 4235)" (Calc.S104Pool 16500 4235) (Calc.tysClosingPool tys)
+          other -> assertFailure $ "Expected 1 tax year summary, got " ++ show (length other),
+      testCase "HMRC CG51590 Example 3 (Mrs Mountain - exact repeating-decimal S104)" $ do
+        report <- calcFixture "test/fixtures/hmrc-cg51590-example3.journal" "MOUNTAIN"
+        case Calc.crTaxYears report of
+          [tys] -> do
+            assertEqual "Exact allowable cost 2755500/43" (2755500 / 43) (Calc.tysAllowableCosts tys)
+            assertEqual "Penny-rounded allowable cost £64,081.40" 64081.40 (Calc.roundToPence (Calc.tysAllowableCosts tys))
+            assertEqual "Exact gain 2175525/43" (2175525 / 43) (Calc.tysNetGain tys)
+            assertEqual "Penny-rounded gain £50,593.60" 50593.60 (Calc.roundToPence (Calc.tysNetGain tys))
+            assertEqual "Remaining pool qty 5000" 5000 (Calc.poolQty (Calc.crFinalPool report))
+          other -> assertFailure $ "Expected 1 tax year summary, got " ++ show (length other),
+      testCase "HMRC CG51590 Example 4 (The Peninsula Trust - two rights issues)" $ do
+        report <- calcFixture "test/fixtures/hmrc-cg51590-example4.journal" "PENINSULA"
+        case Calc.crTaxYears report of
+          [tys] -> do
+            assertEqual "Exact allowable cost 44800/3" (44800 / 3) (Calc.tysAllowableCosts tys)
+            assertEqual "Penny-rounded allowable cost £14,933.33" 14933.33 (Calc.roundToPence (Calc.tysAllowableCosts tys))
+            assertEqual "Exact gain 72200/3" (72200 / 3) (Calc.tysNetGain tys)
+            assertEqual "Penny-rounded gain £24,066.67" 24066.67 (Calc.roundToPence (Calc.tysNetGain tys))
+            assertEqual "Closing pool (25000, 56000/3)" (Calc.S104Pool 25000 (56000 / 3)) (Calc.crFinalPool report)
+          other -> assertFailure $ "Expected 1 tax year summary, got " ++ show (length other),
+      testCase "HMRC HS284 Example 3 (Ms Pierson / Lobster plc - dealing fees across two tax years)" $ do
+        report <- calcFixture "test/fixtures/hmrc-hs284-example3.journal" "LOBSTER"
+        case Calc.crTaxYears report of
+          [tys1, tys2] -> do
+            assertEqual "Year 1 is 2021/22" (Calc.TaxYear 2021) (Calc.tysTaxYear tys1)
+            assertEqual "Year 1 allowable cost £3,030.67" 3030.67 (Calc.roundToPence (Calc.tysAllowableCosts tys1))
+            assertEqual "Year 1 gain £329.33" 329.33 (Calc.roundToPence (Calc.tysNetGain tys1))
+            assertEqual "Year 1 closing pool (800, 10048/3)" (Calc.S104Pool 800 (10048 / 3)) (Calc.tysClosingPool tys1)
+
+            assertEqual "Year 2 is 2022/23" (Calc.TaxYear 2022) (Calc.tysTaxYear tys2)
+            assertEqual "Year 2 allowable cost £1,779.67" 1779.67 (Calc.roundToPence (Calc.tysAllowableCosts tys2))
+            assertEqual "Year 2 gain £300.33" 300.33 (Calc.roundToPence (Calc.tysNetGain tys2))
+            assertEqual "Year 2 closing pool (400, 5024/3)" (Calc.S104Pool 400 (5024 / 3)) (Calc.tysClosingPool tys2)
+          other -> assertFailure $ "Expected 2 tax year summaries, got " ++ show (length other),
+      testCase "HMRC CRYPTO22251 (Victoria - basic S104 disposal exceeding AEA)" $ do
+        report <- calcFixture "test/fixtures/hmrc-crypto22251.journal" "TOKENA"
+        case Calc.crTaxYears report of
+          [tys] -> do
+            assertEqual "Allowable costs £42,000" 42000 (Calc.tysAllowableCosts tys)
+            assertEqual "Net gain £258,000" 258000 (Calc.tysNetGain tys)
+            assertEqual "Taxable gain after £12,300 AEA is £245,700" (Just 245700) (Calc.tysTaxableGainSingleCommodity tys)
+            assertEqual "Final pool (100, 84000)" (Calc.S104Pool 100 84000) (Calc.crFinalPool report)
+          other -> assertFailure $ "Expected 1 tax year summary, got " ++ show (length other),
+      testCase "HMRC CRYPTO22280 (Terri - fees satisfied in tokens)" $ do
+        report <- calcFixture "test/fixtures/hmrc-crypto22280.journal" "TOKEN"
+        case Calc.crTaxYears report of
+          [tys] -> do
+            assertEqual "Gross proceeds £5,005" 5005 (Calc.tysGrossProceeds tys)
+            assertEqual "Allowable costs £2,007" 2007 (Calc.tysAllowableCosts tys)
+            assertEqual "Net gain £2,998" 2998 (Calc.tysNetGain tys)
+            assertEqual "Final pool (8999, 17998)" (Calc.S104Pool 8999 17998) (Calc.crFinalPool report)
+          other -> assertFailure $ "Expected 1 tax year summary, got " ++ show (length other),
+      testCase "2-for-1 stock split scales S104 pool quantity while preserving pool cost" $ do
+        let rows =
+              [ mkTradeRow (fromGregorian 2023 1 10) Lib.Buy "GSK" 100 1000 0,
+                RestructuringRow (fromGregorian 2023 3 1) "GSK" 100 200,
+                mkTradeRow (fromGregorian 2023 6 1) Lib.Sell "GSK" 50 400 0
+              ]
+        case Calc.calculateCgt rows of
+          Left err -> assertFailure (Calc.formatCalcError err)
+          Right report -> do
+            assertEqual "Final pool is (150, 750)" (Calc.S104Pool 150 750) (Calc.crFinalPool report)
+            case Calc.crTaxYears report of
+              [tys] -> do
+                assertEqual "Allowable cost £250" 250 (Calc.tysAllowableCosts tys)
+                assertEqual "Gain £150" 150 (Calc.tysNetGain tys)
+              other -> assertFailure $ "Expected 1 tax year, got " ++ show (length other),
+      testCase "1-for-10 consolidation reduces S104 pool quantity while preserving pool cost" $ do
+        let rows =
+              [ mkTradeRow (fromGregorian 2023 1 10) Lib.Buy "TSCO" 100 1000 0,
+                RestructuringRow (fromGregorian 2023 3 1) "TSCO" 100 10,
+                mkTradeRow (fromGregorian 2023 6 1) Lib.Sell "TSCO" 4 500 0
+              ]
+        case Calc.calculateCgt rows of
+          Left err -> assertFailure (Calc.formatCalcError err)
+          Right report -> do
+            assertEqual "Final pool is (6, 600)" (Calc.S104Pool 6 600) (Calc.crFinalPool report)
+            case Calc.crTaxYears report of
+              [tys] -> do
+                assertEqual "Allowable cost £400" 400 (Calc.tysAllowableCosts tys)
+                assertEqual "Gain £100" 100 (Calc.tysNetGain tys)
+              other -> assertFailure $ "Expected 1 tax year, got " ++ show (length other),
+      testCase "Full S104 pool depletion resets cleanly before starting a fresh pool" $ do
+        let rows =
+              [ mkTradeRow (fromGregorian 2023 5 1) Lib.Buy "GOOG" 100 1000 0,
+                mkTradeRow (fromGregorian 2023 9 1) Lib.Sell "GOOG" 100 1500 0,
+                mkTradeRow (fromGregorian 2024 6 1) Lib.Buy "GOOG" 50 2000 0,
+                mkTradeRow (fromGregorian 2024 9 1) Lib.Sell "GOOG" 25 1200 0
+              ]
+        case Calc.calculateCgt rows of
+          Left err -> assertFailure (Calc.formatCalcError err)
+          Right report -> do
+            assertEqual "Final pool is (25, 1000)" (Calc.S104Pool 25 1000) (Calc.crFinalPool report)
+            case Calc.crTaxYears report of
+              [tys1, tys2] -> do
+                assertEqual "Year 1 closing pool is empty" Calc.emptyPool (Calc.tysClosingPool tys1)
+                assertEqual "Year 1 gain £500" 500 (Calc.tysNetGain tys1)
+                assertEqual "Year 2 gain £200" 200 (Calc.tysNetGain tys2)
+              other -> assertFailure $ "Expected 2 tax years, got " ++ show (length other),
+      testCase "Selling more shares than held returns InsufficientShares error" $ do
+        let rows =
+              [ mkTradeRow (fromGregorian 2023 5 1) Lib.Buy "GOOG" 50 500 0,
+                mkTradeRow (fromGregorian 2023 6 1) Lib.Sell "GOOG" 60 720 0
+              ]
+        assertEqual
+          "Returns InsufficientShares"
+          ( Left
+              Calc.InsufficientShares
+                { Calc.errDate = fromGregorian 2023 6 1,
+                  Calc.errCommodity = "GOOG",
+                  Calc.errUnmatchedQty = 60,
+                  Calc.errPoolAvailable = 50
+                }
+          )
+          (Calc.calculateCgt rows),
+      testCase "Restructuring on an empty S104 pool returns InvalidRestructuring error" $ do
+        let rows = [RestructuringRow (fromGregorian 2023 3 1) "GOOG" 100 200]
+        assertEqual
+          "Returns InvalidRestructuring"
+          ( Left
+              Calc.InvalidRestructuring
+                { Calc.errDate = fromGregorian 2023 3 1,
+                  Calc.errCommodity = "GOOG",
+                  Calc.errOldQty = 100,
+                  Calc.errNewQty = 200,
+                  Calc.errPoolQty = 0
+                }
+          )
+          (Calc.calculateCgt rows)
+    ]
+
 withHomeDirectory :: FilePath -> IO () -> IO ()
 withHomeDirectory tmpDir action = do
   oldHome <- lookupEnv "HOME"
@@ -1325,5 +1491,6 @@ tests =
       testQuantityFormatting,
       testQuantityModifiers,
       testCalcCoreTypes,
+      testCalcS104Pool,
       testHmrcFixtureOutput
     ]

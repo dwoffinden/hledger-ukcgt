@@ -4,6 +4,8 @@
 module Hledger.Ukcgt
   ( main,
     runApp,
+    extractJournalRows,
+    readJournalRows,
     processTxn,
     CgtRow (..),
     TradeType (..),
@@ -31,6 +33,7 @@ import Hledger.Data.Types
   ( Amount,
     AmountCost (..),
     CommoditySymbol,
+    Journal,
     MarketPrice,
     MixedAmount,
     Posting,
@@ -354,14 +357,8 @@ runApp outputFn opts@Options {..} = do
             then return defaultPath
             else die "Could not find a journal file. Please specify one with -f, set LEDGER_FILE, or create ~/.hledger.journal."
 
-  -- Load Journal
-  jRes <- runExceptT $ readJournalFile definputopts journalPath
-  journal <- either (die . show) return jRes
-  -- Build Price Oracle (Process P directives)
-  let oracle = journalPriceOracle True journal
-      relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns journal
-      (_, rows) = foldl (processTxn oracle opts) (0, []) relevantTxns
-      chronologicalRows = reverse rows
+  -- Load Journal & Extract Rows
+  chronologicalRows <- readJournalRows journalPath opts >>= either die return
   -- Output
   outputRows <- case outputFormat of
     OutputText -> either die return (renderTextReport commodity targetCurrency chronologicalRows)
@@ -371,6 +368,20 @@ runApp outputFn opts@Options {..} = do
           : concatMap (rowToLine outputFormat) chronologicalRows
     _ -> return $ concatMap (rowToLine outputFormat) chronologicalRows
   mapM_ outputFn outputRows
+
+-- | Extract chronological 'CgtRow's from a parsed hledger 'Journal'.
+extractJournalRows :: Options -> Journal -> [CgtRow]
+extractJournalRows opts journal =
+  let oracle = journalPriceOracle True journal
+      relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns journal
+      (_, rows) = foldl (processTxn oracle opts) (0, []) relevantTxns
+   in reverse rows
+
+-- | Read a journal file from disk and extract chronological 'CgtRow's.
+readJournalRows :: FilePath -> Options -> IO (Either String [CgtRow])
+readJournalRows journalPath opts = do
+  jRes <- runExceptT $ readJournalFile definputopts journalPath
+  return $ fmap (extractJournalRows opts) jRes
 
 amountHasCommodity :: CommoditySymbol -> Amount -> Bool
 amountHasCommodity comm amt = acommodity amt == comm
