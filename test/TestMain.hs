@@ -91,7 +91,7 @@ defaultOptions =
       Lib.accountRegex = defaultAccountRegex,
       Lib.feesAcctRegex = feesAcctRegex,
       Lib.stampDutyAcctRegex = stampDutyAcctRegex,
-      Lib.outputFormat = Lib.OutputWebCgtCalculator,
+      Lib.outputFormat = Lib.OutputText,
       Lib.hledgerDebug = Nothing
     }
 
@@ -165,12 +165,11 @@ testTextOutputScaffold :: TestTree
 testTextOutputScaffold =
   testGroup
     "Plain-text report rendering (-o text)"
-    [ testCase "Runs OutputText (-o text) via runApp with summary before disposals" $ do
+    [ testCase "Runs default OutputText via runApp with summary before disposals" $ do
         let opts =
               defaultOptions
                 { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example1.journal",
-                  Lib.commodity = "ACME",
-                  Lib.outputFormat = Lib.OutputText
+                  Lib.commodity = "ACME"
                 }
         (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
         outputLines <- readIORef outputRef
@@ -528,7 +527,8 @@ testLedgerFileEnvVar = testCase "Finds journal file from LEDGER_FILE env var and
     let opts =
           defaultOptions
             { Lib.journalFile = Nothing,
-              Lib.commodity = "GOOG"
+              Lib.commodity = "GOOG",
+              Lib.outputFormat = Lib.OutputWebCgtCalculator
             }
     (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
     output <- readIORef outputRef
@@ -558,7 +558,8 @@ testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal an
       let opts =
             defaultOptions
               { Lib.journalFile = Nothing,
-                Lib.commodity = "MSFT"
+                Lib.commodity = "MSFT",
+                Lib.outputFormat = Lib.OutputWebCgtCalculator
               }
 
       (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts

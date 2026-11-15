@@ -9,18 +9,19 @@ Calculate Capital Gains Tax due from a hledger journal according to UK rules.
 
 See https://gov.uk/capital-gains-tax.
 
-This tool can perform native single-commodity UK CGT calculations directly
-(`-o text`, covering same-day matching, 30-day "Bed & Breakfast" matching,
-Section 104 pooling, stock splits/consolidations, and per-tax-year Annual Exempt
-Amounts), or output trade data compatible with external calculators:
+This tool performs native single-commodity UK CGT calculations directly (the
+default `text` output, covering same-day matching, 30-day "Bed & Breakfast"
+matching, Section 104 pooling, stock splits/consolidations, and per-tax-year
+Annual Exempt Amounts), or outputs trade data compatible with external
+calculators:
 
-- Native plain-text UK CGT report (`hledger-ukcgt -o text ...`)
-- [cgtcalculator.com](https://cgtcalculator.com) (default)
+- Native plain-text UK CGT report (`hledger-ukcgt -c SYMBOL ...`, default)
 - [cgt-calc](https://github.com/cgt-calc/capital-gains-calculator)
   (`hledger-ukcgt -o cgt-calc ... | cgt-calc --raw-file -`)
 - [cgtcalc](https://github.com/mattjgalloway/cgtcalc) (`hledger-ukcgt -o cgtcalc ... | cgtcalc -`) and
   [LateGenXer/finance](https://github.com/LateGenXer/finance) (`cgtcalc.py` /
   [lategenxer.streamlit.app/CGT_Calculator](https://lategenxer.streamlit.app/CGT_Calculator))
+- [cgtcalculator.com](https://cgtcalculator.com) (`hledger-ukcgt -o cgtcalculator.com ...`)
 
 TODO:
 
@@ -78,7 +79,7 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
     and [lategenxer.streamlit.app/CGT_Calculator](https://lategenxer.streamlit.app/CGT_Calculator)).
   - `debug`: Dumps the internal representation of the transaction rows,
     including running balance.
-  - Default: `cgtcalculator.com`
+  - Default: `text`
 
 ### Debugging
 

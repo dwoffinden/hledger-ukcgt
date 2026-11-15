@@ -198,8 +198,8 @@ opts =
       outputFormatReader
       ( long "output"
           <> short 'o'
-          <> help "Output format: text, cgtcalculator.com, cgt-calc, cgtcalc, debug (default: cgtcalculator.com)"
-          <> value OutputWebCgtCalculator
+          <> help "Output format: text, cgtcalculator.com, cgt-calc, cgtcalc, debug (default: text)"
+          <> value OutputText
       )
     <*> ( flag Nothing (Just 1) (long "debug" <> internal)
             <|> optional
