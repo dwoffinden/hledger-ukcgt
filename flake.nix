@@ -49,79 +49,87 @@
         default = (pkgsFor system).haskellPackages.callCabal2nix packageName ./. { };
       });
 
-      checks = forEachSystem (system: {
-        pre-commit-check = git-hooks.lib.${system}.run {
-          src = ./.;
-          hooks = {
-            cabal-gild.enable = true;
-            hlint.enable = true;
-            mdformat.enable = true;
-            nixfmt.enable = true;
-            ormolu.enable = true;
-            flint = {
-              enable = true;
-              name = "flint";
-              entry = "${flint.packages.${system}.default}/bin/flint";
-              files = "flake\\.(nix|lock)$";
-              pass_filenames = false;
-            };
-            yamlfmt = {
-              enable = true;
-              settings.lint-only = false;
+      checks = forEachSystem (
+        system:
+        let
+          pkgs = pkgsFor system;
+        in
+        {
+          pre-commit-check = git-hooks.lib.${system}.run {
+            src = ./.;
+            hooks = {
+              cabal-gild.enable = true;
+              hlint.enable = true;
+              mdformat.enable = true;
+              mypy = {
+                enable = true;
+                settings = {
+                  binPath = "${pkgs.mypy}/bin/mypy --strict --show-traceback --no-incremental --no-sqlite-cache";
+                };
+              };
+              nixfmt.enable = true;
+              ormolu.enable = true;
+              ruff.enable = true;
+              ruff-format.enable = true;
+              flint = {
+                enable = true;
+                name = "flint";
+                entry = "${flint.packages.${system}.default}/bin/flint";
+                files = "flake\\.(nix|lock)$";
+                pass_filenames = false;
+              };
+              yamlfmt = {
+                enable = true;
+                settings.lint-only = false;
+              };
             };
           };
-        };
 
-        # End-to-end integration tests: HMRC worked examples
-        # Pipes hledger-ukcgt output through cgtcalc and cgt-calc,
-        # verifying both produce the HMRC-expected CGT gains.
-        integration-hmrc =
-          let
-            pkgs = pkgsFor system;
-          in
-          pkgs.runCommand "integration-hmrc"
-            {
-              nativeBuildInputs = [
-                self.packages.${system}.default
-                pkgs.cgtcalc
-                pkgs.cgt-calc
-              ];
-              LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
-              LANG = "en_US.UTF-8";
-            }
-            ''
-              bash ${./test/integration/run-all.sh} \
-                ${./test/fixtures} \
-                hledger-ukcgt
-              touch $out
-            '';
+          # End-to-end integration tests: HMRC worked examples
+          # Pipes hledger-ukcgt output through cgtcalc and cgt-calc,
+          # verifying both produce the HMRC-expected CGT gains.
+          integration-hmrc =
+            pkgs.runCommand "integration-hmrc"
+              {
+                nativeBuildInputs = [
+                  self.packages.${system}.default
+                  pkgs.cgtcalc
+                  pkgs.cgt-calc
+                ];
+                LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
+                LANG = "en_US.UTF-8";
+              }
+              ''
+                bash ${./test/integration/run-all.sh} \
+                  ${./test/fixtures} \
+                  hledger-ukcgt
+                touch $out
+              '';
 
-        # End-to-end integration test: Morgan Stanley (MSSB) CSVs + rules
-        # Converts CSV exports via hledger print, checks balance assertions,
-        # and verifies hledger-ukcgt output through cgtcalc and cgt-calc.
-        integration-mssb =
-          let
-            pkgs = pkgsFor system;
-          in
-          pkgs.runCommand "integration-mssb"
-            {
-              nativeBuildInputs = [
-                self.packages.${system}.default
-                pkgs.hledger
-                pkgs.python3
-                pkgs.cgtcalc
-                pkgs.cgt-calc
-              ];
-              LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
-              LANG = "en_US.UTF-8";
-            }
-            ''
-              bash ${./test/integration/run-mssb.sh} \
-                ${./examples/mssb} \
-                hledger-ukcgt
-              touch $out
-            '';
-      });
+          # End-to-end integration test: Morgan Stanley (MSSB) CSVs + rules
+          # Converts CSV exports via hledger print, checks balance assertions,
+          # and verifies hledger-ukcgt output through cgtcalc and cgt-calc.
+          integration-mssb =
+            pkgs.runCommand "integration-mssb"
+              {
+                nativeBuildInputs = [
+                  self.packages.${system}.default
+                  pkgs.hledger
+                  pkgs.python3
+                  pkgs.cgtcalc
+                  pkgs.cgt-calc
+                ];
+                LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
+                LANG = "en_US.UTF-8";
+              }
+              ''
+                bash ${./test/integration/run-mssb.sh} \
+                  ${./examples/mssb} \
+                  hledger-ukcgt
+                touch $out
+              '';
+        }
+      );
 
       formatter = forEachSystem (
         system:

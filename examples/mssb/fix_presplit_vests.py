@@ -34,8 +34,7 @@ def unsplit_quantity(raw: str, field_name: str, order_num: str) -> str:
     quantized = restored.quantize(Decimal("0.001"))
     if restored != quantized:
         raise ValueError(
-            f"{order_num}: {field_name}={raw!r} divided by 20 ({restored}) "
-            "exceeds 3 decimal places"
+            f"{order_num}: {field_name}={raw!r} divided by 20 ({restored}) exceeds 3 decimal places"
         )
     return f"{quantized:.3f}"
 
