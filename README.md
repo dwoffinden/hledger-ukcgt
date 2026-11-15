@@ -213,11 +213,17 @@ P 1971-02-15 GBX £0.01
 
 ### Broker Guides
 
-- **Morgan Stanley at Work / StockPlan Connect (`MSSB`, `GOOG` / UK Googlers)**:
-  See [`examples/mssb/`](examples/mssb/README.md) for ready-to-use `hledger` CSV
-  import rules, synthetic example exports, an idempotent pre-split vest fixer,
-  ECB FX price scripts, and notes on Alphabet's July 2022 `20:1` stock split, US
-  dividend withholding, and monthly 30-day "Bed & Breakfast" matching.
+- **UK Googlers using Morgan Stanley**:
+  - See [`examples/mssb/`](examples/mssb/README.md) for ready-to-use `hledger`
+    CSV import rules, notes on Alphabet's July 2022 `20:1` stock split, US
+    dividend withholding and monthly 30-day "Bed & Breakfast" matching, and an
+    idempotent pre-split vest fixer
+    ([`fix_presplit_vests.py`](examples/mssb/fix_presplit_vests.py)).
+  - Also contains synthetic example exports and an
+    [end-to-end integration test](test/integration/run-mssb.sh).
+  - Contains standalone scripts to fetch daily FX rates from the ECB
+    ([`fx.py`](examples/mssb/fx.py)) and stock prices from Tiingo
+    ([`tiingo.py`](examples/mssb/tiingo.py)), usable with any broker.
 
 ## Development
 
