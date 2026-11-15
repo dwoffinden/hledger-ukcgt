@@ -44,6 +44,9 @@ This directory contains a complete, self-contained synthetic example and `hledge
 1. Run `hledger-ukcgt` on the combined journal:
 
    ```shell
+   # Native UK CGT report:
+   hledger-ukcgt -f examples/mssb/mssb.journal -c GOOG -o text
+
    # Pipe into cgt-calc:
    hledger-ukcgt -f examples/mssb/mssb.journal -c GOOG -o cgt-calc | cgt-calc --raw-file - --no-report --year 2024
 

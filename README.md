@@ -9,8 +9,12 @@ Calculate Capital Gains Tax due from a hledger journal according to UK rules.
 
 See https://gov.uk/capital-gains-tax.
 
-This tool outputs data compatible with:
+This tool can perform native single-commodity UK CGT calculations directly
+(`-o text`, covering same-day matching, 30-day "Bed & Breakfast" matching,
+Section 104 pooling, stock splits/consolidations, and per-tax-year Annual Exempt
+Amounts), or output trade data compatible with external calculators:
 
+- Native plain-text UK CGT report (`hledger-ukcgt -o text ...`)
 - [cgtcalculator.com](https://cgtcalculator.com) (default)
 - [cgt-calc](https://github.com/cgt-calc/capital-gains-calculator)
   (`hledger-ukcgt -o cgt-calc ... | cgt-calc --raw-file -`)
@@ -18,11 +22,6 @@ This tool outputs data compatible with:
 
 TODO:
 
-- perform the actual calculations, including:
-  - S104 holding
-  - "Bed & Breakfast" matching
-  - same-day matching
-  - allowances per tax year
 - multi-commodity output
 - corporate spinoffs (e.g. GE spinning off GEV and GEHC)
 - equalisation payments and notional distributions for accumulating funds. n.b.
@@ -55,7 +54,12 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
   - A regular expression to identify stamp duty (tax) accounts.
   - Default: `^expenses:taxes`
 - `-o, --output FORMAT`
-  - Output format. Options: `cgtcalculator.com`, `cgt-calc`, `cgtcalc`, `debug`.
+  - Output format. Options: `text`, `cgtcalculator.com`, `cgt-calc`, `cgtcalc`,
+    `debug`.
+  - `text`: Native single-commodity UK CGT plain-text report showing per-tax-year
+    summary totals (proceeds, allowable costs, gains/losses, Annual Exempt
+    Amount, and closing Section 104 pool) followed by a disposal-by-disposal
+    matching breakdown.
   - `cgtcalculator.com`: Tab-separated output (compatible with
     https://cgtcalculator.com). **No header.**
   - `cgt-calc`: CSV output for `cgt-calc --raw-file <file>` RAW mode. **Includes

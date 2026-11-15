@@ -162,16 +162,96 @@ testExactGrossAmountRepeatingDecimal = testCase "Preserves exact trGrossAmount f
     _ -> assertFailure $ "Expected one TradeRow, got " ++ show (length rows)
 
 testTextOutputScaffold :: TestTree
-testTextOutputScaffold = testCase "Runs OutputText (-o text) via runApp" $ do
-  let opts =
-        defaultOptions
-          { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example1.journal",
-            Lib.commodity = "ACME",
-            Lib.outputFormat = Lib.OutputText
-          }
-  (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
-  output <- readIORef outputRef
-  assertBool "Output mentions commodity" (any (T.isInfixOf "ACME") output)
+testTextOutputScaffold =
+  testGroup
+    "Plain-text report rendering (-o text)"
+    [ testCase "Runs OutputText (-o text) via runApp with summary before disposals" $ do
+        let opts =
+              defaultOptions
+                { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example1.journal",
+                  Lib.commodity = "ACME",
+                  Lib.outputFormat = Lib.OutputText
+                }
+        (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
+        outputLines <- readIORef outputRef
+        let fullText = T.unlines outputLines
+        assertBool "Header mentions commodity" (T.isInfixOf "UK Capital Gains Tax Report: ACME" fullText)
+        assertBool "Contains 2021/22 header" (T.isInfixOf "=== Tax Year 2021/22 (2021-04-06 to 2022-04-05) ===" fullText)
+        assertBool "Contains B&B piece" (T.isInfixOf "30-day B&B (2022-04-07): 2000 ACME (cost £6,790.00)" fullText)
+        assertBool "Contains AEA £12,300" (T.isInfixOf "Annual Exempt Amount: £12,300.00" fullText)
+        assertBool "Contains single-commodity footnote" (T.isInfixOf "(* assuming no other chargeable disposals or losses)" fullText)
+        assertBool "Contains final S104 pool" (T.isInfixOf "Final Section 104 pool: 300 ACME (cost £444.00)" fullText)
+        -- Summary appears before Disposals
+        let (beforeSummary, _) = T.breakOn "Summary:" fullText
+            (beforeDisposals, _) = T.breakOn "Disposals:\n  1." fullText
+        assertBool "Summary precedes Disposals breakdown" (T.length beforeSummary < T.length beforeDisposals),
+      testCase "formatMoney and formatShareQty handle edge cases cleanly" $ do
+        assertEqual "Thousands commas" "£258,000.00" (Calc.formatMoney "£" 258000)
+        assertEqual "Negative sterling" "-£1,416.67" (Calc.formatMoney "£" (negate (4250 / 3)))
+        assertEqual "Tiny negative rounds to £0.00 without minus sign" "£0.00" (Calc.formatMoney "£" (negate (1 / 10000)))
+        assertEqual "Alphabetic currency code adds space" "-GBP 19.64" (Calc.formatMoney "GBP" (negate (1964 / 100)))
+        assertEqual "Integer share qty" "14" (Calc.formatShareQty 14)
+        assertEqual "Trailing zero integer share qty" "10" (Calc.formatShareQty 10)
+        assertEqual "Fractional share qty" "2.5" (Calc.formatShareQty (5 / 2))
+        assertEqual "8-dp satoshi share qty" "0.00000001" (Calc.formatShareQty (1 / 100000000))
+        assertEqual "Zero share qty" "0" (Calc.formatShareQty 0),
+      testCase "renderTextReport handles buy-only journals, non-sterling currencies, and errors" $ do
+        let buyOnly =
+              [ TradeRow
+                  (fromGregorian 2024 6 1)
+                  Lib.Buy
+                  "GOOG"
+                  10
+                  100
+                  1000
+                  5
+                  0
+                  10
+                  "Buy"
+              ]
+        case Calc.renderTextReport "GOOG" "£" buyOnly of
+          Left err -> assertFailure err
+          Right ls -> do
+            let txt = T.unlines ls
+            assertBool "Notes no disposals" (T.isInfixOf "No disposals recorded." txt)
+            assertBool "Shows final pool" (T.isInfixOf "Final Section 104 pool: 10 GOOG (cost £1,005.00)" txt)
+        let sellUsd =
+              buyOnly
+                ++ [ TradeRow
+                       (fromGregorian 2024 7 1)
+                       Lib.Sell
+                       "GOOG"
+                       5
+                       150
+                       750
+                       0
+                       0
+                       5
+                       "Sell"
+                   ]
+        case Calc.renderTextReport "GOOG" "$" sellUsd of
+          Left err -> assertFailure err
+          Right ls ->
+            assertBool
+              "Marks AEA n/a for non-GBP currency"
+              (T.isInfixOf "Annual Exempt Amount: n/a (target currency is not GBP/£)" (T.unlines ls))
+        let badSell =
+              [ TradeRow
+                  (fromGregorian 2024 7 1)
+                  Lib.Sell
+                  "GOOG"
+                  5
+                  150
+                  750
+                  0
+                  0
+                  (-5)
+                  "Oversell"
+              ]
+        case Calc.renderTextReport "GOOG" "£" badSell of
+          Left err -> assertBool "Mentions insufficient shares" ("cannot match" `T.isInfixOf` T.pack err)
+          Right _ -> assertFailure "Expected Left error on oversell"
+    ]
 
 testCgtCalcBuyAsTransfer :: TestTree
 testCgtCalcBuyAsTransfer = testCase "Correctly formats a Buy as TRANSFER for cgt-calc" $ do

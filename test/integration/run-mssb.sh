@@ -5,9 +5,9 @@
 #   2. Verify auto_mssb.journal matches the checked-in file in examples/mssb/
 #   3. Verify hledger balance assertions (including 20:1 split `==* 40 GOOG` and
 #      `$0.00` reconciled broker cash after wires and US dividend withholding)
-#   4. Pipe hledger-ukcgt output through cgtcalc and cgt-calc across all 4 tax
-#      years (2021/22 pre-split, 2022/23 post-split, 2024/25 cross-tax-year B&B
-#      + S104 fallback, and 2025/26 monthly 30-day B&B drag)
+#   4. Verify native hledger-ukcgt (-o text), cgtcalc, and cgt-calc across all
+#      4 tax years (2021/22 pre-split, 2022/23 post-split, 2024/25 cross-tax-year
+#      B&B + S104 fallback, and 2025/26 monthly 30-day B&B drag)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -249,6 +249,23 @@ else
   echo "$out" >&2
   fail "MSSB cgt-calc 2025/26: command failed"
 fi
+
+# ── 6. Native -o text verification across all 4 tax years ────────────
+
+echo "=== MSSB Step 6: hledger-ukcgt -o text ==="
+text_out="$("${HLEDGER_UKCGT[@]}" -f "$top_journal" -c GOOG -o text)"
+assert_contains "MSSB text 2021/22: pre-split gain £89.97" "Allowable cost: £1,514.36 | Gain: £89.97" "$text_out"
+assert_contains "MSSB text 2022/23: post-split loss £19.64" "Allowable cost: £2,690.08 | Loss: £19.64" "$text_out"
+assert_contains "MSSB text 2022/23: closing pool 10 GOOG (£896.69)" "Closing S104 pool: 10 GOOG (cost £896.69)" "$text_out"
+assert_contains "MSSB text 2024/25: cross-tax-year B&B piece" "30-day B&B (2025-04-25): 2 GOOG (cost £240.32)" "$text_out"
+assert_contains "MSSB text 2024/25: S104 fallback piece" "Section 104 pool: 1 GOOG (cost £99.33)" "$text_out"
+assert_contains "MSSB text 2024/25: cost £339.65 & gain £42.53" "Allowable cost: £339.65 | Gain: £42.53" "$text_out"
+assert_contains "MSSB text 2024/25: closing S104 pool 12 GOOG (£1,191.97)" "Closing S104 pool: 12 GOOG (cost £1,191.97)" "$text_out"
+assert_contains "MSSB text 2025/26: Apr->May B&B match" "30-day B&B (2025-05-25): 2 GOOG (cost £254.59)" "$text_out"
+assert_contains "MSSB text 2025/26: May->Jun B&B match" "30-day B&B (2025-06-25): 2.5 GOOG (cost £330.75)" "$text_out"
+assert_contains "MSSB text 2025/26: total allowable costs £585.34" "Allowable costs: £585.34" "$text_out"
+assert_contains "MSSB text 2025/26: net loss -£22.41" "Net gain/loss: -£22.41" "$text_out"
+assert_contains "MSSB text: final S104 pool 14 GOOG (£1,454.07)" "Final Section 104 pool: 14 GOOG (cost £1,454.07)" "$text_out"
 
 # ── Result ───────────────────────────────────────────────────────────
 

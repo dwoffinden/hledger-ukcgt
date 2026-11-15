@@ -28,17 +28,20 @@ module Hledger.Ukcgt.Calc
     -- * Calculation Engine
     calculateCgt,
 
-    -- * Precision Helpers
+    -- * Precision & Formatting Helpers
     quantityToRational,
     roundToPence,
+    formatMoney,
+    formatShareQty,
 
     -- * Rendering
     renderTextReport,
   )
 where
 
+import Data.Char (isAlpha)
 import Data.Decimal (roundTo)
-import Data.List (foldl', groupBy, sortOn)
+import Data.List (foldl', groupBy, intercalate, sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
@@ -587,13 +590,147 @@ quantityToRational = toRational
 roundToPence :: Rational -> Quantity
 roundToPence = roundTo 2 . fromRational
 
+-- | Format an exact 'Rational' currency amount rounded to pence with thousands separators.
+formatMoney :: Text -> Rational -> Text
+formatMoney targetCurrency amount =
+  let rounded = roundToPence amount
+      sign = if rounded < 0 then "-" else ""
+      currPrefix
+        | not (T.null targetCurrency) && T.all isAlpha targetCurrency = targetCurrency <> " "
+        | otherwise = targetCurrency
+      (intPart, fracPart) = break (== '.') (show (abs rounded))
+   in sign <> currPrefix <> T.pack (insertCommas intPart ++ fracPart)
+  where
+    insertCommas :: String -> String
+    insertCommas = reverse . intercalate "," . chunksOf3 . reverse
+
+    chunksOf3 :: [a] -> [[a]]
+    chunksOf3 [] = []
+    chunksOf3 xs =
+      let (h, t) = splitAt 3 xs
+       in h : chunksOf3 t
+
+-- | Format an exact 'Rational' share quantity (up to 8 decimal places, trimming trailing zeros).
+formatShareQty :: Rational -> Text
+formatShareQty qty =
+  let rounded = roundTo 8 (fromRational qty :: Quantity)
+   in T.dropWhileEnd (== '.') . T.dropWhileEnd (== '0') $ T.pack (show rounded)
+
+formatPool :: Text -> Text -> S104Pool -> Text
+formatPool commodity targetCurrency S104Pool {..} =
+  formatShareQty poolQty
+    <> " "
+    <> commodity
+    <> " (cost "
+    <> formatMoney targetCurrency poolCost
+    <> ")"
+
+formatMatchRule :: MatchRule -> Text
+formatMatchRule SameDay = "Same-day (s.105)"
+formatMatchRule (BedAndBreakfast acqDate) = "30-day B&B (" <> T.pack (show acqDate) <> ")"
+formatMatchRule Section104 = "Section 104 pool"
+
+isSterling :: Text -> Bool
+isSterling curr = curr == "£" || T.toUpper curr == "GBP"
+
+renderDisposal :: Text -> Text -> (Int, MatchedDisposal) -> [Text]
+renderDisposal commodity targetCurrency (idx, md@MatchedDisposal {..}) =
+  let dispCostsSuffix
+        | roundToPence mdDisposalCosts == 0 = ""
+        | otherwise = " (disposal costs: " <> formatMoney targetCurrency mdDisposalCosts <> ")"
+      headerLine =
+        "  "
+          <> T.pack (show idx)
+          <> ". "
+          <> T.pack (show mdDate)
+          <> ": Sold "
+          <> formatShareQty mdQty
+          <> " "
+          <> commodity
+          <> " for "
+          <> formatMoney targetCurrency mdGrossProceeds
+          <> dispCostsSuffix
+      matchLines =
+        [ "       - "
+            <> formatMatchRule mpRule
+            <> ": "
+            <> formatShareQty mpQty
+            <> " "
+            <> commodity
+            <> " (cost "
+            <> formatMoney targetCurrency mpAcquisitionCost
+            <> ")"
+        | MatchPiece {..} <- mdMatches
+        ]
+      gl = disposalGainLoss md
+      glText
+        | roundToPence gl < 0 = "Loss: " <> formatMoney targetCurrency (negate gl)
+        | otherwise = "Gain: " <> formatMoney targetCurrency gl
+      costGainLine =
+        "     Allowable cost: "
+          <> formatMoney targetCurrency (disposalAllowableCost md)
+          <> " | "
+          <> glText
+      poolAfterLine =
+        "     S104 pool after: " <> formatPool commodity targetCurrency mdPoolAfter
+   in [headerLine, "     Matched:"] ++ matchLines ++ [costGainLine, poolAfterLine]
+
+renderTaxYear :: Text -> Text -> TaxYearSummary -> [Text]
+renderTaxYear commodity targetCurrency TaxYearSummary {..} =
+  let yearHeader =
+        "=== Tax Year "
+          <> formatTaxYear tysTaxYear
+          <> " ("
+          <> T.pack (show (taxYearStart tysTaxYear))
+          <> " to "
+          <> T.pack (show (taxYearEnd tysTaxYear))
+          <> ") ==="
+      (aeaText, taxableText, footnoteLines)
+        | not (isSterling targetCurrency) =
+            ( "n/a (target currency is not GBP/£)",
+              "n/a (target currency is not GBP/£)",
+              []
+            )
+        | otherwise =
+            case (tysAnnualExemptAmount, tysTaxableGainSingleCommodity) of
+              (Just aea, Just taxable) ->
+                ( formatMoney targetCurrency aea,
+                  formatMoney targetCurrency taxable,
+                  ["  (* assuming no other chargeable disposals or losses)"]
+                )
+              _ ->
+                ( "unknown (outside 2008/09-2026/27)",
+                  "unknown",
+                  []
+                )
+      summaryLines =
+        [ yearHeader,
+          "Summary:",
+          "  Disposals:            " <> T.pack (show tysDisposalCount),
+          "  Disposal proceeds:    " <> formatMoney targetCurrency tysGrossProceeds,
+          "  Allowable costs:      " <> formatMoney targetCurrency tysAllowableCosts,
+          "  Total gains:          " <> formatMoney targetCurrency tysTotalGains,
+          "  Total losses:         " <> formatMoney targetCurrency tysTotalLosses,
+          "  Net gain/loss:        " <> formatMoney targetCurrency tysNetGain,
+          "  Annual Exempt Amount: " <> aeaText,
+          "  Taxable gain*:        " <> taxableText,
+          "  Closing S104 pool:    " <> formatPool commodity targetCurrency tysClosingPool
+        ]
+          ++ footnoteLines
+      disposalBlocks =
+        concatMap (renderDisposal commodity targetCurrency) (zip [1 ..] tysDisposals)
+   in summaryLines ++ ["", "Disposals:"] ++ disposalBlocks ++ [""]
+
 -- | Render a plain-text UK CGT report for a single commodity from chronological 'CgtRow's.
 renderTextReport :: Text -> Text -> [CgtRow] -> Either String [Text]
-renderTextReport commodity _targetCurrency rows =
+renderTextReport commodity targetCurrency rows =
   case calculateCgt rows of
     Left err -> Left (formatCalcError err)
     Right CgtReport {..} ->
-      Right
-        [ "UK Capital Gains Tax Report (" <> commodity <> ")",
-          "Tax years with disposals: " <> T.pack (show (length crTaxYears))
-        ]
+      let title = "UK Capital Gains Tax Report: " <> commodity
+          underline = T.replicate (T.length title) "="
+          body
+            | null crTaxYears = ["No disposals recorded.", ""]
+            | otherwise = concatMap (renderTaxYear commodity targetCurrency) crTaxYears
+          footer = "Final Section 104 pool: " <> formatPool commodity targetCurrency crFinalPool
+       in Right ([title, underline, ""] ++ body ++ [footer])
