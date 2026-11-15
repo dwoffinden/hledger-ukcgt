@@ -1,0 +1,19 @@
+# hledger csv conversion rules for MSSB "Releases Report.csv"
+# Header: Vest Date,Order Number,Plan,Type,Status,Price,Quantity,Net Cash Proceeds,Net Share Proceeds,Tax Payment Method
+
+skip 1
+newest-first
+date-format %d-%h-%Y
+
+if ^Please note
+  skip
+
+fields date, order, _, _, _, price, gross, _, net, _
+
+description %order Vest @ %price
+account1 assets:broker:MSSB
+account2 income:Google
+
+# Attach `@ %price` so the exact vest-day USD FMV is recorded on the lot
+# even when the 25th falls on a weekend or US market holiday.
+amount1 %net GOOG @ %price

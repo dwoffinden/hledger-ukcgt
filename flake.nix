@@ -95,6 +95,32 @@
                 hledger-ukcgt
               touch $out
             '';
+
+        # End-to-end integration test: Morgan Stanley (MSSB) CSVs + rules
+        # Converts CSV exports via hledger print, checks balance assertions,
+        # and verifies hledger-ukcgt output through cgtcalc and cgt-calc.
+        integration-mssb =
+          let
+            pkgs = pkgsFor system;
+          in
+          pkgs.runCommand "integration-mssb"
+            {
+              nativeBuildInputs = [
+                self.packages.${system}.default
+                pkgs.hledger
+                pkgs.python3
+                pkgs.cgtcalc
+                pkgs.cgt-calc
+              ];
+              LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
+              LANG = "en_US.UTF-8";
+            }
+            ''
+              bash ${./test/integration/run-mssb.sh} \
+                ${./examples/mssb} \
+                hledger-ukcgt
+              touch $out
+            '';
       });
 
       formatter = forEachSystem (
@@ -131,6 +157,8 @@
               ++ checks.enabledPackages;
 
             packages = [
+              pkgs.hledger
+              pkgs.python3
               pkgs.cgtcalc
               pkgs.cgt-calc
             ];

@@ -1,0 +1,91 @@
+2022-03-25 RB0001 Vest @ $2,000.00
+    assets:broker:MSSB    1.000 GOOG @ $2,000.00
+    income:Google
+
+2022-03-29 WRC0001-1EE Sale @ $2,100.00
+    assets:broker:MSSB                   $2,099.95
+    assets:broker:MSSB    -1.000 GOOG @@ $2,099.95
+
+2022-03-31 WRC0001-1EE Wire
+    assets:transfers         $2,099.95
+    assets:broker:MSSB      $-2,099.95
+
+2022-06-25 RB0002 Vest @ $2,200.00
+    assets:broker:MSSB    1.250 GOOG @ $2,200.00
+    income:Google
+
+2022-06-25 RB0003 Vest @ $2,200.00
+    assets:broker:MSSB    0.750 GOOG @ $2,200.00
+    income:Google
+
+2022-10-14 WRC0002-1EE Sale @ $100.00
+    assets:broker:MSSB                    $2,999.95
+    assets:broker:MSSB    -30.000 GOOG @@ $2,999.95
+
+2022-10-18 WRC0002-1EE Wire
+    assets:transfers         $2,999.95
+    assets:broker:MSSB      $-2,999.95
+
+2024-06-17 WBC0001-1EE Wire
+    assets:transfers             $1.70
+    assets:broker:MSSB          $-1.70
+
+2024-09-16 WBC0002-1EE Wire
+    assets:transfers             $1.70
+    assets:broker:MSSB          $-1.70
+
+2024-12-16 WBC0003-1EE Wire
+    assets:transfers             $1.70
+    assets:broker:MSSB          $-1.70
+
+2025-03-17 WBC0004-1EE Wire
+    assets:transfers             $1.70
+    assets:broker:MSSB          $-1.70
+
+2025-03-25 RB0004 Vest @ $170.00
+    assets:broker:MSSB    2.000 GOOG @ $170.00
+    income:Google
+
+2025-03-25 RB0005 Vest @ $170.00
+    assets:broker:MSSB    1.000 GOOG @ $170.00
+    income:Google
+
+2025-03-28 WRC0003-1EE Sale @ $165.00
+    assets:broker:MSSB                   $494.98
+    assets:broker:MSSB    -3.000 GOOG @@ $494.98
+
+2025-03-31 WRC0003-1EE Wire
+    assets:transfers           $494.98
+    assets:broker:MSSB        $-494.98
+
+2025-04-25 RB0006 Vest @ $160.00
+    assets:broker:MSSB    2.000 GOOG @ $160.00
+    income:Google
+
+2025-04-29 WRC0004-1EE Sale @ $162.00
+    assets:broker:MSSB                   $323.99
+    assets:broker:MSSB    -2.000 GOOG @@ $323.99
+
+2025-04-30 WRC0004-1EE Wire
+    assets:transfers           $323.99
+    assets:broker:MSSB        $-323.99
+
+2025-05-25 RB0007 Vest @ $172.00
+    assets:broker:MSSB    2.500 GOOG @ $172.00
+    income:Google
+
+2025-05-27 WRC0005-1EE Sale @ $174.00
+    assets:broker:MSSB                   $434.98
+    assets:broker:MSSB    -2.500 GOOG @@ $434.98
+
+2025-05-28 WRC0005-1EE Wire
+    assets:transfers           $434.98
+    assets:broker:MSSB        $-434.98
+
+2025-06-16 WBC0005-1EE Wire
+    assets:transfers             $1.78
+    assets:broker:MSSB          $-1.78
+
+2025-06-25 RB0008 Vest @ $180.00
+    assets:broker:MSSB    4.000 GOOG @ $180.00
+    income:Google

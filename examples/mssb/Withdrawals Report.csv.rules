@@ -1,0 +1,26 @@
+# hledger csv conversion rules for MSSB "Withdrawals Report.csv"
+# Header: Execution Date,Order Number,Plan,Type,Order Status,Price,Quantity,Net Amount,Net Share Proceeds,Tax Payment Method
+# Note: MSSB exports this file oldest-first (unlike Releases and Withdrawal Wire).
+
+skip 1
+date-format %d-%h-%Y
+
+# Strip MSSB's trailing stock-split disclaimer footer
+if ^Please note
+  skip
+
+fields date, order, plan, _, _, price, quant, net, _, _
+
+# Ignore synthetic $1.00 "Cash Sale" rows generated when dividends/cash are wired out
+if %plan Cash
+  skip
+
+description %order Sale @ %price
+account1 assets:broker:MSSB
+account2 assets:broker:MSSB
+
+# Use total price `@@ %net` rather than unit price `@ %price` because MSSB deducts
+# SEC / TAF fees from Net Amount without reporting a separate fee column.
+amount1 %net
+if %plan GSU Class C
+  amount2 %quant GOOG @@ %net

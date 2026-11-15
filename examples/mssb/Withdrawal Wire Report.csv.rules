@@ -1,0 +1,16 @@
+# hledger csv conversion rules for MSSB "Withdrawal Wire Report.csv"
+# Header: Date,Order Number,Symbol,Type,Order Status,Price,Quantity,Net Cash Proceeds,Net Share Proceeds,Tax Payment Method
+
+skip 1
+newest-first
+date-format %d-%h-%Y
+
+if ^Please note
+  skip
+
+fields date, order, symbol, _, _, _, _, amount, _, _
+
+description %order Wire
+account1 assets:transfers
+account2 assets:broker:MSSB
+amount %amount

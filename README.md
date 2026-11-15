@@ -211,6 +211,14 @@ P 1971-02-15 GBX £0.01
   assets:cash    £20
 ```
 
+### Broker Guides
+
+- **Morgan Stanley at Work / StockPlan Connect (`MSSB`, `GOOG` / UK Googlers)**:
+  See [`examples/mssb/`](examples/mssb/README.md) for ready-to-use `hledger` CSV
+  import rules, synthetic example exports, an idempotent pre-split vest fixer,
+  ECB FX price scripts, and notes on Alphabet's July 2022 `20:1` stock split, US
+  dividend withholding, and monthly 30-day "Bed & Breakfast" matching.
+
 ## Development
 
 There are two primary ways to build and run this project: with a local Cabal

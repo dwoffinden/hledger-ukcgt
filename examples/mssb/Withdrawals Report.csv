@@ -1,0 +1,12 @@
+Execution Date,Order Number,Plan,Type,Order Status,Price,Quantity,Net Amount,Net Share Proceeds,Tax Payment Method
+29-Mar-2022,WRC0001-1EE,GSU Class C,Sale,Complete,"$2,100.00",-1.000,"$2,099.95",0,N/A
+14-Oct-2022,WRC0002-1EE,GSU Class C,Sale,Complete,$100.00,-30.000,"$2,999.95",0,N/A
+17-Jun-2024,WBC0001-1EE,Cash,Sale,Complete,$1.00,-1.700,$1.70,0,N/A
+16-Sep-2024,WBC0002-1EE,Cash,Sale,Complete,$1.00,-1.700,$1.70,0,N/A
+16-Dec-2024,WBC0003-1EE,Cash,Sale,Complete,$1.00,-1.700,$1.70,0,N/A
+17-Mar-2025,WBC0004-1EE,Cash,Sale,Complete,$1.00,-1.700,$1.70,0,N/A
+28-Mar-2025,WRC0003-1EE,GSU Class C,Sale,Complete,$165.00,-3.000,$494.98,0,N/A
+29-Apr-2025,WRC0004-1EE,GSU Class C,Sale,Complete,$162.00,-2.000,$323.99,0,N/A
+27-May-2025,WRC0005-1EE,GSU Class C,Sale,Complete,$174.00,-2.500,$434.98,0,N/A
+16-Jun-2025,WBC0005-1EE,Cash,Sale,Complete,$1.00,-1.780,$1.78,0,N/A
+Please note that any Alphabet share sales, transfers, or deposits that occurred on or prior to the July 15, 2022 stock split are reflected in pre-split. Any sales, transfers, or deposits that occurred after July 15, 2022 are in post-split values. For GSU vests, your activity is displayed in post-split values.

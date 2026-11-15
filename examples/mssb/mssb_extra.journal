@@ -1,0 +1,5 @@
+; 20-for-1 stock split on the 2.000 GOOG held at close of 2022-07-15 (1.250 + 0.750).
+; Using `==*` asserts both that GOOG is 40.000 post-split AND that $0.00 cash is stranded.
+2022-07-18 GOOG 20:1 stock split
+    assets:broker:MSSB        38 GOOG ==* 40 GOOG
+    equity:splits            -38 GOOG

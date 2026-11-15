@@ -1,0 +1,20 @@
+; Top-level journal combining Morgan Stanley StockPlan Connect CSV exports
+; (converted via `hledger print` + `.csv.rules` into `auto_mssb.journal`),
+; manual split/dividend entries, and ECB FX rates.
+
+commodity $1,000.00
+commodity £1,000.00
+commodity €1,000.00000
+commodity 1,000.000 GOOG
+
+account assets:broker:MSSB
+account assets:transfers
+account equity:splits
+account expenses:government:Deductible USA Taxes
+account income:Google
+account income:dividends:taxable
+
+include fx.journal
+include auto_mssb.journal
+include mssb_extra.journal
+include mssb_dividends.journal
