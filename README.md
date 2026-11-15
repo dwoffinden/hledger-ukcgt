@@ -1,9 +1,9 @@
 # `hledger-ukcgt`
 
-**WARNING: The authors are not financial advisors nor tax professionals. This
-repository is provided for educational and entertainment purposes only. Using
-this tool does not constitute tax advice. You are responsible for the
-calculations that go into your own Self Assessment.**
+> **Disclaimer:** Provided "as is" without warranty (see [`LICENSE`](LICENSE))
+> for educational and entertainment purposes, not tax or financial advice.
+> Output may contain errors or omit rules relevant to your circumstances; always
+> verify your figures against HMRC guidance before filing your Self Assessment.
 
 Calculate Capital Gains Tax due from a hledger journal according to UK rules.
 
