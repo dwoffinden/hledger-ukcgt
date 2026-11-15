@@ -3,6 +3,7 @@ name: hledger-ukcgt
 version: 2
 build-type: Simple
 extra-source-files:
+  examples/mssb/*.journal
   test/fixtures/*.journal
 
 library hledger-ukcgt-lib

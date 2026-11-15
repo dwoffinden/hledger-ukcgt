@@ -43,7 +43,7 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as T
-import Data.Time (Day, fromGregorian, toGregorian)
+import Data.Time (Day, addDays, fromGregorian, toGregorian)
 import Hledger.Data.Types (Quantity)
 import Hledger.Ukcgt.Types (CgtRow (..), TradeType (..))
 import Text.Printf (printf)
@@ -368,6 +368,70 @@ matchSameDay =
                   }
         _ -> Nothing
 
+-- | Match remaining disposal quantities against acquisitions within the next 30 calendar days
+-- in FIFO order under TCGA 1992 s.106A(5), normalizing across any intervening corporate
+-- restructurings under s.106A(6).
+matchBedAndBreakfast :: [TimelineEvent] -> [TimelineEvent]
+matchBedAndBreakfast [] = []
+matchBedAndBreakfast (ev : rest) =
+  case ev of
+    DispEvent {..}
+      | deUnmatchedQty > 0 ->
+          let cutoff = addDays 30 deDate
+              (remUnmatched, bnbPieces, rest') =
+                scanWindow deDate cutoff 1 deUnmatchedQty rest
+              disp' =
+                ev
+                  { deUnmatchedQty = remUnmatched,
+                    dePriorMatches = dePriorMatches ++ bnbPieces
+                  }
+           in disp' : matchBedAndBreakfast rest'
+    _ -> ev : matchBedAndBreakfast rest
+  where
+    scanWindow ::
+      Day ->
+      Day ->
+      Rational ->
+      Rational ->
+      [TimelineEvent] ->
+      (Rational, [MatchPiece], [TimelineEvent])
+    scanWindow _ _ _ remDisp [] = (remDisp, [], [])
+    scanWindow dDisp cutoff cumFactor remDisp (e : es)
+      | remDisp <= 0 || eventDate e > cutoff =
+          (remDisp, [], e : es)
+      | otherwise =
+          case e of
+            RestructEvent {..} ->
+              let cumFactor' = cumFactor * (reNewQty / reOldQty)
+                  (remDisp', pieces, es') =
+                    scanWindow dDisp cutoff cumFactor' remDisp es
+               in (remDisp', pieces, e : es')
+            AcqEvent {..}
+              | aeDate > dDisp && aeRemQty > 0 ->
+                  let availDispUnits = aeRemQty / cumFactor
+                   in if remDisp >= availDispUnits
+                        then
+                          let piece = MatchPiece (BedAndBreakfast aeDate) availDispUnits aeRemCost
+                              acq' = e {aeRemQty = 0, aeRemCost = 0}
+                              (remDisp', pieces, es') =
+                                scanWindow dDisp cutoff cumFactor (remDisp - availDispUnits) es
+                           in (remDisp', piece : pieces, acq' : es')
+                        else
+                          let matchedDispQty = remDisp
+                              consumedAcqQty = matchedDispQty * cumFactor
+                              matchedCost = aeRemCost * (consumedAcqQty / aeRemQty)
+                              piece = MatchPiece (BedAndBreakfast aeDate) matchedDispQty matchedCost
+                              acq' =
+                                e
+                                  { aeRemQty = aeRemQty - consumedAcqQty,
+                                    aeRemCost = aeRemCost - matchedCost
+                                  }
+                           in (0, [piece], acq' : es)
+            _ ->
+              let (remDisp', pieces, es') =
+                    scanWindow dDisp cutoff cumFactor remDisp es
+               in (remDisp', pieces, e : es')
+
 -- | Convert 'CgtRow's into validated 'TimelineEvent's in stable chronological order.
 toTimelineEvents :: [CgtRow] -> Either CalcError [TimelineEvent]
 toTimelineEvents rows = sortOn eventDate <$> traverse toEvent rows
@@ -399,13 +463,26 @@ toTimelineEvents rows = sortOn eventDate <$> traverse toEvent rows
                       dePriorMatches = []
                     }
     toEvent RestructuringRow {..} =
-      Right
-        RestructEvent
-          { reDate = rrDate,
-            reCommodity = rrCommodity,
-            reOldQty = quantityToRational rrOldQty,
-            reNewQty = quantityToRational rrNewQty
-          }
+      let oldQty = quantityToRational rrOldQty
+          newQty = quantityToRational rrNewQty
+       in if oldQty <= 0 || newQty <= 0
+            then
+              Left
+                InvalidRestructuring
+                  { errDate = rrDate,
+                    errCommodity = rrCommodity,
+                    errOldQty = oldQty,
+                    errNewQty = newQty,
+                    errPoolQty = 0
+                  }
+            else
+              Right
+                RestructEvent
+                  { reDate = rrDate,
+                    reCommodity = rrCommodity,
+                    reOldQty = oldQty,
+                    reNewQty = newQty
+                  }
 
 -- | Walk the timeline chronologically to apply Section 104 pooling and restructurings.
 walkS104 ::
@@ -485,7 +562,7 @@ poolAtOrBefore cutoff history =
 -- | Calculate UK CGT across all tax years from a list of 'CgtRow's for a single commodity.
 calculateCgt :: [CgtRow] -> Either CalcError CgtReport
 calculateCgt rows = do
-  events <- matchSameDay <$> toTimelineEvents rows
+  events <- matchBedAndBreakfast . matchSameDay <$> toTimelineEvents rows
   (poolHistory, disposals, finalPool) <- walkS104 events
   let grouped =
         groupBy
