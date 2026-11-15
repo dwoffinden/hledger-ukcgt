@@ -58,10 +58,12 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
 - `-o, --output FORMAT`
   - Output format. Options: `text`, `cgtcalculator.com`, `cgt-calc`, `cgtcalc`,
     `debug`.
-  - `text`: Native single-commodity UK CGT plain-text report showing per-tax-year
-    summary totals (proceeds, allowable costs, gains/losses, Annual Exempt
-    Amount, and closing Section 104 pool) followed by a disposal-by-disposal
-    matching breakdown.
+  - `text`: Native single-commodity UK CGT plain-text report with a multi-year
+    overview table, per-tax-year summary totals (proceeds, allowable costs,
+    gains/losses including the `2024/25` pre-/post-30 October 2024 rate-period
+    split, Annual Exempt Amount, and closing Section 104 pool), corporate
+    actions, and a disposal-by-disposal matching breakdown with per-share unit
+    rates.
   - `cgtcalculator.com`: Tab-separated output (compatible with
     https://cgtcalculator.com). **No header.** Stock splits and consolidations
     are pre-rebased into post-split share quantities and unit prices (avoiding

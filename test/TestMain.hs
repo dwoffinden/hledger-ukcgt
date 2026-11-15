@@ -176,11 +176,19 @@ testTextOutputScaffold =
         outputLines <- readIORef outputRef
         let fullText = T.unlines outputLines
         assertBool "Header mentions commodity" (T.isInfixOf "UK Capital Gains Tax Report: ACME" fullText)
+        assertBool "Contains multi-year overview table" (T.isInfixOf "Overview Across Tax Years:" fullText)
         assertBool "Contains 2021/22 header" (T.isInfixOf "=== Tax Year 2021/22 (2021-04-06 to 2022-04-05) ===" fullText)
-        assertBool "Contains B&B piece" (T.isInfixOf "30-day B&B (2022-04-07): 2000 ACME (cost £6,790.00)" fullText)
+        assertBool
+          "Contains cross-year B&B closing pool note"
+          (T.isInfixOf "(held on 2022-04-05: 500 ACME; 2000 ACME matched via B&B after 5 April)" fullText)
+        assertBool
+          "Contains B&B piece with per-share rate"
+          (T.isInfixOf "30-day B&B (2022-04-07): 2000 ACME (cost £6,790.00) [@ £3.40/share]" fullText)
         assertBool "Contains AEA £12,300" (T.isInfixOf "Annual Exempt Amount: £12,300.00" fullText)
         assertBool "Contains single-commodity footnote" (T.isInfixOf "(* assuming no other chargeable disposals or losses)" fullText)
-        assertBool "Contains final S104 pool" (T.isInfixOf "Final Section 104 pool: 300 ACME (cost £444.00)" fullText)
+        assertBool
+          "Contains final S104 pool with per-share rate"
+          (T.isInfixOf "Final Section 104 pool: 300 ACME (cost £444.00) [@ £1.48/share]" fullText)
         -- Summary appears before Disposals
         let (beforeSummary, _) = T.breakOn "Summary:" fullText
             (beforeDisposals, _) = T.breakOn "Disposals:\n  1." fullText
@@ -214,7 +222,8 @@ testTextOutputScaffold =
           Right ls -> do
             let txt = T.unlines ls
             assertBool "Notes no disposals" (T.isInfixOf "No disposals recorded." txt)
-            assertBool "Shows final pool" (T.isInfixOf "Final Section 104 pool: 10 GOOG (cost £1,005.00)" txt)
+            assertBool "Omits multi-year overview when 0 disposal years" (not (T.isInfixOf "Overview Across Tax Years:" txt))
+            assertBool "Shows final pool" (T.isInfixOf "Final Section 104 pool: 10 GOOG (cost £1,005.00) [@ £100.50/share]" txt)
         let sellUsd =
               buyOnly
                 ++ [ TradeRow
@@ -231,10 +240,12 @@ testTextOutputScaffold =
                    ]
         case Calc.renderTextReport "GOOG" "$" sellUsd of
           Left err -> assertFailure err
-          Right ls ->
+          Right ls -> do
+            let txt = T.unlines ls
+            assertBool "Omits multi-year overview on single tax year" (not (T.isInfixOf "Overview Across Tax Years:" txt))
             assertBool
               "Marks AEA n/a for non-GBP currency"
-              (T.isInfixOf "Annual Exempt Amount: n/a (target currency is not GBP/£)" (T.unlines ls))
+              (T.isInfixOf "Annual Exempt Amount: n/a (target currency is not GBP/£)" txt)
         let badSell =
               [ TradeRow
                   (fromGregorian 2024 7 1)
@@ -250,7 +261,51 @@ testTextOutputScaffold =
               ]
         case Calc.renderTextReport "GOOG" "£" badSell of
           Left err -> assertBool "Mentions insufficient shares" ("cannot match" `T.isInfixOf` T.pack err)
-          Right _ -> assertFailure "Expected Left error on oversell"
+          Right _ -> assertFailure "Expected Left error on oversell",
+      testCase "renderTextReport renders 2024/25 Budget rate split, corporate actions, loss note, and rounding note" $ do
+        let rows2024Split =
+              [ mkTradeRow (fromGregorian 2023 5 1) Lib.Buy "GOOG" 10 1000 0,
+                RestructuringRow (fromGregorian 2023 7 1) "GOOG" 10 20, -- orphan corporate action in 2023/24
+                RestructuringRow (fromGregorian 2024 5 1) "GOOG" 20 10, -- 1:2 consolidation in 2024/25
+                mkTradeRow (fromGregorian 2024 10 29) Lib.Sell "GOOG" 2 300 0, -- pre-Budget gain £100
+                mkTradeRow (fromGregorian 2024 10 30) Lib.Sell "GOOG" 3 600 0, -- post-Budget gain £300
+                mkTradeRow (fromGregorian 2025 4 5) Lib.Sell "GOOG" 5 500 0 -- zero gain, empties pool
+              ]
+        case Calc.renderTextReport "GOOG" "£" rows2024Split of
+          Left err -> assertFailure err
+          Right ls -> do
+            let txt = T.unlines ls
+            assertBool "Shows pre-Budget 2024/25 gains" (T.isInfixOf "to 29 Oct 2024:     £100.00 (pre-Budget rate period)" txt)
+            assertBool "Shows post-Budget 2024/25 gains" (T.isInfixOf "from 30 Oct 2024:   £300.00 (post-Budget rate period)" txt)
+            assertBool
+              "Shows in-year consolidation"
+              (T.isInfixOf "2024-05-01: 1:2 consolidation (S104 pool: 20 -> 10 GOOG, cost £1,000.00 unchanged)" txt)
+            assertBool
+              "Shows orphan corporate action in year without disposals"
+              (T.isInfixOf "Corporate actions (in tax years without disposals):" txt)
+            assertBool
+              "Shows 2:1 split line"
+              (T.isInfixOf "2023-07-01: 2:1 split (S104 pool: 10 -> 20 GOOG, cost £1,000.00 unchanged)" txt)
+            assertBool
+              "Omits [@ .../share] on empty 0-share pool"
+              (T.isInfixOf "Final Section 104 pool: 0 GOOG (cost £0.00)" txt && not (T.isInfixOf "0 GOOG (cost £0.00) [@" txt))
+        -- Net-loss carry-forward callout + penny-rounding drift note (two 1/3-penny gains summing to 2/3p = £0.01)
+        let rowsDriftAndLoss =
+              [ mkTradeRow (fromGregorian 2023 6 1) Lib.Buy "GOOG" 3 10 0,
+                mkTradeRow (fromGregorian 2023 7 1) Lib.Sell "GOOG" 1 3.337 0, -- cost 3.3333..., gain +0.00366... -> rounds to £0.00
+                mkTradeRow (fromGregorian 2023 7 2) Lib.Sell "GOOG" 1 3.337 0, -- cost 3.3333..., gain +0.00366... -> sum +0.00733 -> £0.01!
+                mkTradeRow (fromGregorian 2024 6 1) Lib.Sell "GOOG" 1 1 0 -- loss -£2.33 in 2024/25
+              ]
+        case Calc.renderTextReport "GOOG" "£" rowsDriftAndLoss of
+          Left err -> assertFailure err
+          Right ls -> do
+            let txt = T.unlines ls
+            assertBool
+              "Shows penny-rounding drift note when rounded disposal sums differ from exact total"
+              (T.isInfixOf "(Note: year totals sum exact unrounded figures before rounding to pence)" txt)
+            assertBool
+              "Shows loss carry-forward note on net-loss year"
+              (T.isInfixOf "(Net loss of £2.33 available to claim/carry forward; prior-year losses are not deducted above)" txt)
     ]
 
 testCgtCalcBuyAsTransfer :: TestTree
