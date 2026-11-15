@@ -47,9 +47,14 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
 - `--target-currency SYMBOL`
   - Target currency for all calculations.
   - Default: `£`
-- `-a, --account ACCOUNT_REGEX`
-  - A regular expression to identify the asset accounts holding the commodity.
-  - Default: `^assets`
+- `-a, --account ACCOUNT_QUERY`
+  - An account regular expression or compound
+    [`hledger` query](https://hledger.org/hledger.html#queries) selecting
+    taxable asset accounts/postings (e.g. `"assets:broker"`,
+    `"acct:^assets not:acct:isa"`, or `"acct:^assets not:tag:tax-exempt"`).
+  - Date filters (`date:` / `date2:`) are rejected here because UK CGT requires
+    full transaction history to compute Section 104 pools.
+  - Default: `acct:^assets not:acct:\b(ISA|LISA|JISA|SIPP|pension)\b`
 - `--fees FEES_REGEX`
   - A regular expression to identify transaction fees accounts.
   - Default: `^expenses:fees`

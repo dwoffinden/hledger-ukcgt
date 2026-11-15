@@ -25,6 +25,7 @@ import Hledger.Data.Types
     nullsourcepos,
   )
 import Hledger.Data.Valuation (PriceOracle, journalPriceOracle)
+import Hledger.Read (readJournal'')
 import Hledger.Ukcgt (CgtRow (..))
 import qualified Hledger.Ukcgt as Lib
 import qualified Hledger.Ukcgt.Calc as Calc
@@ -76,8 +77,6 @@ price date fromComm toComm qty =
       pdamount = a toComm qty
     }
 
-defaultAccountRegex = toRegexCI' "^assets"
-
 feesAcctRegex = toRegexCI' "^expenses:fees"
 
 stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
@@ -88,7 +87,7 @@ defaultOptions =
     { Lib.journalFile = Nothing,
       Lib.commodity = "",
       Lib.targetCurrency = "£",
-      Lib.accountRegex = defaultAccountRegex,
+      Lib.accountQuery = Lib.defaultAccountQuery,
       Lib.feesAcctRegex = feesAcctRegex,
       Lib.stampDutyAcctRegex = stampDutyAcctRegex,
       Lib.outputFormat = Lib.OutputText,
@@ -1871,6 +1870,82 @@ testCalcBedAndBreakfast =
           other -> assertFailure $ "Expected 4 tax years, got " ++ show (length other)
     ]
 
+testAccountQueryFiltering :: TestTree
+testAccountQueryFiltering =
+  testGroup
+    "Account query filtering (--account)"
+    [ testCase "Default query excludes ISA/LISA/JISA/SIPP/pension while keeping GIA and Visa" $ do
+        journal <-
+          readJournal'' $
+            T.unlines
+              [ "2024-05-01 GIA buy",
+                "  assets:broker:gia       10 GOOG @ £100",
+                "  assets:cash",
+                "",
+                "2024-05-02 ISA buy (should be ignored)",
+                "  assets:vanguard:ISA     50 GOOG @ £100",
+                "  assets:vanguard:cash",
+                "",
+                "2024-05-03 LISA & SIPP & pension buys (should be ignored)",
+                "  assets:ajbell:lisa      20 GOOG @ £100",
+                "  assets:hl:jisa          15 GOOG @ £100",
+                "  assets:ii:SIPP          30 GOOG @ £100",
+                "  assets:work:pension     40 GOOG @ £100",
+                "  assets:stocks-isa       25 GOOG @ £100",
+                "  assets:cash",
+                "",
+                "2024-05-04 Visa subaccount is NOT falsely matched as ISA",
+                "  assets:broker:visa       5 GOOG @ £120",
+                "  assets:cash",
+                "",
+                "2024-06-01 GIA sell",
+                "  assets:broker:gia       -5 GOOG @ £150",
+                "  assets:cash",
+                "",
+                "2024-06-02 ISA sell (should be ignored)",
+                "  assets:vanguard:ISA    -50 GOOG @ £200",
+                "  assets:vanguard:cash"
+              ]
+        let rows = Lib.extractJournalRows (defaultOptions {Lib.commodity = "GOOG"}) journal
+        assertEqual "Only GIA + Visa trades extracted (3 rows)" 3 (length rows)
+        case Calc.calculateCgt rows of
+          Left err -> assertFailure (Calc.formatCalcError err)
+          Right report ->
+            -- Pool had 10 (£1,000) + 5 (£600) = 15 GOOG (£1,600); sold 5 -> remaining 10 GOOG (£1,066.67)
+            assertEqual "Final S104 pool has 10 GOOG" 10 (Calc.poolQty (Calc.crFinalPool report)),
+      testCase "Supports plain account regexes and account/posting tag queries" $ do
+        journal <-
+          readJournal'' $
+            T.unlines
+              [ "account assets:custom-wrapper  ; tax-exempt:",
+                "",
+                "2024-05-01 Taxable buy",
+                "  assets:broker:main      10 GOOG @ £100",
+                "  assets:cash",
+                "",
+                "2024-05-02 Tagged exempt buy",
+                "  assets:custom-wrapper   99 GOOG @ £100",
+                "  assets:cash"
+              ]
+        qBare <- either assertFailure pure (Lib.parseAccountQuery "assets:broker:main")
+        let bareRows = Lib.extractJournalRows (defaultOptions {Lib.commodity = "GOOG", Lib.accountQuery = qBare}) journal
+        assertEqual "Bare account regex selects 1 row" 1 (length bareRows)
+
+        qTag <- either assertFailure pure (Lib.parseAccountQuery "acct:^assets not:tag:tax-exempt")
+        let tagRows = Lib.extractJournalRows (defaultOptions {Lib.commodity = "GOOG", Lib.accountQuery = qTag}) journal
+        assertEqual "Inherited account tag exclusion selects 1 row" 1 (length tagRows),
+      testCase "Rejects date: and inacct: filters in parseAccountQuery" $ do
+        case Lib.parseAccountQuery "acct:^assets date:2024" of
+          Left err -> assertBool "Explains Section 104 history requirement" ("Section 104" `T.isInfixOf` T.pack err)
+          Right _ -> assertFailure "Expected date: query to be rejected"
+        case Lib.parseAccountQuery "acct:^assets date2:2024/04/06-2025/04/05" of
+          Left _ -> pure ()
+          Right _ -> assertFailure "Expected date2: query to be rejected"
+        case Lib.parseAccountQuery "inacct:assets:broker" of
+          Left _ -> pure ()
+          Right _ -> assertFailure "Expected inacct: query option to be rejected"
+    ]
+
 withHomeDirectory :: FilePath -> IO () -> IO ()
 withHomeDirectory tmpDir action = do
   oldHome <- lookupEnv "HOME"
@@ -1887,6 +1962,7 @@ tests =
     [ testBuyTransaction,
       testExactGrossAmountRepeatingDecimal,
       testTextOutputScaffold,
+      testAccountQueryFiltering,
       testSellTransaction,
       testSplitTransaction,
       testLedgerFileEnvVar,

@@ -13,13 +13,14 @@ module Hledger.Ukcgt
     Options (..),
     OutputFormat (..),
     rowToLine,
-    defaultAccountRegex,
+    defaultAccountQuery,
+    defaultAccountQueryText,
+    parseAccountQuery,
     defaultFeesRegex,
     defaultStampDutyRegex,
   )
 where
 
-import Control.Monad (when)
 import Control.Monad.Trans.Except (runExceptT)
 import Data.Decimal (Decimal, DecimalRaw (..), roundTo)
 import Data.List (find, intercalate, replicate, sortBy)
@@ -27,9 +28,10 @@ import Data.Maybe (fromMaybe, maybe)
 import Data.Text (Text)
 import qualified Data.Text as T (dropWhileEnd, intercalate, isPrefixOf, pack, toUpper, unpack)
 import qualified Data.Text.IO as TIO (putStrLn)
-import Data.Time (Day)
+import Data.Time (Day, fromGregorian)
 import Data.Time.Format (defaultTimeLocale, formatTime)
 import Hledger.Data.Amount (amountsRaw)
+import Hledger.Data.Journal (journalPostingsAddAccountTags)
 import Hledger.Data.Types
   ( Amount,
     AmountCost (..),
@@ -51,7 +53,14 @@ import Hledger.Data.Types
     tpostings,
   )
 import Hledger.Data.Valuation (PriceOracle, journalPriceOracle)
-import Hledger.Query (Query (Acct), matchesAccount)
+import Hledger.Query
+  ( Query (Acct),
+    matchesAccount,
+    matchesPosting,
+    matchesQuery,
+    parseQuery,
+    queryIsDateOrDate2,
+  )
 import Hledger.Read (readJournalFile)
 import Hledger.Read.InputOptions (definputopts)
 import Hledger.Ukcgt.Calc (renderTextReport)
@@ -94,9 +103,31 @@ import Text.Printf (printf)
 regexpReader :: ReadM Regexp
 regexpReader = eitherReader $ toRegexCI . T.pack
 
--- Default account regex
-defaultAccountRegex :: Regexp
-defaultAccountRegex = toRegexCI' "^assets"
+-- | Default hledger query selecting taxable asset accounts while excluding UK tax-exempt wrappers.
+defaultAccountQueryText :: Text
+defaultAccountQueryText = "acct:^assets not:acct:\\b(ISA|LISA|JISA|SIPP|pension)\\b"
+
+-- | Compiled default 'Query' corresponding to 'defaultAccountQueryText'.
+defaultAccountQuery :: Query
+defaultAccountQuery =
+  either error id $ parseAccountQuery defaultAccountQueryText
+
+-- | Parse an account regex or compound hledger query for '--account',
+-- rejecting date filters and unsupported query options.
+parseAccountQuery :: Text -> Either String Query
+parseAccountQuery rawText = do
+  (q, qopts) <- parseQuery (fromGregorian 2000 1 1) rawText
+  check q qopts
+  where
+    check q qopts
+      | not (null qopts) =
+          Left "Unsupported query option in --account (e.g. inacct:)."
+      | matchesQuery queryIsDateOrDate2 q =
+          Left "Date filters (date:/date2:) are not supported in --account because UK CGT requires full transaction history to compute Section 104 pools."
+      | otherwise = Right q
+
+accountQueryReader :: ReadM Query
+accountQueryReader = eitherReader (parseAccountQuery . T.pack)
 
 -- Default fees regex
 defaultFeesRegex :: Regexp
@@ -117,7 +148,7 @@ data Options = Options
   { journalFile :: Maybe String,
     commodity :: Text,
     targetCurrency :: Text,
-    accountRegex :: Regexp,
+    accountQuery :: Query,
     feesAcctRegex :: Regexp,
     stampDutyAcctRegex :: Regexp,
     outputFormat :: OutputFormat,
@@ -170,13 +201,13 @@ opts =
               )
         )
     <*> option
-      regexpReader
+      accountQueryReader
       ( long "account"
           <> short 'a'
-          <> help "Account regex for asset"
-          <> value defaultAccountRegex
-          <> showRegexDefault
-          <> metavar "ACCOUNT_REGEX"
+          <> help "Account regex or hledger query for taxable assets"
+          <> value defaultAccountQuery
+          <> showDefaultWith (const (T.unpack defaultAccountQueryText))
+          <> metavar "ACCOUNT_QUERY"
       )
     <*> option
       regexpReader
@@ -400,8 +431,9 @@ runApp outputFn opts@Options {..} = do
 
 -- | Extract chronological 'CgtRow's from a parsed hledger 'Journal'.
 extractJournalRows :: Options -> Journal -> [CgtRow]
-extractJournalRows opts journal =
-  let oracle = journalPriceOracle True journal
+extractJournalRows opts rawJournal =
+  let journal = journalPostingsAddAccountTags rawJournal
+      oracle = journalPriceOracle True journal
       relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns journal
       (_, rows) = foldl (processTxn oracle opts) (0, []) relevantTxns
    in reverse rows
@@ -427,13 +459,12 @@ processTxn oracle Options {..} (currentBal, rows) t =
         Just (_, rate) -> aquantity amt * rate
         Nothing -> if amountHasCommodity targetCurrency amt then aquantity amt else 0
 
-      targetAcct = Acct accountRegex
       -- A. Identify the Asset Posting (The Share Change)
       assetPostings :: [Posting]
       assetPostings =
         filter
           ( \p ->
-              matchesAccount targetAcct (paccount p)
+              matchesPosting accountQuery p
                 && any (amountHasCommodity commodity) (amountsRaw $ pamount p)
           )
           (tpostings t)
