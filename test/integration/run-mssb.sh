@@ -267,6 +267,18 @@ assert_contains "MSSB text 2025/26: total allowable costs £585.34" "Allowable c
 assert_contains "MSSB text 2025/26: net loss -£22.41" "Net gain/loss: -£22.41" "$text_out"
 assert_contains "MSSB text: final S104 pool 14 GOOG (£1,454.07)" "Final Section 104 pool: 14 GOOG (cost £1,454.07)" "$text_out"
 
+# ── 7. cgtcalculator.com pre-rebased split output ────────────────────
+
+echo "=== MSSB Step 7: hledger-ukcgt -o cgtcalculator.com ==="
+web_out="$("${HLEDGER_UKCGT[@]}" -f "$top_journal" -c GOOG -o cgtcalculator.com)"
+if echo "$web_out" | grep -q '^R'; then
+  fail "MSSB cgtcalculator.com: unexpected R row in pre-rebased output"
+else
+  pass "MSSB cgtcalculator.com: omits R rows after pre-rebasing splits"
+fi
+assert_contains "MSSB cgtcalculator.com: pre-split 1 GOOG buy rebased to 20.0000" $'BUY\t25/03/2022\tGOOG\t20.0000' "$web_out"
+assert_contains "MSSB cgtcalculator.com: pre-split 1 GOOG sell rebased to 20.0000" $'SELL\t29/03/2022\tGOOG\t20.0000' "$web_out"
+
 # ── Result ───────────────────────────────────────────────────────────
 
 if [ "$failures" -gt 0 ]; then

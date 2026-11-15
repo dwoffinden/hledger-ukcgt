@@ -7,6 +7,7 @@ module Hledger.Ukcgt
     extractJournalRows,
     readJournalRows,
     processTxn,
+    rebaseSplits,
     CgtRow (..),
     TradeType (..),
     Options (..),
@@ -24,7 +25,7 @@ import Data.Decimal (Decimal, DecimalRaw (..), roundTo)
 import Data.List (find, intercalate, replicate, sortBy)
 import Data.Maybe (fromMaybe, maybe)
 import Data.Text (Text)
-import qualified Data.Text as T (intercalate, isPrefixOf, pack, toUpper, unpack)
+import qualified Data.Text as T (dropWhileEnd, intercalate, isPrefixOf, pack, toUpper, unpack)
 import qualified Data.Text.IO as TIO (putStrLn)
 import Data.Time (Day)
 import Data.Time.Format (defaultTimeLocale, formatTime)
@@ -131,7 +132,7 @@ data OutputFormat
     OutputWebCgtCalculator
   | -- | For https://github.com/cgt-calc/capital-gains-calculator (CSV --raw-file mode)
     OutputKapjiCgtCalc
-  | -- | For https://github.com/mattjgalloway/cgtcalc
+  | -- | For https://github.com/mattjgalloway/cgtcalc and https://github.com/LateGenXer/finance
     OutputGallowayCgtCalc
   | -- | Dumps the internal representation
     OutputDebug
@@ -225,8 +226,42 @@ formatTradeType :: OutputFormat -> TradeType -> String
 formatTradeType _ Buy = "BUY"
 formatTradeType _ Sell = "SELL"
 
-formatQty :: Quantity -> String
-formatQty q = printf "%.4f" (realToFrac q :: Double)
+-- | Format share quantity for cgtcalculator.com with at least 4 decimal places
+-- and up to 8 decimal places when fractional units require finer precision.
+formatWebQty :: Quantity -> String
+formatWebQty q
+  | roundTo 4 q == q = printf "%.4f" q
+  | otherwise = T.unpack . T.dropWhileEnd (== '0') . T.pack $ printf "%.8f" q
+
+-- | Pre-rebase all 'TradeRow' quantities and unit prices into post-restructuring units,
+-- removing 'RestructuringRow's.
+--
+-- Required for 'OutputWebCgtCalculator' because cgtcalculator.com truncates R-rebased
+-- share counts to whole integers (destroying fractional pre-split shares) and allows
+-- at most one R row per stock.
+rebaseSplits :: [CgtRow] -> [CgtRow]
+rebaseSplits = snd . foldr step (1, [])
+  where
+    step :: CgtRow -> (Rational, [CgtRow]) -> (Rational, [CgtRow])
+    step RestructuringRow {..} (cumFactor, acc)
+      | rrOldQty > 0 && rrNewQty > 0 =
+          let factor = toRational rrNewQty / toRational rrOldQty
+           in (cumFactor * factor, acc)
+      | otherwise = (cumFactor, acc)
+    step row@TradeRow {..} (cumFactor, acc)
+      | cumFactor == 1 = (cumFactor, row : acc)
+      | otherwise =
+          let qtyRat = toRational trQty * cumFactor
+              balRat = toRational trBalance * cumFactor
+              grossRat = toRational trGrossAmount
+              priceRat = if qtyRat /= 0 then grossRat / qtyRat else 0
+              rebasedRow =
+                row
+                  { trQty = roundTo 8 (fromRational qtyRat),
+                    trPrice = roundTo 8 (fromRational priceRat),
+                    trBalance = roundTo 8 (fromRational balRat)
+                  }
+           in (cumFactor, rebasedRow : acc)
 
 -- Format the CgtRow into the required string format(s)
 rowToLine :: OutputFormat -> CgtRow -> [Text]
@@ -234,24 +269,16 @@ rowToLine OutputText _ = [] -- OutputText is rendered across all rows via render
 rowToLine OutputWebCgtCalculator (TradeRow {..}) =
   [ T.pack $
       printf
-        (intercalate "\t" ["%s", "%s", "%s", "%.4f", "%.4f", "%.4f", "%.4f"])
+        (intercalate "\t" ["%s", "%s", "%s", "%s", "%.8f", "%.4f", "%.4f"])
         (formatTradeType OutputWebCgtCalculator trType)
         (formatTime defaultTimeLocale "%d/%m/%Y" trDate)
         (T.unpack trCommodity)
-        trQty
+        (formatWebQty trQty)
         trPrice
         trExpenses
         trTax
   ]
-rowToLine OutputWebCgtCalculator rr@(RestructuringRow {..}) =
-  let factor = restructuringFactor rr
-   in [ T.pack $
-          printf
-            (intercalate "\t" ["R", "%s", "%s", "%.6f"])
-            (formatTime defaultTimeLocale "%d/%m/%Y" rrDate)
-            (T.unpack rrCommodity)
-            factor
-      ]
+rowToLine OutputWebCgtCalculator RestructuringRow {} = [] -- Pre-rebased via rebaseSplits
 rowToLine OutputKapjiCgtCalc (TradeRow {..}) =
   let -- Cash flow row for cgt-calc
       -- For BUY: we transfer IN the total cost (positive quantity 1, price = cost)
@@ -362,6 +389,8 @@ runApp outputFn opts@Options {..} = do
   -- Output
   outputRows <- case outputFormat of
     OutputText -> either die return (renderTextReport commodity targetCurrency chronologicalRows)
+    OutputWebCgtCalculator ->
+      return $ concatMap (rowToLine outputFormat) (rebaseSplits chronologicalRows)
     OutputKapjiCgtCalc ->
       return $
         "Date,Action,Symbol,Quantity,Price,Fees,Currency"

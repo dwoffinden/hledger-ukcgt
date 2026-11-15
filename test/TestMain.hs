@@ -480,7 +480,7 @@ testLedgerFileEnvVar = testCase "Finds journal file from LEDGER_FILE env var and
 
     let expectedOutput =
           T.unlines
-            [ "BUY\t15/01/2025\tGOOG\t1.0000\t10.0000\t0.5000\t0.0000"
+            [ "BUY\t15/01/2025\tGOOG\t1.0000\t10.00000000\t0.5000\t0.0000"
             ]
     assertEqual "Output should match expected cgtcalculator CSV format for a Buy" expectedOutput (T.unlines output)
     unsetEnv "LEDGER_FILE"
@@ -512,42 +512,59 @@ testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal an
       assertEqual
         "Output should match expected cgtcalculator CSV format for a Sell"
         ( T.unlines
-            [ "SELL\t20/02/2025\tMSFT\t10.0000\t200.0000\t2.0000\t0.0000"
+            [ "SELL\t20/02/2025\tMSFT\t10.0000\t200.00000000\t2.0000\t0.0000"
             ]
         )
         (T.unlines output)
 
 testSplitTransactionOutput :: TestTree
-testSplitTransactionOutput = testCase "Correctly formats a Split transaction for output" $ do
-  let initialBal = 10
-      -- Split (10 -> 20 shares)
-      splitTxn :: Transaction
-      splitTxn =
-        t
-          (fromGregorian 2023 3 1)
-          "2-for-1 Split"
-          [ p "assets:broker:GOOG" 10 "GOOG", -- The difference
-            p "equity:splits" (-10) "GOOG"
-          ]
-      commodity = "GOOG"
-      journal = addTransaction splitTxn nulljournal
-      oracle = journalPriceOracle False journal
-
-  -- Manually process the transaction
-  let opts = defaultOptions {Lib.commodity = commodity}
-  let (_, rows) =
-        Lib.processTxn
-          oracle
-          opts
-          (initialBal, [])
-          splitTxn
-
-  output <- case rows of
-    [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputWebCgtCalculator row
-    _ -> assertFailure $ "expected one row, but got" ++ show (length rows)
-  -- Expected factor = new/old = 20/10 = 2
-  let expectedOutput = T.unlines ["R\t01/03/2023\tGOOG\t2.000000"]
-  assertEqual "Split transaction output format is correct" expectedOutput output
+testSplitTransactionOutput = testCase "Pre-rebases pre-split fractional trades and omits R rows for cgtcalculator.com" $ do
+  let preSplitBuy =
+        TradeRow
+          (fromGregorian 2022 6 25)
+          Lib.Buy
+          "GOOG"
+          1.553
+          1843.25
+          2862.56725
+          0
+          0
+          1.553
+          "Pre-split vest"
+      split20 = RestructuringRow (fromGregorian 2022 7 18) "GOOG" 1.553 31.06
+      postSplitSell =
+        TradeRow
+          (fromGregorian 2022 10 14)
+          Lib.Sell
+          "GOOG"
+          31.06
+          90
+          2795.4
+          0
+          0
+          0
+          "Post-split sale"
+      consolidation = RestructuringRow (fromGregorian 2023 3 1) "GOOG" 10 1
+  -- Direct rowToLine omits RestructuringRow for OutputWebCgtCalculator
+  assertEqual "RestructuringRow emits no R line" [] (Lib.rowToLine Lib.OutputWebCgtCalculator split20)
+  -- Rebase across 20:1 split preserves exact fractional post-split shares (31.0600, not truncated 31)
+  let rebased = Lib.rebaseSplits [preSplitBuy, split20, postSplitSell]
+      formatted = concatMap (Lib.rowToLine Lib.OutputWebCgtCalculator) rebased
+      expected =
+        [ "BUY\t25/06/2022\tGOOG\t31.0600\t92.16250000\t0.0000\t0.0000",
+          "SELL\t14/10/2022\tGOOG\t31.0600\t90.00000000\t0.0000\t0.0000"
+        ]
+  assertEqual "Pre-split fractional buy is rebased to 31.0600 post-split shares" expected formatted
+  -- Sequential split (20:1) then consolidation (1:10) => net 2x factor, >4dp qty formatted cleanly
+  let fineBuy = preSplitBuy {trQty = 1.11111, trGrossAmount = 222.222}
+      seqFormatted =
+        concatMap
+          (Lib.rowToLine Lib.OutputWebCgtCalculator)
+          (Lib.rebaseSplits [fineBuy, split20, consolidation])
+  assertEqual
+    "Sequential split + consolidation rebases with >4dp precision without trailing zeros"
+    ["BUY\t25/06/2022\tGOOG\t2.22222\t100.00000000\t0.0000\t0.0000"]
+    seqFormatted
 
 testCgtCalcSplitOutput :: TestTree
 testCgtCalcSplitOutput = testCase "Correctly formats a Split transaction for cgt-calc (uses quantity change)" $ do

@@ -18,7 +18,9 @@ Amounts), or output trade data compatible with external calculators:
 - [cgtcalculator.com](https://cgtcalculator.com) (default)
 - [cgt-calc](https://github.com/cgt-calc/capital-gains-calculator)
   (`hledger-ukcgt -o cgt-calc ... | cgt-calc --raw-file -`)
-- [cgtcalc](https://github.com/mattjgalloway/cgtcalc) (`hledger-ukcgt -o cgtcalc ... | cgtcalc -`)
+- [cgtcalc](https://github.com/mattjgalloway/cgtcalc) (`hledger-ukcgt -o cgtcalc ... | cgtcalc -`) and
+  [LateGenXer/finance](https://github.com/LateGenXer/finance) (`cgtcalc.py` /
+  [lategenxer.streamlit.app/CGT_Calculator](https://lategenxer.streamlit.app/CGT_Calculator))
 
 TODO:
 
@@ -61,12 +63,17 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
     Amount, and closing Section 104 pool) followed by a disposal-by-disposal
     matching breakdown.
   - `cgtcalculator.com`: Tab-separated output (compatible with
-    https://cgtcalculator.com). **No header.**
+    https://cgtcalculator.com). **No header.** Stock splits and consolidations
+    are pre-rebased into post-split share quantities and unit prices (avoiding
+    `cgtcalculator.com`'s integer-truncation bug on fractional pre-split shares
+    and single-restructuring limit).
   - `cgt-calc`: CSV output for `cgt-calc --raw-file <file>` RAW mode. **Includes
     header.** Prices are documented in the target currency (e.g. GBP). See
     https://github.com/cgt-calc/capital-gains-calculator.
-  - `cgtcalc`: Space-separated output compatible with `cgtcalc`. See
-    https://github.com/mattjgalloway/cgtcalc.
+  - `cgtcalc`: Space-separated output compatible with both
+    [mattjgalloway/cgtcalc](https://github.com/mattjgalloway/cgtcalc) and
+    [LateGenXer/finance](https://github.com/LateGenXer/finance) (`cgtcalc.py`
+    and [lategenxer.streamlit.app/CGT_Calculator](https://lategenxer.streamlit.app/CGT_Calculator)).
   - `debug`: Dumps the internal representation of the transaction rows,
     including running balance.
   - Default: `cgtcalculator.com`
