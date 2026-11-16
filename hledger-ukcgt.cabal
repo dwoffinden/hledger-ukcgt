@@ -66,6 +66,14 @@ executable hledger-ukcgt
 test-suite hledger-ukcgt-test
   type: exitcode-stdio-1.0
   main-is: TestMain.hs
+  other-modules:
+    Test.Calc
+    Test.Export
+    Test.Extract
+    Test.Helpers
+    Test.ReportText
+    Test.SpinOff
+
   hs-source-dirs: test
   build-depends:
     base,
