@@ -154,8 +154,8 @@ defaultStampDutyRegex = toRegexCI' "^expenses:taxes"
 defaultSplitsRegex :: Regexp
 defaultSplitsRegex = toRegexCI' "^equity:splits"
 
-matchesIncomeOrEquity :: Text -> Bool
-matchesIncomeOrEquity a = "equity" `T.isPrefixOf` a || "income" `T.isPrefixOf` a
+defaultIncomeOrEquityRegex :: Regexp
+defaultIncomeOrEquityRegex = toRegexCI' "^(income|equity)(:|$)"
 
 isoAndHledgerCurrencyCodes :: Set Text
 isoAndHledgerCurrencyCodes =
@@ -497,8 +497,8 @@ runApp outputFn opts@Options {..} = do
     Nothing -> do
       mledgerFile <- lookupEnv "LEDGER_FILE"
       case mledgerFile of
-        Just path -> return path
-        Nothing -> do
+        Just path | not (null path) -> return path
+        _ -> do
           home <- getHomeDirectory
           let defaultPath = home </> ".hledger.journal"
           exists <- doesFileExist defaultPath
@@ -632,7 +632,7 @@ extractJournalPortfolio opts rawJournal =
       resolvedComms = resolveCommodities opts journal
       extractionComms = expandSpinOffFamilies opts journal resolvedComms
       optsExtraction = opts {commodities = extractionComms}
-      oracle = journalPriceOracle True journal
+      oracle = journalPriceOracle False journal
       relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns journal
       step (bals, revAcc) txn =
         let (bals', newRows) = processTxnStep oracle optsExtraction bals txn
@@ -791,7 +791,7 @@ processTxnStep oracle Options {..} balMap t =
       txnTotalStampDuty :: Quantity
       txnTotalStampDuty = abs $ sum $ map toTarget (concatMap postingAmounts stampDutyPostings)
 
-      isIncomeOrEquity = any (matchesIncomeOrEquity . paccount) (tpostings t)
+      isIncomeOrEquity = any (matchesAccount (Acct defaultIncomeOrEquityRegex) . paccount) (tpostings t)
       isSplit = any (matchesAccount (Acct defaultSplitsRegex) . paccount) (tpostings t)
 
       -- Pre-resolve market prices for any spin-off groups in this transaction
@@ -834,14 +834,20 @@ processTxnStep oracle Options {..} balMap t =
             currentBal = Map.findWithDefault 0 comm bals
             newBal = currentBal + netChange
             mSpinParent = detectSpinOffParent isSplit t commPostings comm
-            valueFromCost =
-              case [amt | p <- commPostings, amt <- postingAmounts p, amountHasCommodity comm amt] of
-                [assetAmount] -> do
-                  cost <- acost assetAmount
-                  return $ case cost of
-                    TotalCost costAmt -> abs $ toTarget costAmt
-                    UnitCost costAmt -> abs (toTarget costAmt) * abs netChange
-                _ -> Nothing
+            commAmounts =
+              [ amt
+              | p <- commPostings,
+                amt <- postingAmounts p,
+                amountHasCommodity comm amt
+              ]
+            signedAmountCost amt = do
+              cost <- acost amt
+              return $ case cost of
+                TotalCost costAmt -> abs (toTarget costAmt) * signum (aquantity amt)
+                UnitCost costAmt -> abs (toTarget costAmt) * aquantity amt
+            valueFromCost
+              | null commAmounts = Nothing
+              | otherwise = abs . sum <$> traverse signedAmountCost commAmounts
             balancingPostings =
               [ p
               | p <- tpostings t,
@@ -920,17 +926,20 @@ processTxnStep oracle Options {..} balMap t =
                     srNotes = tdescription t
                   }
               PendingGrant comm qty mktPrice grossAmount newBal ->
-                TradeRow
-                  (tdate t)
-                  Buy
-                  comm
-                  qty
-                  mktPrice
-                  grossAmount
-                  legFees
-                  legTax
-                  newBal
-                  "Spin-off/Grant (Mkt Val Est)"
+                let grantNote
+                      | T.null (tdescription t) = "Grant/Vest (market value)"
+                      | otherwise = tdescription t
+                 in TradeRow
+                      (tdate t)
+                      Buy
+                      comm
+                      qty
+                      mktPrice
+                      grossAmount
+                      legFees
+                      legTax
+                      newBal
+                      grantNote
               PendingBuy comm qty mCost totalVal newBal ->
                 let grossAmount = case mCost of
                       Just _ -> totalVal -- Value from @/@@ is pre-fees

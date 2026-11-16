@@ -38,6 +38,7 @@ module Hledger.Ukcgt.Calc
 
     -- * Calculation Engine
     calculateCgt,
+    calculateCommodityCgt,
     calculatePortfolioCgt,
     approximateSpinOffs,
 
@@ -996,6 +997,48 @@ rowInvolvedCommodities :: CgtRow -> [Text]
 rowInvolvedCommodities SpinOffRow {..} = [srParentCommodity, srCommodity]
 rowInvolvedCommodities r = [cgtRowCommodity r]
 
+-- | Calculate UK CGT across all tax years for a specific single commodity from a list of
+-- 'CgtRow's (which may also include ancestor/sibling rows required for spin-off cost basis).
+calculateCommodityCgt :: Text -> [CgtRow] -> Either CalcError CgtReport
+calculateCommodityCgt targetComm rows
+  | null rows =
+      Right
+        CgtReport
+          { crTaxYears = [],
+            crCorporateActions = [],
+            crFinalPool = emptyPool
+          }
+  | otherwise = do
+      PortfolioCgtReport {..} <- calculatePortfolioCgt [targetComm] rows
+      let summaries =
+            [ ( buildTaxYearSummary
+                  ptysTaxYear
+                  ptysDisposals
+                  ( maybe
+                      emptyPool
+                      cypClosingPool
+                      (case ptysClosingPools of c : _ -> Just c; [] -> Nothing)
+                  )
+              )
+                { tysPhysicalClosingQty =
+                    maybe
+                      0
+                      cypPhysicalClosingQty
+                      (case ptysClosingPools of c : _ -> Just c; [] -> Nothing)
+                }
+            | PortfolioTaxYearSummary {..} <- pcrTaxYears
+            ]
+          finalPool =
+            case pcrFinalPools of
+              (_, p) : _ -> p
+              [] -> emptyPool
+      Right
+        CgtReport
+          { crTaxYears = summaries,
+            crCorporateActions = pcrCorporateActions,
+            crFinalPool = finalPool
+          }
+
 -- | Calculate UK CGT across all tax years from a list of 'CgtRow's for a single commodity.
 calculateCgt :: [CgtRow] -> Either CalcError CgtReport
 calculateCgt [] =
@@ -1005,37 +1048,8 @@ calculateCgt [] =
         crCorporateActions = [],
         crFinalPool = emptyPool
       }
-calculateCgt rows@(firstRow : _) = do
-  let targetComm = cgtRowCommodity firstRow
-  PortfolioCgtReport {..} <- calculatePortfolioCgt [targetComm] rows
-  let summaries =
-        [ ( buildTaxYearSummary
-              ptysTaxYear
-              ptysDisposals
-              ( maybe
-                  emptyPool
-                  cypClosingPool
-                  (case ptysClosingPools of c : _ -> Just c; [] -> Nothing)
-              )
-          )
-            { tysPhysicalClosingQty =
-                maybe
-                  0
-                  cypPhysicalClosingQty
-                  (case ptysClosingPools of c : _ -> Just c; [] -> Nothing)
-            }
-        | PortfolioTaxYearSummary {..} <- pcrTaxYears
-        ]
-      finalPool =
-        case pcrFinalPools of
-          (_, p) : _ -> p
-          [] -> emptyPool
-  Right
-    CgtReport
-      { crTaxYears = summaries,
-        crCorporateActions = pcrCorporateActions,
-        crFinalPool = finalPool
-      }
+calculateCgt rows@(firstRow : _) =
+  calculateCommodityCgt (cgtRowCommodity firstRow) rows
 
 -- | Calculate UK CGT across all tax years for a portfolio of commodities, running
 -- same-day and 30-day B&B matching per commodity, walking Section 104 pools chronologically

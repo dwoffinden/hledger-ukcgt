@@ -715,7 +715,29 @@ testVestTransaction = testCase "Correctly identifies a Vest transaction as a Buy
       assertEqual "Total fees are correct" 0 trExpenses
       assertEqual "Total tax is correct" 0 trTax
       assertEqual "Balance is correct" 2.121 trBalance
+      assertEqual "Preserves transaction description on vest" "Vest @ $1,431.97" trNotes
     _ -> assertFailure $ "Expected exactly one TradeRow for Vest, but got " ++ show (length rows)
+
+  -- Also verify capitalized Income:GSU account matching and multi-tranche @ cost summing
+  jMulti <-
+    readJournal'' $
+      T.unlines
+        [ "P 2024-06-25 GOOG £140",
+          "",
+          "2024-06-25 Capitalized Income:GSU vest",
+          "  assets:broker      2 GOOG",
+          "  Income:GSU        -2 GOOG",
+          "",
+          "2024-07-25 Multi-tranche priced vest",
+          "  assets:broker      2 GOOG @ £150",
+          "  assets:broker      3 GOOG @ £150",
+          "  Income:GSU"
+        ]
+  case Lib.extractJournalRows (defaultOptions {Lib.commodities = ["GOOG"]}) jMulti of
+    [r1@TradeRow {}, r2@TradeRow {}] -> do
+      assertEqual "Capitalized Income:GSU uses P market price (£280)" 280 (trGrossAmount r1)
+      assertEqual "Multi-tranche @ postings sum explicit costs (£750)" 750 (trGrossAmount r2)
+    other -> assertFailure $ "Expected 2 TradeRows, got " ++ show (length other)
 
 testSaleWithTotalCost :: TestTree
 testSaleWithTotalCost = testCase "Correctly processes a Sale with '@@' total cost" $ do
@@ -2147,6 +2169,14 @@ testSpinOffs =
                 assertEqual "GEV-only allowable cost is £120" 120 (Calc.ptysAllowableCosts ptys)
                 assertEqual "GEV-only gain is £230" 230 (Calc.ptysTotalGains ptys)
               other -> assertFailure $ "Expected 1 tax year for GEV, got " ++ show (length other)
+        case Calc.calculateCommodityCgt "GEV" gevRows of
+          Left err -> assertFailure (Calc.formatCalcError err)
+          Right gevSingleRep ->
+            case Calc.crTaxYears gevSingleRep of
+              [tys] -> do
+                assertEqual "calculateCommodityCgt GEV allowable cost is £120" 120 (Calc.tysAllowableCosts tys)
+                assertEqual "calculateCommodityCgt GEV gain is £230" 230 (Calc.tysTotalGains tys)
+              other -> assertFailure $ "Expected 1 tax year from calculateCommodityCgt, got " ++ show (length other)
         -- cgt-calc format emits SPIN_OFF rows
         let cgtCalcLines = concatMap (Lib.rowToLine Lib.OutputKapjiCgtCalc) rows
         assertBool
@@ -2312,7 +2342,41 @@ testSpinOffs =
         case Calc.approximateSpinOffs rPartial of
           Left err -> assertFailure (Calc.formatCalcError err)
           Right (warns, _) ->
-            assertEqual "Emits 1 warning when parent had disposals before and after spin-off" 1 (length warns)
+            assertEqual "Emits 1 warning when parent had disposals before and after spin-off" 1 (length warns),
+      testCase "Historical GBP @ trade cost does not shadow newer 2-hop USD P directives on spin-off" $ do
+        -- Regression test: journalPriceOracle True would infer a 1-hop GE -> £10 price from the
+        -- 2021 pre-consolidation GBP purchase and prefer that shorter path over 2023 2-hop USD
+        -- P directives (GE -> $80 -> £64 and GEHC -> $60 -> £48).
+        jTwoHop <-
+          readJournal'' $
+            T.unlines
+              [ "2021-02-04 Pre-consolidation GBP purchase",
+                "  assets:broker  80 GE @ £10",
+                "  assets:cash   -£800",
+                "",
+                "2021-08-02 1:8 consolidation",
+                "  assets:broker  -70 GE =* 10 GE",
+                "  equity:splits",
+                "",
+                "P 2023-01-04 $ £0.80",
+                "P 2023-01-04 GE $75",
+                "P 2023-01-04 GEHC $50",
+                "",
+                "2023-01-04 GEHC spin-off  ; spinoff: GE",
+                "  assets:broker  5 GEHC =* 5 GEHC",
+                "  equity:splits"
+              ]
+        -- 2023 USD P directives in GBP: GE = £60 (10 * £60 = £600, 75%), GEHC = £40 (5 * £40 = £200, 25%)
+        let (comms, rows) = Lib.extractJournalPortfolio defaultOptions jTwoHop
+        case Calc.calculatePortfolioCgt comms rows of
+          Left err -> assertFailure (Calc.formatCalcError err)
+          Right Calc.PortfolioCgtReport {..} ->
+            assertEqual
+              "Uses 2023 2-hop USD P directives (£600 GE / £200 GEHC), not stale 2021 @ £10"
+              [ ("GE", Calc.S104Pool 10 600),
+                ("GEHC", Calc.S104Pool 5 200)
+              ]
+              pcrFinalPools
     ]
 
 withHomeDirectory :: FilePath -> IO () -> IO ()
