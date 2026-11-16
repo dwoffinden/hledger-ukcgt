@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dump daily ECB EUR/GBP/USD reference rates in hledger price format."""
+"""Dump daily ECB EUR/GBP/USD reference rates in chronological hledger price format."""
 
 import argparse
 import csv
@@ -19,6 +19,7 @@ def dump_fx_prices(since_year: int) -> None:
     with urllib.request.urlopen(ECB_URL, timeout=30) as resp:
         payload = resp.read()
 
+    rows_by_date: list[tuple[date, Decimal, Decimal]] = []
     with ZipFile(BytesIO(payload)) as zf, zf.open(CSV_NAME) as raw_csv:
         for row in csv.DictReader(TextIOWrapper(raw_csv, "utf-8")):
             d = date.fromisoformat(row["Date"])
@@ -27,8 +28,11 @@ def dump_fx_prices(since_year: int) -> None:
             gbp, usd = row.get("GBP", ""), row.get("USD", "")
             if gbp in ("", "N/A") or usd in ("", "N/A"):
                 continue
-            print(f"P {d.isoformat()} € ${Decimal(usd)}")
-            print(f"P {d.isoformat()} € £{Decimal(gbp)}")
+            rows_by_date.append((d, Decimal(usd), Decimal(gbp)))
+
+    for d, usd_rate, gbp_rate in sorted(rows_by_date):
+        print(f"P {d.isoformat()} € ${usd_rate}")
+        print(f"P {d.isoformat()} € £{gbp_rate}")
 
 
 def main() -> None:

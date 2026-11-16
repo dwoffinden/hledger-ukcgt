@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import sys
 import urllib.request
 from decimal import Decimal
 
@@ -47,7 +48,12 @@ def main() -> None:
         help="Ticker symbol to fetch (default: GOOG).",
     )
     args = parser.parse_args()
-    token = os.environ["TIINGO_API_KEY"]
+    token = os.environ.get("TIINGO_API_KEY", "").strip()
+    if not token:
+        sys.exit(
+            "Error: TIINGO_API_KEY environment variable is not set "
+            "(obtain a free API token at https://www.tiingo.com/)."
+        )
     dump_tiingo_prices(args.symbol, args.since_year, token)
 
 

@@ -1,19 +1,38 @@
 cabal-version: 3.0
 name: hledger-ukcgt
 version: 3
+synopsis: Calculate UK Capital Gains Tax from hledger journals
+description:
+  Calculate UK Capital Gains Tax across single or multiple investment assets
+  from a hledger journal (covering same-day matching, 30-day Bed & Breakfast
+  matching, Section 104 pooling, stock splits/consolidations, and corporate
+  spin-offs/demergers), or export trade data for external calculators
+  (cgt-calc, cgtcalc, LateGenXer/finance, and cgtcalculator.com).
+
+license: GPL-3.0-or-later
+license-file: LICENSE
+category: Finance
 build-type: Simple
+extra-doc-files:
+  README.md
+
 extra-source-files:
+  examples/mssb/*.csv
   examples/mssb/*.journal
+  examples/mssb/*.py
+  examples/mssb/*.rules
+  examples/mssb/README.md
   test/fixtures/*.journal
+  test/integration/*.sh
 
 library hledger-ukcgt-lib
   exposed-modules:
     Hledger.Ukcgt
     Hledger.Ukcgt.Calc
-    Hledger.Ukcgt.Printf
     Hledger.Ukcgt.Types
 
   other-modules:
+    Hledger.Ukcgt.Printf
     Paths_hledger_ukcgt
 
   autogen-modules:
@@ -44,7 +63,6 @@ executable hledger-ukcgt
 
   default-language: Haskell2010
 
--- Test Suite
 test-suite hledger-ukcgt-test
   type: exitcode-stdio-1.0
   main-is: TestMain.hs
@@ -56,7 +74,6 @@ test-suite hledger-ukcgt-test
     filepath,
     hledger-lib,
     hledger-ukcgt-lib,
-    silently,
     tasty,
     tasty-hunit,
     temporary,

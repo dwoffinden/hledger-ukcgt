@@ -1,5 +1,5 @@
 {
-  description = "hledger-ukcgt: UK Capital Gains Tax CSV generator";
+  description = "hledger-ukcgt: Calculate UK Capital Gains Tax from hledger journals";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -86,8 +86,8 @@
           };
 
           # End-to-end integration tests: HMRC worked examples
-          # Pipes hledger-ukcgt output through cgtcalc and cgt-calc,
-          # verifying both produce the HMRC-expected CGT gains.
+          # Verifies native hledger-ukcgt (-o text) alongside cgtcalc and cgt-calc,
+          # checking that all three produce the HMRC-expected CGT gains.
           integration-hmrc =
             pkgs.runCommand "integration-hmrc"
               {
@@ -108,7 +108,7 @@
 
           # End-to-end integration test: Morgan Stanley (MSSB) CSVs + rules
           # Converts CSV exports via hledger print, checks balance assertions,
-          # and verifies hledger-ukcgt output through cgtcalc and cgt-calc.
+          # and verifies native hledger-ukcgt (-o text), cgtcalc, and cgt-calc.
           integration-mssb =
             pkgs.runCommand "integration-mssb"
               {

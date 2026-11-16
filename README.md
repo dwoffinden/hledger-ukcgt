@@ -24,10 +24,12 @@ external calculators:
   [lategenxer.streamlit.app/CGT_Calculator](https://lategenxer.streamlit.app/CGT_Calculator))
 - [cgtcalculator.com](https://cgtcalculator.com) (`hledger-ukcgt -o cgtcalculator.com ...`)
 
-TODO:
+### Known Limitations
 
-- equalisation payments and notional distributions for accumulating funds. n.b.
-  https://github.com/KapJI/capital-gains-calculator/issues/253
+- Equalisation payments and notional excess reportable income (ERI)
+  distributions for accumulating / offshore reporting funds are not modelled
+  automatically (see also
+  [cgt-calc#253](https://github.com/cgt-calc/capital-gains-calculator/issues/253)).
 
 ## Usage
 

@@ -251,7 +251,7 @@ opts =
           ( long "file"
               <> short 'f'
               <> help "Path to hledger journal (optional, defaults to LEDGER_FILE or ~/.hledger.journal)"
-              <> metavar "JOURNAL_FILE"
+              <> metavar "FILE"
           )
       )
     <*> many
@@ -294,7 +294,7 @@ opts =
           <> help "Regex for stamp duty accounts"
           <> value defaultStampDutyRegex
           <> showRegexDefault
-          <> metavar "TAX_REGEX"
+          <> metavar "STAMP_DUTY_REGEX"
       )
     <*> option
       outputFormatReader
@@ -302,6 +302,7 @@ opts =
           <> short 'o'
           <> help "Output format: text, cgtcalculator.com, cgt-calc, cgtcalc, debug (default: text)"
           <> value OutputText
+          <> metavar "FORMAT"
       )
     <*> ( flag Nothing (Just 1) (long "debug" <> internal)
             <|> optional
