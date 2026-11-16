@@ -5,7 +5,11 @@ module Hledger.Ukcgt
   ( main,
     runApp,
     extractJournalRows,
+    extractJournalPortfolio,
     readJournalRows,
+    readJournalPortfolio,
+    resolveCommodities,
+    isCurrencyCommodity,
     processTxn,
     rebaseSplits,
     CgtRow (..),
@@ -22,23 +26,28 @@ module Hledger.Ukcgt
 where
 
 import Control.Monad.Trans.Except (runExceptT)
-import Data.Decimal (Decimal, DecimalRaw (..), roundTo)
-import Data.List (find, intercalate, replicate, sortBy)
-import Data.Maybe (fromMaybe, maybe)
+import Data.Char (GeneralCategory (CurrencySymbol), generalCategory, isAsciiUpper)
+import qualified Data.Currency as DC
+import Data.Decimal (roundTo)
+import Data.List (foldl', intercalate, nub, sortBy)
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
+import Data.Maybe (fromMaybe)
+import Data.Set (Set)
+import qualified Data.Set as Set
 import Data.Text (Text)
-import qualified Data.Text as T (dropWhileEnd, intercalate, isPrefixOf, pack, toUpper, unpack)
+import qualified Data.Text as T (all, any, dropWhileEnd, isPrefixOf, null, pack, strip, toUpper, unpack)
 import qualified Data.Text.IO as TIO (putStrLn)
 import Data.Time (Day, fromGregorian)
 import Data.Time.Format (defaultTimeLocale, formatTime)
 import Hledger.Data.Amount (amountsRaw)
+import qualified Hledger.Data.Currency as HC
 import Hledger.Data.Journal (journalPostingsAddAccountTags)
 import Hledger.Data.Types
   ( Amount,
     AmountCost (..),
     CommoditySymbol,
     Journal,
-    MarketPrice,
-    MixedAmount,
     Posting,
     Quantity,
     Transaction,
@@ -63,7 +72,7 @@ import Hledger.Query
   )
 import Hledger.Read (readJournalFile)
 import Hledger.Read.InputOptions (definputopts)
-import Hledger.Ukcgt.Calc (renderTextReport)
+import Hledger.Ukcgt.Calc (renderPortfolioTextReport)
 import Hledger.Ukcgt.Printf ()
 import Hledger.Ukcgt.Types (CgtRow (..), TradeType (..), restructuringFactor)
 import Hledger.Utils.Regex (Regexp, reString, toRegexCI, toRegexCI')
@@ -81,14 +90,13 @@ import Options.Applicative
     info,
     internal,
     long,
+    many,
     metavar,
     option,
     optional,
     short,
-    showDefault,
     showDefaultWith,
     strOption,
-    switch,
     value,
     (<**>),
     (<|>),
@@ -143,10 +151,43 @@ defaultSplitsRegex = toRegexCI' "^equity:splits"
 matchesIncomeOrEquity :: Text -> Bool
 matchesIncomeOrEquity a = "equity" `T.isPrefixOf` a || "income" `T.isPrefixOf` a
 
+isoAndHledgerCurrencyCodes :: Set Text
+isoAndHledgerCurrencyCodes =
+  Set.fromList $
+    "GBX"
+      : [T.pack (show (DC.alpha c)) | c <- DC.currencies]
+      ++ [T.toUpper code | (_, code, _) <- HC.currencies, not (T.null code)]
+
+nonTickerCurrencySymbols :: Set Text
+nonTickerCurrencySymbols =
+  Set.fromList
+    [ sym
+    | (_, _, sym) <- HC.currencies,
+      not (T.null sym),
+      not (T.all isAsciiUpper sym)
+    ]
+
+-- | Determine whether a commodity symbol represents a currency (rather than a
+-- chargeable investment asset) for automatic commodity discovery.
+--
+-- Checks the configured target currency, Unicode currency symbols ('£', '$', '€', ...),
+-- all ISO-4217 codes from @currency-codes@, @hledger@ currency codes and non-uppercase
+-- currency symbols ('kr', 'zł', ...), and UK pence ('GBX' / 'GBp').
+isCurrencyCommodity :: Text -> CommoditySymbol -> Bool
+isCurrencyCommodity targetCurr comm =
+  let stripped = T.strip comm
+      upper = T.toUpper stripped
+   in T.null stripped
+        || stripped == targetCurr
+        || upper == T.toUpper targetCurr
+        || T.any (\ch -> generalCategory ch == CurrencySymbol) stripped
+        || Set.member upper isoAndHledgerCurrencyCodes
+        || Set.member stripped nonTickerCurrencySymbols
+
 -- 1. Configuration & CLI
 data Options = Options
   { journalFile :: Maybe String,
-    commodity :: Text,
+    commodities :: [Text],
     targetCurrency :: Text,
     accountQuery :: Query,
     feesAcctRegex :: Regexp,
@@ -184,14 +225,15 @@ opts =
               <> metavar "JOURNAL_FILE"
           )
       )
-    <*> ( T.pack
-            <$> strOption
-              ( long "commodity"
-                  <> short 'c'
-                  <> help "Commodity symbol (e.g. GOOG)"
-                  <> metavar "SYMBOL"
-              )
-        )
+    <*> many
+      ( T.pack
+          <$> strOption
+            ( long "commodity"
+                <> short 'c'
+                <> help "Commodity symbol to include (repeatable; defaults to all non-currency commodities in matched accounts)"
+                <> metavar "SYMBOL"
+            )
+      )
     <*> ( T.pack
             <$> strOption
               ( long "target-currency"
@@ -271,28 +313,31 @@ formatWebQty q
 -- share counts to whole integers (destroying fractional pre-split shares) and allows
 -- at most one R row per stock.
 rebaseSplits :: [CgtRow] -> [CgtRow]
-rebaseSplits = snd . foldr step (1, [])
+rebaseSplits = snd . foldr step (Map.empty, [])
   where
-    step :: CgtRow -> (Rational, [CgtRow]) -> (Rational, [CgtRow])
-    step RestructuringRow {..} (cumFactor, acc)
+    step :: CgtRow -> (Map CommoditySymbol Rational, [CgtRow]) -> (Map CommoditySymbol Rational, [CgtRow])
+    step RestructuringRow {..} (factors, acc)
       | rrOldQty > 0 && rrNewQty > 0 =
           let factor = toRational rrNewQty / toRational rrOldQty
-           in (cumFactor * factor, acc)
-      | otherwise = (cumFactor, acc)
-    step row@TradeRow {..} (cumFactor, acc)
-      | cumFactor == 1 = (cumFactor, row : acc)
-      | otherwise =
-          let qtyRat = toRational trQty * cumFactor
-              balRat = toRational trBalance * cumFactor
-              grossRat = toRational trGrossAmount
-              priceRat = if qtyRat /= 0 then grossRat / qtyRat else 0
-              rebasedRow =
-                row
-                  { trQty = roundTo 8 (fromRational qtyRat),
-                    trPrice = roundTo 8 (fromRational priceRat),
-                    trBalance = roundTo 8 (fromRational balRat)
-                  }
-           in (cumFactor, rebasedRow : acc)
+              prev = Map.findWithDefault 1 rrCommodity factors
+           in (Map.insert rrCommodity (prev * factor) factors, acc)
+      | otherwise = (factors, acc)
+    step row@TradeRow {..} (factors, acc) =
+      let cumFactor = Map.findWithDefault 1 trCommodity factors
+       in if cumFactor == 1
+            then (factors, row : acc)
+            else
+              let qtyRat = toRational trQty * cumFactor
+                  balRat = toRational trBalance * cumFactor
+                  grossRat = toRational trGrossAmount
+                  priceRat = if qtyRat /= 0 then grossRat / qtyRat else 0
+                  rebasedRow =
+                    row
+                      { trQty = roundTo 8 (fromRational qtyRat),
+                        trPrice = roundTo 8 (fromRational priceRat),
+                        trBalance = roundTo 8 (fromRational balRat)
+                      }
+               in (factors, rebasedRow : acc)
 
 -- Format the CgtRow into the required string format(s)
 rowToLine :: OutputFormat -> CgtRow -> [Text]
@@ -415,11 +460,12 @@ runApp outputFn opts@Options {..} = do
             then return defaultPath
             else die "Could not find a journal file. Please specify one with -f, set LEDGER_FILE, or create ~/.hledger.journal."
 
-  -- Load Journal & Extract Rows
-  chronologicalRows <- readJournalRows journalPath opts >>= either die return
+  -- Load Journal & Extract Portfolio
+  (resolvedComms, chronologicalRows) <- readJournalPortfolio journalPath opts >>= either die return
   -- Output
   outputRows <- case outputFormat of
-    OutputText -> either die return (renderTextReport commodity targetCurrency chronologicalRows)
+    OutputText ->
+      either die return (renderPortfolioTextReport resolvedComms targetCurrency chronologicalRows)
     OutputWebCgtCalculator ->
       return $ concatMap (rowToLine outputFormat) (rebaseSplits chronologicalRows)
     OutputKapjiCgtCalc ->
@@ -429,20 +475,57 @@ runApp outputFn opts@Options {..} = do
     _ -> return $ concatMap (rowToLine outputFormat) chronologicalRows
   mapM_ outputFn outputRows
 
--- | Extract chronological 'CgtRow's from a parsed hledger 'Journal'.
-extractJournalRows :: Options -> Journal -> [CgtRow]
-extractJournalRows opts rawJournal =
+-- | Resolve the target commodities to calculate for a 'Journal':
+-- returns explicit '-c' symbols (deduplicated in CLI order) if given,
+-- or auto-discovers all non-currency commodities on postings matching 'accountQuery'.
+resolveCommodities :: Options -> Journal -> [CommoditySymbol]
+resolveCommodities Options {..} rawJournal =
   let journal = journalPostingsAddAccountTags rawJournal
+      requested = nub [c | c <- commodities, not (T.null c)]
+   in if not (null requested)
+        then requested
+        else
+          Set.toAscList $
+            Set.fromList
+              [ sym
+              | txn <- jtxns journal,
+                p <- tpostings txn,
+                matchesPosting accountQuery p,
+                amt <- postingAmounts p,
+                let sym = acommodity amt,
+                not (isCurrencyCommodity targetCurrency sym)
+              ]
+
+-- | Extract resolved target commodities and chronological 'CgtRow's from a parsed 'Journal'.
+extractJournalPortfolio :: Options -> Journal -> ([CommoditySymbol], [CgtRow])
+extractJournalPortfolio opts rawJournal =
+  let journal = journalPostingsAddAccountTags rawJournal
+      resolvedComms = resolveCommodities opts journal
+      optsResolved = opts {commodities = resolvedComms}
       oracle = journalPriceOracle True journal
       relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns journal
-      (_, rows) = foldl (processTxn oracle opts) (0, []) relevantTxns
-   in reverse rows
+      step (bals, revAcc) txn =
+        let (bals', newRows) = processTxnStep oracle optsResolved bals txn
+         in (bals', reverse newRows ++ revAcc)
+      (_, revRows) =
+        if null resolvedComms
+          then (Map.empty, [])
+          else foldl' step (Map.empty, []) relevantTxns
+   in (resolvedComms, reverse revRows)
+
+-- | Extract chronological 'CgtRow's from a parsed hledger 'Journal'.
+extractJournalRows :: Options -> Journal -> [CgtRow]
+extractJournalRows opts rawJournal = snd (extractJournalPortfolio opts rawJournal)
+
+-- | Read a journal file from disk and extract resolved commodities + chronological 'CgtRow's.
+readJournalPortfolio :: FilePath -> Options -> IO (Either String ([CommoditySymbol], [CgtRow]))
+readJournalPortfolio journalPath opts = do
+  jRes <- runExceptT $ readJournalFile definputopts journalPath
+  return $ fmap (extractJournalPortfolio opts) jRes
 
 -- | Read a journal file from disk and extract chronological 'CgtRow's.
 readJournalRows :: FilePath -> Options -> IO (Either String [CgtRow])
-readJournalRows journalPath opts = do
-  jRes <- runExceptT $ readJournalFile definputopts journalPath
-  return $ fmap (extractJournalRows opts) jRes
+readJournalRows journalPath opts = fmap snd <$> readJournalPortfolio journalPath opts
 
 amountHasCommodity :: CommoditySymbol -> Amount -> Bool
 amountHasCommodity comm amt = acommodity amt == comm
@@ -450,140 +533,230 @@ amountHasCommodity comm amt = acommodity amt == comm
 postingAmounts :: Posting -> [Amount]
 postingAmounts = amountsRaw . pamount
 
+data PendingLeg
+  = PendingRestruct CommoditySymbol Quantity Quantity
+  | PendingGrant CommoditySymbol Quantity Quantity Quantity Quantity
+  | PendingBuy CommoditySymbol Quantity (Maybe Quantity) Quantity Quantity
+  | PendingSell CommoditySymbol Quantity Quantity Quantity
+
+legWeight :: PendingLeg -> Maybe Quantity
+legWeight PendingRestruct {} = Nothing
+legWeight (PendingGrant _ _ _ gross _) = Just gross
+legWeight (PendingBuy _ _ _ totalVal _) = Just totalVal
+legWeight (PendingSell _ _ totalVal _) = Just totalVal
+
+isBuyLeg :: PendingLeg -> Bool
+isBuyLeg PendingGrant {} = True
+isBuyLeg PendingBuy {} = True
+isBuyLeg _ = False
+
+-- | Apportion a non-negative fee or tax total pro-rata across positive weights,
+-- assigning any sub-8dp rounding remainder to the final leg so the sum is exact.
+apportionAmount :: Quantity -> [Quantity] -> [Quantity]
+apportionAmount _ [] = []
+apportionAmount total weights
+  | total == 0 = replicate (length weights) 0
+  | otherwise =
+      let totalWeight = toRational (sum weights)
+          n = toInteger (length weights)
+          shares =
+            [ roundTo 8 $
+                fromRational $
+                  if totalWeight > 0
+                    then toRational total * (toRational w / totalWeight)
+                    else toRational total / fromInteger n
+            | w <- init weights
+            ]
+       in shares ++ [total - sum shares]
+
 -- 4. Transaction Processor
-processTxn :: PriceOracle -> Options -> (Quantity, [CgtRow]) -> Transaction -> (Quantity, [CgtRow])
-processTxn oracle Options {..} (currentBal, rows) t =
-  -- Convert an Amount to the target currency using the oracle
-  let toTarget :: Amount -> Quantity
+processTxn ::
+  PriceOracle ->
+  Options ->
+  (Map CommoditySymbol Quantity, [CgtRow]) ->
+  Transaction ->
+  (Map CommoditySymbol Quantity, [CgtRow])
+processTxn oracle opts (bals, rows) txn =
+  let (bals', newRows) = processTxnStep oracle opts bals txn
+   in (bals', rows ++ newRows)
+
+processTxnStep ::
+  PriceOracle ->
+  Options ->
+  Map CommoditySymbol Quantity ->
+  Transaction ->
+  (Map CommoditySymbol Quantity, [CgtRow])
+processTxnStep oracle Options {..} balMap t =
+  let -- Convert an Amount to the target currency using the oracle (or explicit @/@@ cost fallback)
+      toTarget :: Amount -> Quantity
       toTarget amt = case oracle (tdate t, acommodity amt, Just targetCurrency) of
         Just (_, rate) -> aquantity amt * rate
-        Nothing -> if amountHasCommodity targetCurrency amt then aquantity amt else 0
+        Nothing
+          | amountHasCommodity targetCurrency amt -> aquantity amt
+          | otherwise ->
+              case acost amt of
+                Just (TotalCost costAmt) -> abs (toTarget costAmt) * signum (aquantity amt)
+                Just (UnitCost costAmt) -> abs (toTarget costAmt) * aquantity amt
+                Nothing -> 0
 
-      -- A. Identify the Asset Posting (The Share Change)
-      assetPostings :: [Posting]
-      assetPostings =
-        filter
-          ( \p ->
-              matchesPosting accountQuery p
-                && any (amountHasCommodity commodity) (amountsRaw $ pamount p)
-          )
-          (tpostings t)
-      netChange :: Quantity
-      netChange =
-        sum $
-          map
-            (sum . map aquantity . filter (amountHasCommodity commodity) . postingAmounts)
-            assetPostings
-      newBal :: Quantity
-      newBal = currentBal + netChange
-      -- B. Identify Value
-      -- Try to get value from @ or @@ on the asset posting
-      valueFromCost :: Maybe Quantity
-      valueFromCost =
-        case assetPostings of
-          [p] ->
-            do
-              assetAmount <- find (amountHasCommodity commodity) (postingAmounts p)
-              cost <- acost assetAmount
-              return $ case cost of
-                TotalCost costAmt -> abs $ toTarget costAmt
-                UnitCost costAmt -> toTarget costAmt * abs netChange
-          _ -> Nothing -- No single asset posting, or multiple. Fallback.
+      requested = nub [c | c <- commodities, not (T.null c)]
+      isTarget sym
+        | not (null requested) = sym `elem` requested
+        | otherwise = not (isCurrencyCommodity targetCurrency sym)
 
-      -- Identify fees in target currency
+      matchedAssetPostings :: [Posting]
+      matchedAssetPostings = filter (matchesPosting accountQuery) (tpostings t)
+
+      activeComms :: [CommoditySymbol]
+      activeComms =
+        nub
+          [ sym
+          | p <- matchedAssetPostings,
+            amt <- postingAmounts p,
+            let sym = acommodity amt,
+            isTarget sym
+          ]
+
+      -- Identify fees & stamp duty in target currency across the transaction
       feesAcct = Acct feesAcctRegex
       feePostings :: [Posting]
       feePostings = filter (matchesAccount feesAcct . paccount) (tpostings t)
-      totalFees :: Quantity
-      totalFees = abs $ sum $ map toTarget (concatMap postingAmounts feePostings)
+      txnTotalFees :: Quantity
+      txnTotalFees = abs $ sum $ map toTarget (concatMap postingAmounts feePostings)
 
-      -- Identify stamp duty in target currency
       stampDutyAcct = Acct stampDutyAcctRegex
       stampDutyPostings :: [Posting]
       stampDutyPostings = filter (matchesAccount stampDutyAcct . paccount) (tpostings t)
-      totalStampDuty :: Quantity
-      totalStampDuty = abs $ sum $ map toTarget (concatMap postingAmounts stampDutyPostings)
+      txnTotalStampDuty :: Quantity
+      txnTotalStampDuty = abs $ sum $ map toTarget (concatMap postingAmounts stampDutyPostings)
 
-      -- Fallback: get value from balancing postings
-      balancingPostings :: [Posting]
-      balancingPostings =
-        [ p
-        | p <- tpostings t,
-          p `notElem` assetPostings,
-          p `notElem` feePostings,
-          p `notElem` stampDutyPostings
-        ]
-      valueFromBalancingPostings :: Quantity
-      valueFromBalancingPostings =
-        abs $ sum $ map toTarget (concatMap postingAmounts balancingPostings)
-
-      totalValue :: Quantity
-      totalValue = fromMaybe valueFromBalancingPostings valueFromCost
-
-      -- Heuristics for Event Type
       isIncomeOrEquity = any (matchesIncomeOrEquity . paccount) (tpostings t)
       isSplit = any (matchesAccount (Acct defaultSplitsRegex) . paccount) (tpostings t)
 
-      -- D. Create the new row based on transaction type
-      maybeNewRow :: Maybe CgtRow
-      maybeNewRow
-        -- 1. Split / Consolidation (Quantity changes, no value change)
-        | isSplit = Just $ RestructuringRow (tdate t) commodity currentBal newBal
-        -- 2. Spin-off / Grant (Positive Change, No Cash Cost)
-        | netChange > 0 && totalValue < 0.01 && isIncomeOrEquity =
-            let mktPrice = getMarketValue oracle (tdate t) commodity targetCurrency
-                grossAmount = mktPrice * netChange
-             in Just $
-                  TradeRow
-                    (tdate t)
-                    Buy
-                    commodity
-                    netChange
-                    mktPrice
-                    grossAmount
-                    totalFees
-                    totalStampDuty
-                    newBal
-                    "Spin-off/Grant (Mkt Val Est)"
-        -- 3. Standard Buy (Positive Change, Paid Cash)
-        | netChange > 0 =
-            let grossAmount = case valueFromCost of
-                  Just _ -> totalValue -- Value from @/@@ is pre-fees
-                  Nothing -> totalValue - totalFees - totalStampDuty
-                price = if netChange /= 0 then grossAmount / netChange else 0
-             in Just $
-                  TradeRow
-                    (tdate t)
-                    Buy
-                    commodity
-                    netChange
-                    price
-                    grossAmount
-                    totalFees
-                    totalStampDuty
-                    newBal
-                    (tdescription t)
-        -- 4. Standard Sell (Negative Change)
-        | netChange < 0 =
-            let grossAmount = totalValue
-                price = if netChange /= 0 then grossAmount / abs netChange else 0
-             in Just $
-                  TradeRow
-                    (tdate t)
-                    Sell
-                    commodity
-                    (abs netChange)
-                    price
-                    grossAmount
-                    totalFees
-                    totalStampDuty
-                    newBal
-                    (tdescription t)
-        -- 5. Fallback (ignore)
-        | otherwise = Nothing
-   in if null assetPostings
-        then (currentBal, rows)
-        else maybe (currentBal, rows) (\newRow -> (newBal, newRow : rows)) maybeNewRow
+      buildLeg ::
+        Map CommoditySymbol Quantity ->
+        CommoditySymbol ->
+        (Map CommoditySymbol Quantity, Maybe PendingLeg)
+      buildLeg bals comm =
+        let commPostings =
+              filter (any (amountHasCommodity comm) . postingAmounts) matchedAssetPostings
+            netChange =
+              sum
+                [ aquantity amt
+                | p <- commPostings,
+                  amt <- postingAmounts p,
+                  amountHasCommodity comm amt
+                ]
+            currentBal = Map.findWithDefault 0 comm bals
+            newBal = currentBal + netChange
+            valueFromCost =
+              case [amt | p <- commPostings, amt <- postingAmounts p, amountHasCommodity comm amt] of
+                [assetAmount] -> do
+                  cost <- acost assetAmount
+                  return $ case cost of
+                    TotalCost costAmt -> abs $ toTarget costAmt
+                    UnitCost costAmt -> abs (toTarget costAmt) * abs netChange
+                _ -> Nothing
+            balancingPostings =
+              [ p
+              | p <- tpostings t,
+                p `notElem` commPostings,
+                p `notElem` feePostings,
+                p `notElem` stampDutyPostings
+              ]
+            valueFromBalancingPostings =
+              abs $ sum $ map toTarget (concatMap postingAmounts balancingPostings)
+            totalValue = fromMaybe valueFromBalancingPostings valueFromCost
+            mLeg
+              | isSplit = Just (PendingRestruct comm currentBal newBal)
+              | netChange > 0 && totalValue < 0.01 && isIncomeOrEquity =
+                  let mktPrice = getMarketValue oracle (tdate t) comm targetCurrency
+                      grossAmount = mktPrice * netChange
+                   in Just (PendingGrant comm netChange mktPrice grossAmount newBal)
+              | netChange > 0 =
+                  Just (PendingBuy comm netChange valueFromCost totalValue newBal)
+              | netChange < 0 =
+                  Just (PendingSell comm (abs netChange) totalValue newBal)
+              | otherwise = Nothing
+         in case mLeg of
+              Nothing -> (bals, Nothing)
+              Just leg -> (Map.insert comm newBal bals, Just leg)
+
+      (finalBals, pendingLegs) =
+        foldl'
+          ( \(bs, acc) comm ->
+              let (bs', mLeg) = buildLeg bs comm
+               in (bs', maybe acc (\l -> acc ++ [l]) mLeg)
+          )
+          (balMap, [])
+          activeComms
+
+      tradeLegs = [(idx, l, w) | (idx, l) <- zip [0 :: Int ..] pendingLegs, Just w <- [legWeight l]]
+      feeMap =
+        Map.fromList $
+          zip
+            [idx | (idx, _, _) <- tradeLegs]
+            (apportionAmount txnTotalFees [w | (_, _, w) <- tradeLegs])
+
+      buyLegs = [(idx, w) | (idx, l, w) <- tradeLegs, isBuyLeg l]
+      taxTargets
+        | not (null buyLegs) = buyLegs
+        | otherwise = [(idx, w) | (idx, _, w) <- tradeLegs]
+      taxMap =
+        Map.fromList $
+          zip
+            [idx | (idx, _) <- taxTargets]
+            (apportionAmount txnTotalStampDuty [w | (_, w) <- taxTargets])
+
+      finalizeLeg :: Int -> PendingLeg -> CgtRow
+      finalizeLeg idx leg =
+        let legFees = Map.findWithDefault 0 idx feeMap
+            legTax = Map.findWithDefault 0 idx taxMap
+         in case leg of
+              PendingRestruct comm oldBal newBal ->
+                RestructuringRow (tdate t) comm oldBal newBal
+              PendingGrant comm qty mktPrice grossAmount newBal ->
+                TradeRow
+                  (tdate t)
+                  Buy
+                  comm
+                  qty
+                  mktPrice
+                  grossAmount
+                  legFees
+                  legTax
+                  newBal
+                  "Spin-off/Grant (Mkt Val Est)"
+              PendingBuy comm qty mCost totalVal newBal ->
+                let grossAmount = case mCost of
+                      Just _ -> totalVal -- Value from @/@@ is pre-fees
+                      Nothing -> totalVal - legFees - legTax
+                    price = if qty /= 0 then grossAmount / qty else 0
+                 in TradeRow
+                      (tdate t)
+                      Buy
+                      comm
+                      qty
+                      price
+                      grossAmount
+                      legFees
+                      legTax
+                      newBal
+                      (tdescription t)
+              PendingSell comm qty grossAmount newBal ->
+                let price = if qty /= 0 then grossAmount / qty else 0
+                 in TradeRow
+                      (tdate t)
+                      Sell
+                      comm
+                      qty
+                      price
+                      grossAmount
+                      legFees
+                      legTax
+                      newBal
+                      (tdescription t)
+   in (finalBals, zipWith finalizeLeg [0 ..] pendingLegs)
 
 -- Get Price from Oracle, or 0
 -- N.B. PriceOracle = (Day, CommoditySymbol, Maybe CommoditySymbol) -> Maybe (CommoditySymbol, Quantity)

@@ -18,6 +18,7 @@ library hledger-ukcgt-lib
     Decimal,
     base >=4.7 && <5,
     containers,
+    currency-codes,
     directory,
     filepath,
     hledger-lib,
@@ -44,6 +45,7 @@ test-suite hledger-ukcgt-test
   hs-source-dirs: test
   build-depends:
     base,
+    containers,
     directory,
     filepath,
     hledger-lib,

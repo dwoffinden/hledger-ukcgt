@@ -515,6 +515,41 @@ else
   fail "CRYPTO22257 TOKENH cgt-calc 2021/22: command failed"
 fi
 
+# Combined multi-commodity auto-discovery (no -c) and repeatable -c across text, cgtcalc, and cgt-calc
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -o text)
+assert_contains "CRYPTO22257 multi text: header lists TOKENG, TOKENH" "UK Capital Gains Tax Report: TOKENG, TOKENH" "$out"
+assert_contains "CRYPTO22257 multi text: 5 disposals" "Disposals: 5" "$out"
+assert_contains "CRYPTO22257 multi text: proceeds £10838" "Disposal proceeds: £10,838.00" "$out"
+assert_contains "CRYPTO22257 multi text: costs £11810" "Allowable costs: £11,810.00" "$out"
+assert_contains "CRYPTO22257 multi text: gains £564.67" "Total gains: £564.67" "$out"
+assert_contains "CRYPTO22257 multi text: losses £1536.67" "Total losses: £1,536.67" "$out"
+assert_contains "CRYPTO22257 multi text: net loss -£972" "Net gain/loss: -£972.00" "$out"
+assert_contains "CRYPTO22257 multi text: final pool TOKENG" "99730 TOKENG (cost £298,890.00" "$out"
+assert_contains "CRYPTO22257 multi text: final pool TOKENH" "0 TOKENH (cost £0.00)" "$out"
+
+out_explicit=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -c TOKENG -c TOKENH -o text)
+if [ "$out" = "$out_explicit" ]; then
+  pass "CRYPTO22257 multi text: repeatable -c TOKENG -c TOKENH matches auto-discovery"
+else
+  fail "CRYPTO22257 multi text: repeatable -c TOKENG -c TOKENH differed from auto-discovery"
+fi
+
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -o cgtcalc | cgtcalc -)
+assert_contains "CRYPTO22257 multi cgtcalc: TOKENG 31 Aug gain £280" "GAIN of £280" "$out"
+assert_contains "CRYPTO22257 multi cgtcalc: TOKENG 16 Sep loss £120" "LOSS of £120" "$out"
+assert_contains "CRYPTO22257 multi cgtcalc: TOKENH 31 Aug gain £266" "GAIN of £266" "$out"
+assert_contains "CRYPTO22257 multi cgtcalc: TOKENH 4 Sep gain £18" "GAIN of £18" "$out"
+assert_contains "CRYPTO22257 multi cgtcalc: TOKENH 27 Oct loss £1417" "LOSS of £1417" "$out"
+
+if out=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -o cgt-calc | cgt-calc --raw-file - --exchange-rates-file "$dummy_fx" --no-report --year 2021 2>&1); then
+  assert_contains "CRYPTO22257 multi cgt-calc 2021/22: combined gain £564.67" "Gain: £564.67" "$out"
+  assert_contains "CRYPTO22257 multi cgt-calc 2021/22: combined loss £1536.67" "Loss: £1,536.67" "$out"
+  assert_contains "CRYPTO22257 multi cgt-calc 2021/22: combined costs £11810" "Allowable costs: £11,810.00" "$out"
+else
+  echo "$out" >&2
+  fail "CRYPTO22257 multi cgt-calc 2021/22: command failed"
+fi
+
 # ── 14. HMRC CRYPTO22280 (Terri) ────────────────────────────────────
 # Fees satisfied in tokens:
 #   Disposed 1,001 TOKEN (proceeds £5,005), S104 cost £2,002 + £5 fee = £2,007

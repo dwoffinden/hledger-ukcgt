@@ -9,13 +9,13 @@ Calculate Capital Gains Tax due from a hledger journal according to UK rules.
 
 See https://gov.uk/capital-gains-tax.
 
-This tool performs native single-commodity UK CGT calculations directly (the
-default `text` output, covering same-day matching, 30-day "Bed & Breakfast"
-matching, Section 104 pooling, stock splits/consolidations, and per-tax-year
-Annual Exempt Amounts), or outputs trade data compatible with external
-calculators:
+This tool performs native UK CGT calculations directly across all non-currency
+assets in your taxable accounts (the default `text` output, covering per-asset
+same-day matching, 30-day "Bed & Breakfast" matching, Section 104 pooling, stock
+splits/consolidations, and cross-portfolio per-tax-year Annual Exempt Amounts),
+or outputs trade data compatible with external calculators:
 
-- Native plain-text UK CGT report (`hledger-ukcgt -c SYMBOL ...`, default)
+- Native plain-text UK CGT report (`hledger-ukcgt`, default)
 - [cgt-calc](https://github.com/cgt-calc/capital-gains-calculator)
   (`hledger-ukcgt -o cgt-calc ... | cgt-calc --raw-file -`)
 - [cgtcalc](https://github.com/mattjgalloway/cgtcalc) (`hledger-ukcgt -o cgtcalc ... | cgtcalc -`) and
@@ -25,7 +25,6 @@ calculators:
 
 TODO:
 
-- multi-commodity output
 - corporate spinoffs (e.g. GE spinning off GEV and GEHC)
 - equalisation payments and notional distributions for accumulating funds. n.b.
   https://github.com/KapJI/capital-gains-calculator/issues/253
@@ -42,8 +41,13 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
   - Path to your hledger journal file.
   - Optional. Defaults to `LEDGER_FILE` env var or `~/.hledger.journal`.
 - `-c, --commodity SYMBOL`
-  - The commodity symbol to calculate gains for (e.g., `GOOG`).
-  - **Required**.
+  - Commodity symbol to calculate gains for (e.g. `-c GOOG`).
+  - Optional and repeatable (e.g. `-c GOOG -c MSFT`).
+  - When omitted, auto-discovers all non-currency commodities appearing in
+    postings matched by `--account` (excluding ISO 4217 currency codes, currency
+    symbols, and pence codes `GBX`/`GBp`). If you hold a security whose ticker
+    collides with an ISO 4217 currency code (e.g. `COP` or `ALL`), pass `-c`
+    explicitly to include it.
 - `--target-currency SYMBOL`
   - Target currency for all calculations.
   - Default: `£`
@@ -64,12 +68,12 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
 - `-o, --output FORMAT`
   - Output format. Options: `text`, `cgtcalculator.com`, `cgt-calc`, `cgtcalc`,
     `debug`.
-  - `text`: Native single-commodity UK CGT plain-text report with a multi-year
-    overview table, per-tax-year summary totals (proceeds, allowable costs,
-    gains/losses including the `2024/25` pre-/post-30 October 2024 rate-period
-    split, Annual Exempt Amount, and closing Section 104 pool), corporate
-    actions, and a disposal-by-disposal matching breakdown with per-share unit
-    rates.
+  - `text`: Native UK CGT plain-text report (single-commodity or combined
+    multi-commodity portfolio) with a multi-year overview table, per-tax-year
+    summary totals (proceeds, allowable costs, gains/losses including the
+    `2024/25` pre-/post-30 October 2024 rate-period split, Annual Exempt Amount,
+    and closing Section 104 pools), corporate actions, and a
+    disposal-by-disposal matching breakdown with per-share unit rates.
   - `cgtcalculator.com`: Tab-separated output (compatible with
     https://cgtcalculator.com). **No header.** Stock splits and consolidations
     are pre-rebased into post-split share quantities and unit prices (avoiding

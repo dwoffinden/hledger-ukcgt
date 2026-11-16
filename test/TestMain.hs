@@ -6,6 +6,7 @@ module TestMain where
 import Control.Exception (finally)
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef)
 import Data.List (find)
+import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
@@ -85,7 +86,7 @@ defaultOptions :: Lib.Options
 defaultOptions =
   Lib.Options
     { Lib.journalFile = Nothing,
-      Lib.commodity = "",
+      Lib.commodities = [],
       Lib.targetCurrency = "£",
       Lib.accountQuery = Lib.defaultAccountQuery,
       Lib.feesAcctRegex = feesAcctRegex,
@@ -110,20 +111,17 @@ testBuyTransaction = testCase "Correctly identifies a Buy and creates a TradeRow
       journal = addTransaction buyTxn nulljournal
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
-      initialBal = 0 -- Start with 0 shares
-      defaultAccountRegex = toRegexCI' "assets:broker"
-      feesAcctRegex = toRegexCI' "^expenses:fees"
-      stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
-  let opts = defaultOptions {Lib.commodity = comm}
+      initialBals = Map.empty
+  let opts = defaultOptions {Lib.commodities = [comm]}
 
-  let (finalBal, rows) =
+  let (finalBals, rows) =
         Lib.processTxn
           oracle
           opts
-          (initialBal, [])
+          (initialBals, [])
           buyTxn
 
-  assertEqual "Final balance should be 10" 10 finalBal
+  assertEqual "Final balance should be 10" 10 (Map.findWithDefault 0 comm finalBals)
   -- Cost is £105. Price is 105 / 10 = £10.50
   case rows of
     [TradeRow {..}] -> do
@@ -153,8 +151,8 @@ testExactGrossAmountRepeatingDecimal = testCase "Preserves exact trGrossAmount f
           ]
       journal = addTransaction buyTxn nulljournal
       oracle = journalPriceOracle False journal
-      opts = defaultOptions {Lib.commodity = "TOKENE"}
-      (_, rows) = Lib.processTxn oracle opts (0, []) buyTxn
+      opts = defaultOptions {Lib.commodities = ["TOKENE"]}
+      (_, rows) = Lib.processTxn oracle opts (Map.empty, []) buyTxn
   case rows of
     [TradeRow {..}] ->
       assertEqual "Exact gross amount preserved without division rounding" 200000 trGrossAmount
@@ -168,7 +166,7 @@ testTextOutputScaffold =
         let opts =
               defaultOptions
                 { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example1.journal",
-                  Lib.commodity = "ACME"
+                  Lib.commodities = ["ACME"]
                 }
         (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
         outputLines <- readIORef outputRef
@@ -319,13 +317,13 @@ testCgtCalcBuyAsTransfer = testCase "Correctly formats a Buy as TRANSFER for cgt
       journal = addTransaction buyTxn nulljournal
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
-  let opts = defaultOptions {Lib.commodity = comm, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputKapjiCgtCalc}
+  let opts = defaultOptions {Lib.commodities = [comm], Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputKapjiCgtCalc}
 
   let (_, rows) =
         Lib.processTxn
           oracle
           opts
-          (0, [])
+          (Map.empty, [])
           buyTxn
 
   output <- case rows of
@@ -355,8 +353,8 @@ testCgtCalcTransferFullPrecision = testCase "Preserves 11-dp product in cgt-calc
           ]
       journal = addTransaction buyTxn nulljournal
       oracle = journalPriceOracle False journal
-      opts = defaultOptions {Lib.commodity = "GOOG", Lib.targetCurrency = "GBP", Lib.outputFormat = Lib.OutputKapjiCgtCalc}
-      (_, rows) = Lib.processTxn oracle opts (0, []) buyTxn
+      opts = defaultOptions {Lib.commodities = ["GOOG"], Lib.targetCurrency = "GBP", Lib.outputFormat = Lib.OutputKapjiCgtCalc}
+      (_, rows) = Lib.processTxn oracle opts (Map.empty, []) buyTxn
   output <- case rows of
     [row] -> return $ T.unlines $ Lib.rowToLine Lib.OutputKapjiCgtCalc row
     _ -> assertFailure $ "expected one row, but got " ++ show (length rows)
@@ -381,12 +379,12 @@ testCgtCalcSellAsProceeds = testCase "Correctly formats a Sell with cash transfe
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
 
-  let opts = defaultOptions {Lib.commodity = comm, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputKapjiCgtCalc}
+  let opts = defaultOptions {Lib.commodities = [comm], Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputKapjiCgtCalc}
   let (_, rows) =
         Lib.processTxn
           oracle
           opts
-          (10, []) -- Start with some balance
+          (Map.singleton comm 10, []) -- Start with some balance
           sellTxn
 
   output <- case rows of
@@ -417,15 +415,15 @@ testSellTransaction = testCase "Correctly identifies a Sell and creates a TradeR
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
       initialBal = 10 -- Start with 10 shares
-  let opts = defaultOptions {Lib.commodity = comm}
-  let (finalBal, rows) =
+  let opts = defaultOptions {Lib.commodities = [comm]}
+  let (finalBals, rows) =
         Lib.processTxn
           oracle
           opts
-          (initialBal, [])
+          (Map.singleton comm initialBal, [])
           sellTxn
 
-  assertEqual "Final balance should be 5" 5 finalBal
+  assertEqual "Final balance should be 5" 5 (Map.findWithDefault 0 comm finalBals)
   case rows of
     [TradeRow {..}] -> do
       assertEqual "Transaction type is Sell" Lib.Sell trType
@@ -451,19 +449,15 @@ testSplitTransaction = testCase "Correctly identifies a Split and creates a Rest
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
       initialBal = 10 -- 10 shares before split
-      defaultAccountRegex = toRegexCI' "assets:broker"
-      feesAcctRegex = toRegexCI' "^expenses:fees"
-      stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
-
-  let opts = defaultOptions {Lib.commodity = comm}
-  let (finalBal, rows) =
+  let opts = defaultOptions {Lib.commodities = [comm]}
+  let (finalBals, rows) =
         Lib.processTxn
           oracle
           opts
-          (initialBal, [])
+          (Map.singleton comm initialBal, [])
           splitTxn
 
-  assertEqual "Final balance should be 20" 20 finalBal
+  assertEqual "Final balance should be 20" 20 (Map.findWithDefault 0 comm finalBals)
   case rows of
     [RestructuringRow {..}] -> do
       assertEqual "Old Qty is 10" 10 rrOldQty
@@ -486,20 +480,16 @@ testStampDutyTransaction = testCase "Correctly identifies a Buy with Stamp Duty"
       journal = addTransaction stampDutyTxn nulljournal
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
-      initialBal = 0 -- Start with 0 shares
-      defaultAccountRegex = toRegexCI' "assets:broker"
-      feesAcctRegex = toRegexCI' "^expenses:fees"
-      stampDutyAcctRegex = toRegexCI' "^expenses:taxes"
 
-  let opts = defaultOptions {Lib.commodity = comm}
-  let (finalBal, rows) =
+  let opts = defaultOptions {Lib.commodities = [comm]}
+  let (finalBals, rows) =
         Lib.processTxn
           oracle
           opts
-          (initialBal, [])
+          (Map.empty, [])
           stampDutyTxn
 
-  assertEqual "Final balance should be 10" 10 finalBal
+  assertEqual "Final balance should be 10" 10 (Map.findWithDefault 0 comm finalBals)
   case rows of
     [TradeRow {..}] -> do
       assertEqual "Transaction type is Buy" Lib.Buy trType
@@ -526,7 +516,7 @@ testLedgerFileEnvVar = testCase "Finds journal file from LEDGER_FILE env var and
     let opts =
           defaultOptions
             { Lib.journalFile = Nothing,
-              Lib.commodity = "GOOG",
+              Lib.commodities = ["GOOG"],
               Lib.outputFormat = Lib.OutputWebCgtCalculator
             }
     (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -557,7 +547,7 @@ testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal an
       let opts =
             defaultOptions
               { Lib.journalFile = Nothing,
-                Lib.commodity = "MSFT",
+                Lib.commodities = ["MSFT"],
                 Lib.outputFormat = Lib.OutputWebCgtCalculator
               }
 
@@ -638,12 +628,12 @@ testCgtCalcSplitOutput = testCase "Correctly formats a Split transaction for cgt
       oracle = journalPriceOracle False journal
 
   -- Manually process the transaction
-  let opts = defaultOptions {Lib.commodity = commodity, Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputKapjiCgtCalc}
+  let opts = defaultOptions {Lib.commodities = [commodity], Lib.targetCurrency = T.pack "GBP", Lib.outputFormat = Lib.OutputKapjiCgtCalc}
   let (_, rows) =
         Lib.processTxn
           oracle
           opts
-          (initialBal, [])
+          (Map.singleton commodity initialBal, [])
           splitTxn
 
   output <- case rows of
@@ -671,15 +661,15 @@ testFxTransaction = testCase "Correctly converts currency for a sale" $ do
       oracle = journalPriceOracle False journal
       comm = T.pack "GOOG"
       initialBal = 10 -- Assume 10 shares initially for a sell
-  let opts = defaultOptions {Lib.commodity = comm}
-  let (finalBal, rows) =
+  let opts = defaultOptions {Lib.commodities = [comm]}
+  let (finalBals, rows) =
         Lib.processTxn
           oracle
           opts
-          (initialBal, [])
+          (Map.singleton comm initialBal, [])
           fxTxn
 
-  assertEqual "Final balance should be 0" 0 finalBal
+  assertEqual "Final balance should be 0" 0 (Map.findWithDefault 0 comm finalBals)
   case rows of
     [TradeRow {..}] -> do
       assertEqual "Transaction type is Sell" Lib.Sell trType
@@ -707,17 +697,16 @@ testVestTransaction = testCase "Correctly identifies a Vest transaction as a Buy
           }
       oracle = journalPriceOracle True journal
       comm = T.pack "GOOG"
-      initialBal = 0
 
-  let opts = defaultOptions {Lib.commodity = comm}
-  let (finalBal, rows) =
+  let opts = defaultOptions {Lib.commodities = [comm]}
+  let (finalBals, rows) =
         Lib.processTxn
           oracle
           opts
-          (initialBal, [])
+          (Map.empty, [])
           vestTxn
 
-  assertEqual "Final balance should be 2.121" 2.121 finalBal
+  assertEqual "Final balance should be 2.121" 2.121 (Map.findWithDefault 0 comm finalBals)
   case rows of
     [TradeRow {..}] -> do
       assertEqual "Transaction type is Buy" Lib.Buy trType
@@ -754,15 +743,15 @@ testSaleWithTotalCost = testCase "Correctly processes a Sale with '@@' total cos
       comm = T.pack "GOOG"
       initialBal = 10
 
-  let opts = defaultOptions {Lib.commodity = comm}
-  let (finalBal, rows) =
+  let opts = defaultOptions {Lib.commodities = [comm]}
+  let (finalBals, rows) =
         Lib.processTxn
           oracle
           opts
-          (initialBal, [])
+          (Map.singleton comm initialBal, [])
           saleTxn
 
-  assertEqual "Final balance should be 4.879" 4.879 finalBal
+  assertEqual "Final balance should be 4.879" 4.879 (Map.findWithDefault 0 comm finalBals)
   case rows of
     [TradeRow {..}] -> do
       assertEqual "Transaction type is Sell" Lib.Sell trType
@@ -796,8 +785,8 @@ testNegativePriceSale = testCase "Correctly calculates positive price for Sale w
             jpricedirectives = [price (fromGregorian 2025 11 28) "$" "£" 0.8]
           }
       oracle = journalPriceOracle True journal
-      opts = defaultOptions {Lib.commodity = "GOOG"}
-      (_, rows) = Lib.processTxn oracle opts (21.326, []) saleTxn
+      opts = defaultOptions {Lib.commodities = ["GOOG"]}
+      (_, rows) = Lib.processTxn oracle opts (Map.singleton "GOOG" 21.326, []) saleTxn
       linesOut = concatMap (Lib.rowToLine Lib.OutputWebCgtCalculator) rows
 
   -- We expect the price to be positive.
@@ -820,7 +809,7 @@ testNegativePriceSale = testCase "Correctly calculates positive price for Sale w
 
 testDebugOutput :: TestTree
 testDebugOutput = testCase "Debug output shows internal representation" $ do
-  let opts = defaultOptions {Lib.outputFormat = Lib.OutputDebug, Lib.commodity = "GOOG"}
+  let opts = defaultOptions {Lib.outputFormat = Lib.OutputDebug, Lib.commodities = ["GOOG"]}
       txn =
         t
           (fromGregorian 2025 1 15)
@@ -830,7 +819,7 @@ testDebugOutput = testCase "Debug output shows internal representation" $ do
           ]
       journal = addTransaction txn nulljournal
       oracle = journalPriceOracle False journal
-      (_, rows) = Lib.processTxn oracle opts (0, []) txn
+      (_, rows) = Lib.processTxn oracle opts (Map.empty, []) txn
       outputStr = T.unlines $ concatMap (Lib.rowToLine Lib.OutputDebug) rows
 
   -- Check if output contains "TradeRow" (Show instance)
@@ -853,7 +842,7 @@ testGallowayCgtCalcBuy = testCase "Correctly formats a Buy for mattjgalloway cgt
       comm = T.pack "GOOG"
   let opts =
         defaultOptions
-          { Lib.commodity = comm,
+          { Lib.commodities = [comm],
             Lib.targetCurrency = T.pack "GBP",
             Lib.outputFormat = Lib.OutputGallowayCgtCalc
           }
@@ -862,7 +851,7 @@ testGallowayCgtCalcBuy = testCase "Correctly formats a Buy for mattjgalloway cgt
         Lib.processTxn
           oracle
           opts
-          (0, [])
+          (Map.empty, [])
           buyTxn
 
   output <- case rows of
@@ -887,7 +876,7 @@ testGallowayCgtCalcSell = testCase "Correctly formats a Sell for mattjgalloway c
       initialBal = 10
   let opts =
         defaultOptions
-          { Lib.commodity = comm,
+          { Lib.commodities = [comm],
             Lib.targetCurrency = T.pack "GBP",
             Lib.outputFormat = Lib.OutputGallowayCgtCalc
           }
@@ -896,7 +885,7 @@ testGallowayCgtCalcSell = testCase "Correctly formats a Sell for mattjgalloway c
         Lib.processTxn
           oracle
           opts
-          (initialBal, [])
+          (Map.singleton comm initialBal, [])
           sellTxn
 
   output <- case rows of
@@ -922,7 +911,7 @@ testGallowayCgtCalcSplit = testCase "Correctly formats a Split for mattjgalloway
 
   let opts =
         defaultOptions
-          { Lib.commodity = commodity,
+          { Lib.commodities = [commodity],
             Lib.targetCurrency = T.pack "GBP",
             Lib.outputFormat = Lib.OutputGallowayCgtCalc
           }
@@ -930,7 +919,7 @@ testGallowayCgtCalcSplit = testCase "Correctly formats a Split for mattjgalloway
         Lib.processTxn
           oracle
           opts
-          (initialBal, [])
+          (Map.singleton commodity initialBal, [])
           splitTxn
 
   output <- case rows of
@@ -1047,7 +1036,7 @@ testHmrcFixtureOutput =
             let opts =
                   defaultOptions
                     { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example1.journal",
-                      Lib.commodity = "ACME",
+                      Lib.commodities = ["ACME"],
                       Lib.outputFormat = Lib.OutputGallowayCgtCalc
                     }
             (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -1066,7 +1055,7 @@ testHmrcFixtureOutput =
             let opts =
                   defaultOptions
                     { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example1.journal",
-                      Lib.commodity = "ACME",
+                      Lib.commodities = ["ACME"],
                       Lib.outputFormat = Lib.OutputKapjiCgtCalc
                     }
             (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -1095,7 +1084,7 @@ testHmrcFixtureOutput =
             let opts =
                   defaultOptions
                     { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example2.journal",
-                      Lib.commodity = "BROWNE",
+                      Lib.commodities = ["BROWNE"],
                       Lib.outputFormat = Lib.OutputGallowayCgtCalc
                     }
             (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -1115,7 +1104,7 @@ testHmrcFixtureOutput =
             let opts =
                   defaultOptions
                     { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example3.journal",
-                      Lib.commodity = "MOUNTAIN",
+                      Lib.commodities = ["MOUNTAIN"],
                       Lib.outputFormat = Lib.OutputGallowayCgtCalc
                     }
             (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -1136,7 +1125,7 @@ testHmrcFixtureOutput =
             let opts =
                   defaultOptions
                     { Lib.journalFile = Just "test/fixtures/hmrc-cg51590-example4.journal",
-                      Lib.commodity = "PENINSULA",
+                      Lib.commodities = ["PENINSULA"],
                       Lib.outputFormat = Lib.OutputGallowayCgtCalc
                     }
             (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -1157,7 +1146,7 @@ testHmrcFixtureOutput =
             let opts =
                   defaultOptions
                     { Lib.journalFile = Just "test/fixtures/hmrc-hs284-example2.journal",
-                      Lib.commodity = "MESO",
+                      Lib.commodities = ["MESO"],
                       Lib.outputFormat = Lib.OutputGallowayCgtCalc
                     }
             (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -1176,7 +1165,7 @@ testHmrcFixtureOutput =
             let opts =
                   defaultOptions
                     { Lib.journalFile = Just "test/fixtures/hmrc-hs284-example3.journal",
-                      Lib.commodity = "LOBSTER",
+                      Lib.commodities = ["LOBSTER"],
                       Lib.outputFormat = Lib.OutputGallowayCgtCalc
                     }
             (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -1196,7 +1185,7 @@ testHmrcFixtureOutput =
             let opts =
                   defaultOptions
                     { Lib.journalFile = Just "test/fixtures/hmrc-crypto22251.journal",
-                      Lib.commodity = "TOKENA",
+                      Lib.commodities = ["TOKENA"],
                       Lib.outputFormat = Lib.OutputGallowayCgtCalc
                     }
             (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -1215,7 +1204,7 @@ testHmrcFixtureOutput =
             let opts =
                   defaultOptions
                     { Lib.journalFile = Just "test/fixtures/hmrc-crypto22252.journal",
-                      Lib.commodity = "TOKENB",
+                      Lib.commodities = ["TOKENB"],
                       Lib.outputFormat = Lib.OutputGallowayCgtCalc
                     }
             (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -1235,7 +1224,7 @@ testHmrcFixtureOutput =
             let opts =
                   defaultOptions
                     { Lib.journalFile = Just "test/fixtures/hmrc-crypto22253.journal",
-                      Lib.commodity = "TOKENC",
+                      Lib.commodities = ["TOKENC"],
                       Lib.outputFormat = Lib.OutputGallowayCgtCalc
                     }
             (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -1257,7 +1246,7 @@ testHmrcFixtureOutput =
             let opts =
                   defaultOptions
                     { Lib.journalFile = Just "test/fixtures/hmrc-crypto22254.journal",
-                      Lib.commodity = "TOKEND",
+                      Lib.commodities = ["TOKEND"],
                       Lib.outputFormat = Lib.OutputGallowayCgtCalc
                     }
             (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -1280,7 +1269,7 @@ testHmrcFixtureOutput =
             let opts =
                   defaultOptions
                     { Lib.journalFile = Just "test/fixtures/hmrc-crypto22255.journal",
-                      Lib.commodity = "TOKENE",
+                      Lib.commodities = ["TOKENE"],
                       Lib.outputFormat = Lib.OutputGallowayCgtCalc
                     }
             (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -1299,7 +1288,7 @@ testHmrcFixtureOutput =
             let opts =
                   defaultOptions
                     { Lib.journalFile = Just "test/fixtures/hmrc-crypto22256.journal",
-                      Lib.commodity = "TOKENF",
+                      Lib.commodities = ["TOKENF"],
                       Lib.outputFormat = Lib.OutputGallowayCgtCalc
                     }
             (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -1321,7 +1310,7 @@ testHmrcFixtureOutput =
             let opts =
                   defaultOptions
                     { Lib.journalFile = Just "test/fixtures/hmrc-crypto22257.journal",
-                      Lib.commodity = "TOKENG",
+                      Lib.commodities = ["TOKENG"],
                       Lib.outputFormat = Lib.OutputGallowayCgtCalc
                     }
             (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -1341,7 +1330,7 @@ testHmrcFixtureOutput =
             let opts =
                   defaultOptions
                     { Lib.journalFile = Just "test/fixtures/hmrc-crypto22257.journal",
-                      Lib.commodity = "TOKENH",
+                      Lib.commodities = ["TOKENH"],
                       Lib.outputFormat = Lib.OutputGallowayCgtCalc
                     }
             (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -1363,7 +1352,7 @@ testHmrcFixtureOutput =
             let opts =
                   defaultOptions
                     { Lib.journalFile = Just "test/fixtures/hmrc-crypto22280.journal",
-                      Lib.commodity = "TOKEN",
+                      Lib.commodities = ["TOKEN"],
                       Lib.outputFormat = Lib.OutputGallowayCgtCalc
                     }
             (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
@@ -1406,6 +1395,7 @@ testCalcCoreTypes =
         let dGain =
               Calc.MatchedDisposal
                 { Calc.mdDate = fromGregorian 2024 6 1,
+                  Calc.mdCommodity = "GOOG",
                   Calc.mdQty = 100,
                   Calc.mdGrossProceeds = 10050,
                   Calc.mdDisposalCosts = 50,
@@ -1415,6 +1405,7 @@ testCalcCoreTypes =
             dLoss =
               Calc.MatchedDisposal
                 { Calc.mdDate = fromGregorian 2024 9 1,
+                  Calc.mdCommodity = "GOOG",
                   Calc.mdQty = 50,
                   Calc.mdGrossProceeds = 500,
                   Calc.mdDisposalCosts = 0,
@@ -1442,7 +1433,7 @@ testCalcCoreTypes =
 
 calcFixture :: FilePath -> Text -> IO Calc.CgtReport
 calcFixture path comm = do
-  let opts = defaultOptions {Lib.commodity = comm}
+  let opts = defaultOptions {Lib.commodities = [comm]}
   rowsRes <- Lib.readJournalRows path opts
   rows <- either assertFailure return rowsRes
   either (assertFailure . Calc.formatCalcError) return (Calc.calculateCgt rows)
@@ -1906,7 +1897,7 @@ testAccountQueryFiltering =
                 "  assets:vanguard:ISA    -50 GOOG @ £200",
                 "  assets:vanguard:cash"
               ]
-        let rows = Lib.extractJournalRows (defaultOptions {Lib.commodity = "GOOG"}) journal
+        let rows = Lib.extractJournalRows (defaultOptions {Lib.commodities = ["GOOG"]}) journal
         assertEqual "Only GIA + Visa trades extracted (3 rows)" 3 (length rows)
         case Calc.calculateCgt rows of
           Left err -> assertFailure (Calc.formatCalcError err)
@@ -1928,11 +1919,11 @@ testAccountQueryFiltering =
                 "  assets:cash"
               ]
         qBare <- either assertFailure pure (Lib.parseAccountQuery "assets:broker:main")
-        let bareRows = Lib.extractJournalRows (defaultOptions {Lib.commodity = "GOOG", Lib.accountQuery = qBare}) journal
+        let bareRows = Lib.extractJournalRows (defaultOptions {Lib.commodities = ["GOOG"], Lib.accountQuery = qBare}) journal
         assertEqual "Bare account regex selects 1 row" 1 (length bareRows)
 
         qTag <- either assertFailure pure (Lib.parseAccountQuery "acct:^assets not:tag:tax-exempt")
-        let tagRows = Lib.extractJournalRows (defaultOptions {Lib.commodity = "GOOG", Lib.accountQuery = qTag}) journal
+        let tagRows = Lib.extractJournalRows (defaultOptions {Lib.commodities = ["GOOG"], Lib.accountQuery = qTag}) journal
         assertEqual "Inherited account tag exclusion selects 1 row" 1 (length tagRows),
       testCase "Rejects date: and inacct: filters in parseAccountQuery" $ do
         case Lib.parseAccountQuery "acct:^assets date:2024" of
@@ -1944,6 +1935,160 @@ testAccountQueryFiltering =
         case Lib.parseAccountQuery "inacct:assets:broker" of
           Left _ -> pure ()
           Right _ -> assertFailure "Expected inacct: query option to be rejected"
+    ]
+
+testMultiCommodity :: TestTree
+testMultiCommodity =
+  testGroup
+    "Multi-commodity discovery, calculation, & rendering"
+    [ testCase "isCurrencyCommodity excludes ISO-4217/symbols/pence while keeping equity & crypto tickers" $ do
+        mapM_
+          (\curr -> assertBool ("Expected currency: " ++ T.unpack curr) (Lib.isCurrencyCommodity "£" curr))
+          ["£", "$", "€", "¥", "US$", "HK$", "₹", "GBP", "gbp", "GBp", "GBX", "USD", "EUR", "CHF", "JPY", "PLN", "COP", "ALL", "GGP", "JEP", "IMP", "kr", "zł", "Kč", "lei", "Ft"]
+        mapM_
+          (\ticker -> assertBool ("Expected non-currency ticker: " ++ T.unpack ticker) (not (Lib.isCurrencyCommodity "£" ticker)))
+          ["GOOG", "MSFT", "AAPL", "TOKENG", "TOKENH", "V", "L", "P", "Q", "R", "S", "MT", "RM", "KM"],
+      testCase "Auto-discovers non-currency commodities in matched accounts and respects explicit -c overrides" $ do
+        journal <-
+          readJournal'' $
+            T.unlines
+              [ "2024-05-01 Multi-currency & multi-stock journal",
+                "  assets:broker:gia      10 GOOG @ $150",
+                "  assets:broker:gia      20 MSFT @ £300",
+                "  assets:broker:gia       5 COP @ $100",
+                "  assets:vanguard:ISA    50 NVDA @ £100",
+                "  assets:broker:cash  -2000 $",
+                "  assets:broker:cash  -6000 GBP",
+                "  assets:broker:cash   -500 EUR",
+                "  equity:opening"
+              ]
+        -- Auto-discovery excludes $, GBP, EUR, ISA-only NVDA, and ISO-4217 colliding COP
+        assertEqual
+          "Auto-discovered sorted non-currency GIA tickers"
+          ["GOOG", "MSFT"]
+          (Lib.resolveCommodities defaultOptions journal)
+        -- Explicit -c COP -c GOOG includes COP and preserves explicit CLI order
+        assertEqual
+          "Explicit -c overrides ISO-4217 currency exclusion"
+          ["COP", "GOOG"]
+          (Lib.resolveCommodities (defaultOptions {Lib.commodities = ["COP", "GOOG"]}) journal),
+      testCase "HMRC CRYPTO22257 auto-discovers TOKENG + TOKENH and aggregates cross-commodity CGT" $ do
+        portRes <- Lib.readJournalPortfolio "test/fixtures/hmrc-crypto22257.journal" defaultOptions
+        (comms, rows) <- either assertFailure pure portRes
+        assertEqual "Discovers TOKENG and TOKENH" ["TOKENG", "TOKENH"] comms
+        assertEqual "Extracts all 13 trade rows across both tokens" 13 (length rows)
+        case Calc.calculatePortfolioCgt comms rows of
+          Left err -> assertFailure (Calc.formatCalcError err)
+          Right Calc.PortfolioCgtReport {..} -> do
+            assertEqual
+              "Final pools for TOKENG and TOKENH"
+              [("TOKENG", Calc.S104Pool 99730 298890), ("TOKENH", Calc.emptyPool)]
+              pcrFinalPools
+            case pcrTaxYears of
+              [ptys] -> do
+                assertEqual "5 combined disposals in 2021/22" 5 (Calc.ptysDisposalCount ptys)
+                assertEqual "Combined gross proceeds £10,838" 10838 (Calc.ptysGrossProceeds ptys)
+                assertEqual "Combined allowable costs £11,810" 11810 (Calc.ptysAllowableCosts ptys)
+                assertEqual "Combined gains 1694/3 (£564.67)" (1694 / 3) (Calc.ptysTotalGains ptys)
+                assertEqual "Combined losses 4610/3 (£1,536.67)" (4610 / 3) (Calc.ptysTotalLosses ptys)
+                assertEqual "Combined net loss -£972" (-972) (Calc.ptysNetGain ptys)
+                assertEqual "Taxable gain £0" (Just 0) (Calc.ptysTaxableGain ptys)
+              other -> assertFailure $ "Expected 1 tax year, got " ++ show (length other)
+        case Calc.renderPortfolioTextReport comms "£" rows of
+          Left err -> assertFailure err
+          Right ls -> do
+            let txt = T.unlines ls
+            assertBool "Header lists both commodities" (T.isInfixOf "UK Capital Gains Tax Report: TOKENG, TOKENH" txt)
+            assertBool "Shows Closing S104 pools section" (T.isInfixOf "Closing S104 pools:" txt)
+            assertBool "Shows Final Section 104 pools section" (T.isInfixOf "Final Section 104 pools:" txt),
+      testCase "Cross-commodity 2024/25 Budget split & single AEA deduction across GIA stocks" $ do
+        journal <-
+          readJournal'' $
+            T.unlines
+              [ "2024-05-01 Buy GOOG, MSFT, NVDA in GIA + AAPL in ISA",
+                "  assets:broker:gia      10 GOOG @ £100",
+                "  assets:broker:gia      10 MSFT @ £200",
+                "  assets:broker:gia      10 NVDA @ £300",
+                "  assets:vanguard:ISA    50 AAPL @ £100",
+                "  assets:cash",
+                "",
+                "2024-10-15 Pre-Budget GOOG gain +£2,500",
+                "  assets:broker:gia     -10 GOOG @ £350",
+                "  assets:cash",
+                "",
+                "2024-11-15 Post-Budget MSFT gain +£2,000 and NVDA loss -£500 (plus ignored ISA sell)",
+                "  assets:broker:gia     -10 MSFT @ £400",
+                "  assets:broker:gia     -10 NVDA @ £250",
+                "  assets:vanguard:ISA   -50 AAPL @ £500",
+                "  assets:cash"
+              ]
+        let (comms, rows) = Lib.extractJournalPortfolio defaultOptions journal
+        assertEqual "Discovers GIA tickers only" ["GOOG", "MSFT", "NVDA"] comms
+        case Calc.calculatePortfolioCgt comms rows of
+          Left err -> assertFailure (Calc.formatCalcError err)
+          Right Calc.PortfolioCgtReport {..} ->
+            case pcrTaxYears of
+              [ptys] -> do
+                -- Each stock individually had gain <= £3,000 AEA, so single-stock runs would report £0 taxable!
+                -- Combined: +£2,500 + £2,000 - £500 = £4,000 net gain -> £1,000 taxable after single £3,000 AEA!
+                assertEqual "Pre-Budget gains £2,500" 2500 (Calc.portfolioGainsBeforeAutumnBudget2024 ptys)
+                assertEqual "Post-Budget gains £2,000" 2000 (Calc.portfolioGainsFromAutumnBudget2024 ptys)
+                assertEqual "Total gains £4,500" 4500 (Calc.ptysTotalGains ptys)
+                assertEqual "Total losses £500" 500 (Calc.ptysTotalLosses ptys)
+                assertEqual "Net gain £4,000" 4000 (Calc.ptysNetGain ptys)
+                assertEqual "Taxable gain after single £3,000 AEA is £1,000" (Just 1000) (Calc.ptysTaxableGain ptys)
+              other -> assertFailure $ "Expected 1 tax year, got " ++ show (length other),
+      testCase "Apportions shared transaction fee across multi-asset swap legs without double-counting" $ do
+        journal <-
+          readJournal'' $
+            T.unlines
+              [ "2024-06-01 Swap TOKENG for TOKENH with £10 fee",
+                "  assets:broker   -1000 TOKENG @@ £3200",
+                "  assets:broker   10000 TOKENH @@ £3200",
+                "  expenses:fees     £10",
+                "  assets:cash      -£10"
+              ]
+        let rows = Lib.extractJournalRows defaultOptions journal
+        case rows of
+          [r1@TradeRow {}, r2@TradeRow {}] -> do
+            assertEqual "First leg is Sell TOKENG" (Lib.Sell, "TOKENG") (trType r1, trCommodity r1)
+            assertEqual "Second leg is Buy TOKENH" (Lib.Buy, "TOKENH") (trType r2, trCommodity r2)
+            assertEqual "Total fees across both legs equals £10 (not £20)" 10 (trExpenses r1 + trExpenses r2)
+            assertEqual "Equal-value legs each get £5 fee" (5, 5) (trExpenses r1, trExpenses r2)
+          other -> assertFailure $ "Expected 2 TradeRows, got " ++ show (length other),
+      testCase "rebaseSplits tracks split multipliers independently per commodity" $ do
+        let d1 = fromGregorian 2022 6 1
+            d2 = fromGregorian 2022 7 15
+            d3 = fromGregorian 2022 8 1
+            rows =
+              [ mkTradeRow d1 Lib.Buy "GOOG" 2 4000 0,
+                mkTradeRow d1 Lib.Buy "AAPL" 3 1200 0,
+                mkTradeRow d1 Lib.Buy "MSFT" 5 1000 0,
+                RestructuringRow d2 "GOOG" 2 40, -- 20:1 GOOG split
+                RestructuringRow d3 "AAPL" 3 12 -- 4:1 AAPL split
+              ]
+            rebased = Lib.rebaseSplits rows
+        assertEqual
+          "GOOG->40, AAPL->12, MSFT->5 (unsplit)"
+          [("GOOG", 40), ("AAPL", 12), ("MSFT", 5)]
+          [(trCommodity r, trQty r) | r@TradeRow {} <- rebased],
+      testCase "Cash-only journal with auto-discovery renders clean empty-portfolio message" $ do
+        journal <-
+          readJournal'' $
+            T.unlines
+              [ "2024-05-01 Salary",
+                "  assets:bank     £3000",
+                "  income:salary"
+              ]
+        let (comms, rows) = Lib.extractJournalPortfolio defaultOptions journal
+        assertEqual "No non-currency commodities" [] comms
+        assertEqual "No trade rows" [] rows
+        case Calc.renderPortfolioTextReport comms "£" rows of
+          Left err -> assertFailure err
+          Right ls ->
+            assertBool
+              "Explains no non-currency commodities found"
+              (T.isInfixOf "No non-currency commodities found in matched accounts." (T.unlines ls))
     ]
 
 withHomeDirectory :: FilePath -> IO () -> IO ()
@@ -1963,6 +2108,7 @@ tests =
       testExactGrossAmountRepeatingDecimal,
       testTextOutputScaffold,
       testAccountQueryFiltering,
+      testMultiCommodity,
       testSellTransaction,
       testSplitTransaction,
       testLedgerFileEnvVar,
