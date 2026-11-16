@@ -27,8 +27,6 @@ module Hledger.Ukcgt
 where
 
 import Control.Monad.Trans.Except (runExceptT)
-import Data.Char (GeneralCategory (CurrencySymbol), generalCategory, isAsciiUpper)
-import qualified Data.Currency as DC
 import Data.Decimal (roundTo)
 import Data.List (foldl', intercalate, nub, sortBy)
 import Data.Map.Strict (Map)
@@ -37,13 +35,12 @@ import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
-import qualified Data.Text as T (all, any, drop, dropWhileEnd, isPrefixOf, length, null, pack, strip, toLower, toUpper, unpack)
+import qualified Data.Text as T (drop, dropWhileEnd, isPrefixOf, length, null, pack, strip, toLower, unpack)
 import qualified Data.Text.IO as TIO (hPutStrLn, putStrLn)
 import Data.Time (Day, addDays, fromGregorian)
 import Data.Time.Format (defaultTimeLocale, formatTime)
 import Data.Version (showVersion)
 import Hledger.Data.Amount (amountsRaw)
-import qualified Hledger.Data.Currency as HC
 import Hledger.Data.Journal (journalPostingsAddAccountTags)
 import Hledger.Data.Types
   ( Amount,
@@ -77,6 +74,7 @@ import Hledger.Query
 import Hledger.Read (readJournalFile)
 import Hledger.Read.InputOptions (definputopts)
 import Hledger.Ukcgt.Calc (approximateSpinOffs, formatCalcError, renderPortfolioTextReport)
+import Hledger.Ukcgt.Currency (isCurrencyCommodity, targetCurrencyIsoCode)
 import Hledger.Ukcgt.Printf ()
 import Hledger.Ukcgt.Types (CgtRow (..), TradeType (..), cgtRowCommodity, restructuringFactor)
 import Hledger.Utils.Regex (Regexp, reString, toRegexCI, toRegexCI')
@@ -157,61 +155,6 @@ defaultSplitsRegex = toRegexCI' "^equity:splits"
 
 defaultIncomeOrEquityRegex :: Regexp
 defaultIncomeOrEquityRegex = toRegexCI' "^(income|equity)(:|$)"
-
-isoAndHledgerCurrencyCodes :: Set Text
-isoAndHledgerCurrencyCodes =
-  Set.fromList $
-    "GBX"
-      : [T.pack (show (DC.alpha c)) | c <- DC.currencies]
-      ++ [T.toUpper code | (_, code, _) <- HC.currencies, not (T.null code)]
-
-nonTickerCurrencySymbols :: Set Text
-nonTickerCurrencySymbols =
-  Set.fromList
-    [ sym
-    | (_, _, sym) <- HC.currencies,
-      not (T.null sym),
-      not (T.all isAsciiUpper sym)
-    ]
-
--- | Determine whether a commodity symbol represents a currency (rather than a
--- chargeable investment asset) for automatic commodity discovery.
---
--- Checks the configured target currency, Unicode currency symbols ('£', '$', '€', ...),
--- all ISO-4217 codes from @currency-codes@, @hledger@ currency codes and non-uppercase
--- currency symbols ('kr', 'zł', ...), and UK pence ('GBX' / 'GBp').
-isCurrencyCommodity :: Text -> CommoditySymbol -> Bool
-isCurrencyCommodity targetCurr comm =
-  let stripped = T.strip comm
-      upper = T.toUpper stripped
-   in T.null stripped
-        || stripped == targetCurr
-        || upper == T.toUpper targetCurr
-        || T.any (\ch -> generalCategory ch == CurrencySymbol) stripped
-        || Set.member upper isoAndHledgerCurrencyCodes
-        || Set.member stripped nonTickerCurrencySymbols
-
-targetCurrencyIsoCode :: Text -> Text
-targetCurrencyIsoCode curr =
-  let stripped = T.strip curr
-      upper = T.toUpper stripped
-      fromHledgerSymbol =
-        listToMaybe
-          [ T.toUpper code
-          | (_, code, sym) <- HC.currencies,
-            not (T.null code),
-            sym == stripped
-          ]
-   in case stripped of
-        "" -> "GBP"
-        "£" -> "GBP"
-        "$" -> "USD"
-        "€" -> "EUR"
-        "¥" -> "JPY"
-        _
-          | T.length upper == 3 && T.all isAsciiUpper upper -> upper
-          | Just iso <- fromHledgerSymbol -> iso
-          | otherwise -> upper
 
 -- 1. Configuration & CLI
 data Options = Options

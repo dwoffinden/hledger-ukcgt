@@ -1,7 +1,6 @@
 {-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE InstanceSigs #-}
-{-# LANGUAGE RecordWildCards #-}
-{-# LANGUAGE StandaloneDeriving #-}
+{-# LANGUAGE OverloadedRecordDot #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
 
 module Hledger.Ukcgt.Printf () where
@@ -19,13 +18,11 @@ import Text.Printf
     formatString,
   )
 
-deriving instance Eq FormatAdjustment
-
 -- | Shift the decimal point of a 'Decimal' by @k@ places (multiplying by @10^k@).
 shiftDecimal :: Int -> Decimal -> Decimal
 shiftDecimal k (Decimal places mant)
   | p' >= 0 = Decimal (fromIntegral p') mant
-  | otherwise = Decimal 0 (mant * 10 ^ negate p')
+  | otherwise = Decimal 0 (mant * (10 :: Integer) ^ negate p')
   where
     p' = fromIntegral places - k
 
@@ -51,24 +48,29 @@ roundDecimal mPrec d = maybe d (\p -> roundTo (fromIntegral p) d) mPrec
 -- Allow using Quantity/Decimal in printf without losing precision.
 instance PrintfArg Quantity where
   formatArg :: Quantity -> FieldFormatter
-  formatArg q fmt@FieldFormat {..}
-    | fmtChar `elem` ['f', 'F', 'g', 'G', 'e', 'E'] =
+  formatArg q fmt
+    | fmt.fmtChar `elem` ['f', 'F', 'g', 'G', 'e', 'E'] =
         let absStr
-              | fmtChar `elem` ['e', 'E'] = formatExponential fmtChar fmtPrecision (abs q)
-              | otherwise = show $ roundDecimal fmtPrecision (abs q)
+              | fmt.fmtChar `elem` ['e', 'E'] = formatExponential fmt.fmtChar fmt.fmtPrecision (abs q)
+              | otherwise = show $ roundDecimal fmt.fmtPrecision (abs q)
             signChar
               | q < 0 = "-"
-              | otherwise = case fmtSign of
+              | otherwise = case fmt.fmtSign of
                   Just SignPlus -> "+"
                   Just SignSpace -> " "
                   Nothing -> ""
             rawVal = signChar ++ absStr
-            paddingLen = max 0 (fromMaybe 0 fmtWidth - length rawVal)
-            isZeroPad = fmtAdjust == Just ZeroPad
+            paddingLen = max 0 (fromMaybe 0 fmt.fmtWidth - length rawVal)
+            isZeroPad = case fmt.fmtAdjust of
+              Just ZeroPad -> True
+              _ -> False
+            isLeftAdjust = case fmt.fmtAdjust of
+              Just LeftAdjust -> True
+              _ -> False
             padding = replicate paddingLen (if isZeroPad then '0' else ' ')
             formatted
               | isZeroPad = signChar ++ padding ++ absStr
-              | fmtAdjust == Just LeftAdjust = rawVal ++ padding
+              | isLeftAdjust = rawVal ++ padding
               | otherwise = padding ++ rawVal
          in formatString formatted (fmt {fmtChar = 's', fmtPrecision = Nothing})
     | otherwise = formatRealFloat (realToFrac q :: Double) fmt

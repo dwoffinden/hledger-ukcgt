@@ -25,10 +25,21 @@ extra-source-files:
   test/fixtures/*.journal
   test/integration/*.sh
 
+common shared
+  default-language: Haskell2010
+  default-extensions:
+    DuplicateRecordFields
+    NamedFieldPuns
+    OverloadedRecordDot
+    OverloadedStrings
+
 library hledger-ukcgt-lib
+  import: shared
   exposed-modules:
     Hledger.Ukcgt
     Hledger.Ukcgt.Calc
+    Hledger.Ukcgt.Currency
+    Hledger.Ukcgt.TaxYear
     Hledger.Ukcgt.Types
 
   other-modules:
@@ -52,18 +63,16 @@ library hledger-ukcgt-lib
     time,
     transformers,
 
-  default-language: Haskell2010
-
 executable hledger-ukcgt
+  import: shared
   main-is: Main.hs
   hs-source-dirs: app
   build-depends:
     base >=4.7 && <5,
     hledger-ukcgt-lib,
 
-  default-language: Haskell2010
-
 test-suite hledger-ukcgt-test
+  import: shared
   type: exitcode-stdio-1.0
   main-is: TestMain.hs
   other-modules:
@@ -91,5 +100,3 @@ test-suite hledger-ukcgt-test
   ghc-options:
     -main-is
     TestMain
-
-  default-language: Haskell2010
