@@ -11,6 +11,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=common.sh
+source "$SCRIPT_DIR/common.sh"
 
 usage() {
   cat << EOF
@@ -35,95 +37,10 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
 fi
 
 MSSB_DIR="${1:-$SCRIPT_DIR/../../examples/mssb}"
-
-if [[ -n "${2:-}" ]]; then
-  HLEDGER_UKCGT=("$2")
-elif command -v hledger-ukcgt >/dev/null 2>&1; then
-  HLEDGER_UKCGT=("hledger-ukcgt")
-elif command -v cabal >/dev/null 2>&1; then
-  HLEDGER_UKCGT=("cabal" "run" "-v0" "hledger-ukcgt" "--")
-else
-  echo "Error: 'hledger-ukcgt' (or 'cabal') not found on PATH." >&2
-  echo "Run inside 'nix develop', pass the binary path as the 2nd argument, or run 'nix flake check'." >&2
-  echo >&2
-  usage >&2
-  exit 1
-fi
-
-for tool in hledger python3 cgtcalc cgt-calc; do
-  if ! command -v "$tool" >/dev/null 2>&1; then
-    echo "Error: required tool '$tool' not found on PATH (try running inside 'nix develop')." >&2
-    exit 1
-  fi
-done
-
-failures=0
-
-fail() {
-  echo "FAIL: $1" >&2
-  failures=$((failures + 1))
-}
-
-pass() {
-  echo "PASS: $1"
-}
-
-assert_contains() {
-  local label="$1"
-  local expected="$2"
-  local actual="$3"
-  local normalized
-  normalized="$(echo "$actual" | tr -s ' ')"
-  if echo "$normalized" | grep -qF "$expected"; then
-    pass "$label"
-  else
-    fail "$label: expected '$expected' in output"
-    echo "$actual" >&2
-  fi
-}
-
-export HOME="${TMPDIR:-/tmp}"
-work_dir="$(mktemp -d "${TMPDIR:-/tmp}/mssb-integration.XXXXXX")"
-dummy_fx="$work_dir/cgt-calc-fx.csv"
-trap 'rm -rf "$work_dir"' EXIT
-
-cat << "EOF" > "$dummy_fx"
-month,currency,rate
-2018-06-30,CHF,1.31
-2018-06-30,EUR,1.13
-2018-06-30,MXN,26.4
-2018-06-30,USD,1.32
-2019-06-30,CHF,1.24
-2019-06-30,EUR,1.12
-2019-06-30,MXN,24.4
-2019-06-30,USD,1.27
-2020-06-30,CHF,1.17
-2020-06-30,EUR,1.10
-2020-06-30,MXN,28.2
-2020-06-30,USD,1.24
-2021-06-30,CHF,1.27
-2021-06-30,EUR,1.16
-2021-06-30,MXN,27.5
-2021-06-30,USD,1.38
-2022-06-30,CHF,1.17
-2022-06-30,EUR,1.16
-2022-06-30,MXN,24.5
-2022-06-30,USD,1.22
-2023-06-30,CHF,1.14
-2023-06-30,EUR,1.16
-2023-06-30,MXN,21.8
-2023-06-30,USD,1.27
-2024-06-30,CHF,1.14
-2024-06-30,EUR,1.18
-2024-06-30,MXN,23.3
-2024-06-30,USD,1.27
-EOF
-
-run_cgt_calc() {
-  local journal="$1"
-  local year="$2"
-  "${HLEDGER_UKCGT[@]}" -f "$journal" -c GOOG -o cgt-calc | cgt-calc --raw-file - --exchange-rates-file "$dummy_fx" --no-report --year "$year" 2>&1
-}
+resolve_hledger_ukcgt "${2:-}"
+require_tools hledger python3 cgtcalc cgt-calc
+setup_cgt_calc_env
+work_dir="$WORK_DIR"
 
 # ── 1. fix_presplit_vests.py restoration & idempotency ───────────────
 
@@ -213,7 +130,7 @@ assert_contains "MSSB cgtcalc final holdings: 14 GOOG" "GOOG: 14 units" "$cgtcal
 
 echo "=== MSSB Step 5: hledger-ukcgt -> cgt-calc ==="
 
-if out=$(run_cgt_calc "$top_journal" 2021); then
+if out=$(run_cgt_calc "$top_journal" GOOG 2021); then
   assert_contains "MSSB cgt-calc 2021/22: gain £89.97" "Total gain: £89.97" "$out"
   assert_contains "MSSB cgt-calc 2021/22: proceeds £1,604.34" "Disposal proceeds: £1,604.34" "$out"
 else
@@ -221,7 +138,7 @@ else
   fail "MSSB cgt-calc 2021/22: command failed"
 fi
 
-if out=$(run_cgt_calc "$top_journal" 2022); then
+if out=$(run_cgt_calc "$top_journal" GOOG 2022); then
   assert_contains "MSSB cgt-calc 2022/23: loss £19.64" "Loss: £19.64" "$out"
   assert_contains "MSSB cgt-calc 2022/23: closing pool 10 GOOG (£896.69)" "GOOG: 10.00, £896.69" "$out"
 else
@@ -229,7 +146,7 @@ else
   fail "MSSB cgt-calc 2022/23: command failed"
 fi
 
-if out=$(run_cgt_calc "$top_journal" 2024); then
+if out=$(run_cgt_calc "$top_journal" GOOG 2024); then
   assert_contains "MSSB cgt-calc 2024/25: cross-tax-year B&B match" "Bed & breakfast match: GOOG disposed 2025-03-28, re-acquired 2025-04-25" "$out"
   assert_contains "MSSB cgt-calc 2024/25: gain £42.53" "Total gain: £42.53" "$out"
   assert_contains "MSSB cgt-calc 2024/25: costs £339.65" "Allowable costs: £339.65" "$out"
@@ -239,7 +156,7 @@ else
   fail "MSSB cgt-calc 2024/25: command failed"
 fi
 
-if out=$(run_cgt_calc "$top_journal" 2025); then
+if out=$(run_cgt_calc "$top_journal" GOOG 2025); then
   assert_contains "MSSB cgt-calc 2025/26: Apr->May B&B match" "Bed & breakfast match: GOOG disposed 2025-04-29, re-acquired 2025-05-25" "$out"
   assert_contains "MSSB cgt-calc 2025/26: May->Jun B&B match" "Bed & breakfast match: GOOG disposed 2025-05-27, re-acquired 2025-06-25" "$out"
   assert_contains "MSSB cgt-calc 2025/26: loss £22.41" "Loss: £22.41" "$out"
@@ -285,9 +202,4 @@ assert_contains "MSSB cgtcalculator.com: pre-split 1 GOOG sell rebased to 20.000
 
 # ── Result ───────────────────────────────────────────────────────────
 
-if [ "$failures" -gt 0 ]; then
-  echo "FAILED: $failures assertion(s) failed" >&2
-  exit 1
-fi
-
-echo "All MSSB integration tests passed."
+finish_tests "All MSSB integration tests passed."

@@ -21,12 +21,14 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=common.sh
+source "$SCRIPT_DIR/common.sh"
 
 usage() {
   cat << EOF
 Usage: $(basename "$0") [FIXTURES_DIR] [HLEDGER_UKCGT_CMD]
 
-Run end-to-end HMRC Capital Gains Tax integration tests against cgtcalc and cgt-calc.
+Run end-to-end HMRC Capital Gains Tax integration tests against native text, cgtcalc, and cgt-calc.
 
 Arguments:
   FIXTURES_DIR       Directory containing HMRC .journal fixtures
@@ -45,99 +47,9 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
 fi
 
 FIXTURES_DIR="${1:-$SCRIPT_DIR/../fixtures}"
-
-if [[ -n "${2:-}" ]]; then
-  HLEDGER_UKCGT=("$2")
-elif command -v hledger-ukcgt >/dev/null 2>&1; then
-  HLEDGER_UKCGT=("hledger-ukcgt")
-elif command -v cabal >/dev/null 2>&1; then
-  HLEDGER_UKCGT=("cabal" "run" "-v0" "hledger-ukcgt" "--")
-else
-  echo "Error: 'hledger-ukcgt' (or 'cabal') not found on PATH." >&2
-  echo "Run inside 'nix develop', pass the binary path as the 2nd argument, or run 'nix flake check'." >&2
-  echo >&2
-  usage >&2
-  exit 1
-fi
-
-for tool in cgtcalc cgt-calc; do
-  if ! command -v "$tool" >/dev/null 2>&1; then
-    echo "Error: required tool '$tool' not found on PATH (try running inside 'nix develop')." >&2
-    exit 1
-  fi
-done
-
-failures=0
-
-fail() {
-  echo "FAIL: $1" >&2
-  failures=$((failures + 1))
-}
-
-pass() {
-  echo "PASS: $1"
-}
-
-assert_contains() {
-  local label="$1"
-  local expected="$2"
-  local actual="$3"
-  local normalized
-  normalized="$(echo "$actual" | tr -s ' ')"
-  if echo "$normalized" | grep -qF "$expected"; then
-    pass "$label"
-  else
-    fail "$label: expected '$expected' in output"
-    echo "$actual" >&2
-  fi
-}
-
-# cgt-calc needs a writable HOME and an exchange rates file to prevent
-# network calls in the nix sandbox.
-# cgt-calc ships with pre-packaged ERI (Excess Reported Income) data that
-# references June dates from 2018-2024 in non-GBP currencies, so we provide
-# dummy rates for those dates to prevent it from attempting to download them.
-export HOME="${TMPDIR:-/tmp}"
-dummy_fx="$HOME/hledger-ukcgt-cgt-calc-fx.csv"
-cat << "EOF" > "$dummy_fx"
-month,currency,rate
-2018-06-30,CHF,1.31
-2018-06-30,EUR,1.13
-2018-06-30,MXN,26.4
-2018-06-30,USD,1.32
-2019-06-30,CHF,1.24
-2019-06-30,EUR,1.12
-2019-06-30,MXN,24.4
-2019-06-30,USD,1.27
-2020-06-30,CHF,1.17
-2020-06-30,EUR,1.10
-2020-06-30,MXN,28.2
-2020-06-30,USD,1.24
-2021-06-30,CHF,1.27
-2021-06-30,EUR,1.16
-2021-06-30,MXN,27.5
-2021-06-30,USD,1.38
-2022-06-30,CHF,1.17
-2022-06-30,EUR,1.16
-2022-06-30,MXN,24.5
-2022-06-30,USD,1.22
-2023-06-30,CHF,1.14
-2023-06-30,EUR,1.16
-2023-06-30,MXN,21.8
-2023-06-30,USD,1.27
-2024-06-30,CHF,1.14
-2024-06-30,EUR,1.18
-2024-06-30,MXN,23.3
-2024-06-30,USD,1.27
-EOF
-trap 'rm -f "$dummy_fx"' EXIT
-
-run_cgt_calc() {
-  local journal="$1"
-  local commodity="$2"
-  local year="$3"
-  "${HLEDGER_UKCGT[@]}" -f "$journal" -c "$commodity" -o cgt-calc | cgt-calc --raw-file - --exchange-rates-file "$dummy_fx" --no-report --year "$year" 2>&1
-}
+resolve_hledger_ukcgt "${2:-}"
+require_tools cgtcalc cgt-calc
+setup_cgt_calc_env
 
 # ── 1. HMRC CG51590 Example 1 (Ms Davy) ─────────────────────────────
 # Disposal 1 (2021/22, B&B match): gain = £60, allowable costs = £6,790
@@ -541,7 +453,7 @@ assert_contains "CRYPTO22257 multi cgtcalc: TOKENH 31 Aug gain £266" "GAIN of �
 assert_contains "CRYPTO22257 multi cgtcalc: TOKENH 4 Sep gain £18" "GAIN of £18" "$out"
 assert_contains "CRYPTO22257 multi cgtcalc: TOKENH 27 Oct loss £1417" "LOSS of £1417" "$out"
 
-if out=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -o cgt-calc | cgt-calc --raw-file - --exchange-rates-file "$dummy_fx" --no-report --year 2021 2>&1); then
+if out=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -o cgt-calc | cgt-calc --raw-file - --exchange-rates-file "$DUMMY_FX" --no-report --year 2021 2>&1); then
   assert_contains "CRYPTO22257 multi cgt-calc 2021/22: combined gain £564.67" "Gain: £564.67" "$out"
   assert_contains "CRYPTO22257 multi cgt-calc 2021/22: combined loss £1536.67" "Loss: £1,536.67" "$out"
   assert_contains "CRYPTO22257 multi cgt-calc 2021/22: combined costs £11810" "Allowable costs: £11,810.00" "$out"
@@ -600,8 +512,8 @@ assert_contains "Spin-off cgtcalc: GEHC gain £50" "GAIN of £50" "$out"
 assert_contains "Spin-off cgtcalc: GEV gain £230" "GAIN of £230" "$out"
 assert_contains "Spin-off cgtcalc: GE gain £328" "GAIN of £328" "$out"
 
-spin_map="$HOME/hledger-ukcgt-spinoffs.csv"
-spin_prices="$HOME/hledger-ukcgt-spinoff-prices.csv"
+spin_map="$WORK_DIR/spinoffs.csv"
+spin_prices="$WORK_DIR/spinoff-prices.csv"
 cat << "EOF" > "$spin_map"
 dst,src
 GEHC,GE
@@ -615,20 +527,14 @@ date,symbol,price
 "Apr 02, 2024",GEV,120
 EOF
 
-if out=$("${HLEDGER_UKCGT[@]}" -f "$j_spin" -o cgt-calc | cgt-calc --raw-file - --exchange-rates-file "$dummy_fx" --spin-offs-file "$spin_map" --prices-file "$spin_prices" --no-report --year 2024 2>&1); then
+if out=$("${HLEDGER_UKCGT[@]}" -f "$j_spin" -o cgt-calc | cgt-calc --raw-file - --exchange-rates-file "$DUMMY_FX" --spin-offs-file "$spin_map" --prices-file "$spin_prices" --no-report --year 2024 2>&1); then
   assert_contains "Spin-off cgt-calc 2024/25: total gain £608" "Total gain: £608.00" "$out"
   assert_contains "Spin-off cgt-calc 2024/25: allowable costs £512" "Allowable costs: £512.00" "$out"
 else
   echo "$out" >&2
   fail "Spin-off cgt-calc 2024/25: command failed"
 fi
-rm -f "$spin_map" "$spin_prices"
 
 # ── Result ───────────────────────────────────────────────────────────
 
-if [ "$failures" -gt 0 ]; then
-  echo "FAILED: $failures assertion(s) failed" >&2
-  exit 1
-fi
-
-echo "All integration tests passed."
+finish_tests "All integration tests passed."

@@ -100,7 +100,7 @@
                 LANG = "en_US.UTF-8";
               }
               ''
-                bash ${./test/integration/run-all.sh} \
+                bash ${./test/integration}/run-all.sh \
                   ${./test/fixtures} \
                   hledger-ukcgt
                 touch $out
@@ -123,7 +123,7 @@
                 LANG = "en_US.UTF-8";
               }
               ''
-                bash ${./test/integration/run-mssb.sh} \
+                bash ${./test/integration}/run-mssb.sh \
                   ${./examples/mssb} \
                   hledger-ukcgt
                 touch $out
