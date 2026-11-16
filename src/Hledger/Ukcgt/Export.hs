@@ -72,11 +72,14 @@ formatUkDate :: Day -> String
 formatUkDate = formatTime defaultTimeLocale "%d/%m/%Y"
 
 -- | Format a quantity with at least @minDp@ decimal places and up to 8 decimal places
--- (trimming trailing zeros past @minDp@ when finer fractional precision is present).
+-- (trimming trailing zeros past @minDp@ when finer fractional precision is present, and
+-- falling back to full 'Quantity' precision if @0 < abs q < 0.5e-8@ so positive quantities
+-- never round to zero).
 formatTrimmedQty :: Int -> Quantity -> String
 formatTrimmedQty minDp q
   | roundTo (fromIntegral minDp) q == q = printf ("%." ++ show minDp ++ "f") q
-  | otherwise = T.unpack . T.dropWhileEnd (== '0') . T.pack $ printf "%.8f" q
+  | roundTo 8 q /= 0 || q == 0 = T.unpack . T.dropWhileEnd (== '0') . T.pack $ printf "%.8f" q
+  | otherwise = printf "%f" q
 
 -- | Pre-rebase all 'Trade' and 'SpinOff' quantities and unit prices into
 -- post-restructuring units, removing 'Restructuring' rows.
@@ -287,7 +290,7 @@ formatKapjiCgtCalcRow isoCurr (Trade tr) =
       -- cash balance change from those formatted CSV fields and errors if a BUY leaves a
       -- negative balance (even by sub-penny amounts like -8.0E-10). %f via PrintfArg Quantity
       -- prints the exact Decimal product without binary floating-point loss.
-      roundedQty = roundTo 8 tr.qty
+      roundedQty = if roundTo 8 tr.qty /= 0 || tr.qty == 0 then roundTo 8 tr.qty else tr.qty
       roundedPrice = roundTo 8 tr.price
       roundedFees = roundTo 4 (tr.expenses + tr.tax)
       cashAmount = case tr.tradeType of
@@ -343,11 +346,11 @@ formatGallowayCgtCalcRow :: CgtRow -> [Text]
 formatGallowayCgtCalcRow (Trade tr) =
   [ T.pack $
       printf
-        "%s %s %s %.4f %.8f %.4f"
+        "%s %s %s %s %.8f %.4f"
         (formatTradeDirection tr.tradeType)
         (formatUkDate tr.date)
         (T.unpack tr.commodity)
-        tr.qty
+        (formatTrimmedQty 4 tr.qty)
         tr.price
         (tr.expenses + tr.tax)
   ]

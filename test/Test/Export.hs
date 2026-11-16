@@ -246,6 +246,27 @@ testGallowayCgtCalcSell = testCase "Correctly formats a Sell for mattjgalloway c
     _ -> assertFailure $ "expected one row, but got " ++ show (length rows)
   assertEqual "cgtcalc Sell output format is correct" (T.unlines ["SELL 15/02/2023 GOOG 5.0000 15.00000000 0.0000"]) output
 
+testGallowayCgtCalcSub4DpQty :: TestTree
+testGallowayCgtCalcSub4DpQty = testCase "Preserves sub-4dp crypto quantities in cgtcalc so small fees never round to 0.0000" $ do
+  let feeRow =
+        Lib.Trade
+          Lib.TradeRow
+            { Lib.date = fromGregorian 2021 2 18,
+              Lib.tradeType = Lib.Sell,
+              Lib.commodity = "XLM",
+              Lib.qty = 0.00001,
+              Lib.price = 0.36,
+              Lib.grossAmount = 0.0000036,
+              Lib.expenses = 0,
+              Lib.tax = 0,
+              Lib.balance = 0,
+              Lib.notes = "Stellar network fee"
+            }
+  assertEqual
+    "Sub-4dp quantity preserves significant digits beyond 4dp"
+    ["SELL 18/02/2021 XLM 0.00001 0.36000000 0.0000"]
+    (Lib.rowToLine Lib.OutputGallowayCgtCalc feeRow)
+
 testGallowayCgtCalcSplit :: TestTree
 testGallowayCgtCalcSplit = testCase "Correctly formats a Split for mattjgalloway cgtcalc" $ do
   let splitTxn =
@@ -533,6 +554,7 @@ testExport =
       testCgtCalcSellAsProceeds,
       testGallowayCgtCalcBuy,
       testGallowayCgtCalcSell,
+      testGallowayCgtCalcSub4DpQty,
       testGallowayCgtCalcSplit,
       testDebugOutput,
       testQuantityFormatting,

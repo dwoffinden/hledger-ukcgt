@@ -87,7 +87,10 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
     acquisitions with apportioned parent cost basis where possible.
   - `cgt-calc`: CSV output for `cgt-calc --raw-file <file>` RAW mode (including
     native `SPIN_OFF` rows). **Includes header.** Prices are documented in the
-    target currency (e.g. GBP). See
+    target currency (e.g. GBP). Note: because `cgt-calc`'s RAW CSV schema has no
+    parent-symbol column on `SPIN_OFF`, pass `--spin-offs-file <csv>` (`dst,src`
+    pairs, e.g. `GEHC,GE`) when piping non-interactively via `--raw-file -` on a
+    journal with spin-offs. See
     https://github.com/cgt-calc/capital-gains-calculator.
   - `cgtcalc`: Space-separated output compatible with both
     [mattjgalloway/cgtcalc](https://github.com/mattjgalloway/cgtcalc) and
