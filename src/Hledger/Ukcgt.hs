@@ -17,6 +17,7 @@ module Hledger.Ukcgt
     Options (..),
     OutputFormat (..),
     rowToLine,
+    rowToLineWithCurrency,
     defaultAccountQuery,
     defaultAccountQueryText,
     parseAccountQuery,
@@ -190,6 +191,28 @@ isCurrencyCommodity targetCurr comm =
         || Set.member upper isoAndHledgerCurrencyCodes
         || Set.member stripped nonTickerCurrencySymbols
 
+targetCurrencyIsoCode :: Text -> Text
+targetCurrencyIsoCode curr =
+  let stripped = T.strip curr
+      upper = T.toUpper stripped
+      fromHledgerSymbol =
+        listToMaybe
+          [ T.toUpper code
+          | (_, code, sym) <- HC.currencies,
+            not (T.null code),
+            sym == stripped
+          ]
+   in case stripped of
+        "" -> "GBP"
+        "£" -> "GBP"
+        "$" -> "USD"
+        "€" -> "EUR"
+        "¥" -> "JPY"
+        _
+          | T.length upper == 3 && T.all isAsciiUpper upper -> upper
+          | Just iso <- fromHledgerSymbol -> iso
+          | otherwise -> upper
+
 -- 1. Configuration & CLI
 data Options = Options
   { journalFile :: Maybe String,
@@ -305,11 +328,11 @@ formatTradeType :: OutputFormat -> TradeType -> String
 formatTradeType _ Buy = "BUY"
 formatTradeType _ Sell = "SELL"
 
--- | Format share quantity for cgtcalculator.com with at least 4 decimal places
--- and up to 8 decimal places when fractional units require finer precision.
-formatWebQty :: Quantity -> String
-formatWebQty q
-  | roundTo 4 q == q = printf "%.4f" q
+-- | Format a quantity with at least @minDp@ decimal places and up to 8 decimal places
+-- (trimming trailing zeros past @minDp@ when finer fractional precision is present).
+formatTrimmedQty :: Int -> Quantity -> String
+formatTrimmedQty minDp q
+  | roundTo (fromIntegral minDp) q == q = printf ("%." ++ show minDp ++ "f") q
   | otherwise = T.unpack . T.dropWhileEnd (== '0') . T.pack $ printf "%.8f" q
 
 -- | Pre-rebase all 'TradeRow' quantities and unit prices into post-restructuring units,
@@ -360,43 +383,30 @@ rebaseSplits = snd . foldr step (Map.empty, [])
                       }
                in (factors, rebasedRow : acc)
 
--- Format the CgtRow into the required string format(s)
-rowToLine :: OutputFormat -> CgtRow -> [Text]
-rowToLine OutputText _ = [] -- OutputText is rendered across all rows via renderTextReport
-rowToLine OutputWebCgtCalculator (TradeRow {..}) =
+rowToLineWithCurrency :: Text -> OutputFormat -> CgtRow -> [Text]
+rowToLineWithCurrency _ OutputText _ = [] -- OutputText is rendered across all rows via renderTextReport
+rowToLineWithCurrency _ OutputWebCgtCalculator (TradeRow {..}) =
   [ T.pack $
       printf
         (intercalate "\t" ["%s", "%s", "%s", "%s", "%.8f", "%.4f", "%.4f"])
         (formatTradeType OutputWebCgtCalculator trType)
         (formatTime defaultTimeLocale "%d/%m/%Y" trDate)
         (T.unpack trCommodity)
-        (formatWebQty trQty)
+        (formatTrimmedQty 4 trQty)
         trPrice
         trExpenses
         trTax
   ]
-rowToLine OutputWebCgtCalculator RestructuringRow {} = [] -- Pre-rebased via rebaseSplits
-rowToLine OutputWebCgtCalculator SpinOffRow {} = [] -- Pre-converted via approximateSpinOffs
-rowToLine OutputKapjiCgtCalc (TradeRow {..}) =
-  let -- Cash flow row for cgt-calc
-      -- For BUY: we transfer IN the total cost (positive quantity 1, price = cost)
-      -- For SELL: we transfer OUT the proceeds (positive quantity 1, price = -proceeds)
-      -- totalValue is (qty * price) as calculated in processTxn.
-      -- Total external cash flow for BUY = netValue + fees + tax
-      -- Total external cash flow for SELL = netValue - fees - tax
-      -- Note that while the logic is configurable to use GBP/£ as the target currency, we
-      -- hard-code GBP for cgt-calc output. We also always convert prices to GBP even though
-      -- cgt-calc can do some conversion itself.
-      -- TODO: add a flag to disable automatic currency conversion? Give cgt-calc our prices?
-      -- Pre-round quantity, price, and fees to match the exact decimal precisions
-      -- formatted on the BUY/SELL line below (%.3f, %.8f, %.4f). cgt-calc computes
-      -- the cash balance change from those formatted CSV fields and errors if a BUY
-      -- leaves a negative broker balance (even by sub-penny amounts like -0.00006
-      -- when unit prices have repeating decimals, or -8.0E-10 when a 3-dp quantity
-      -- multiplied by an 8-dp price produces an 11-dp product). Because roundedQty
-      -- has 3 decimal places and roundedPrice has 8 decimal places, cashAmount has
-      -- up to 11 decimal places, and %f prints its exact inherent precision.
-      roundedQty = roundTo 3 trQty
+rowToLineWithCurrency _ OutputWebCgtCalculator RestructuringRow {} = [] -- Pre-rebased via rebaseSplits
+rowToLineWithCurrency _ OutputWebCgtCalculator SpinOffRow {} = [] -- Pre-converted via approximateSpinOffs
+rowToLineWithCurrency targetCurr OutputKapjiCgtCalc (TradeRow {..}) =
+  let isoCurr = T.unpack (targetCurrencyIsoCode targetCurr)
+      -- Pre-round quantity (up to 8 dp), price (8 dp), and fees (4 dp) to match the exact
+      -- decimal precisions formatted on the BUY/SELL line below. cgt-calc computes the cash
+      -- balance change from those formatted CSV fields and errors if a BUY leaves a negative
+      -- broker balance (even by sub-penny amounts like -8.0E-10). %f via PrintfArg Quantity
+      -- prints the exact Decimal product without binary floating-point loss.
+      roundedQty = roundTo 8 trQty
       roundedPrice = roundTo 8 trPrice
       roundedFees = roundTo 4 (trExpenses + trTax)
       cashAmount = case trType of
@@ -405,48 +415,53 @@ rowToLine OutputKapjiCgtCalc (TradeRow {..}) =
       cashRow =
         T.pack $
           printf
-            "%s,TRANSFER,,1,%f,0.00,GBP"
+            "%s,TRANSFER,,1,%f,0.00,%s"
             (formatTime defaultTimeLocale "%Y-%m-%d" trDate)
             cashAmount
+            isoCurr
       tradeRow =
         T.pack $
           printf
-            "%s,%s,%s,%.3f,%.8f,%.4f,GBP"
+            "%s,%s,%s,%s,%.8f,%.4f,%s"
             (formatTime defaultTimeLocale "%Y-%m-%d" trDate)
             (formatTradeType OutputKapjiCgtCalc trType)
             (T.unpack trCommodity)
-            trQty
+            (formatTrimmedQty 3 trQty)
             trPrice
             (trExpenses + trTax)
+            isoCurr
    in case trType of
         Buy -> [cashRow, tradeRow]
         Sell -> [tradeRow, cashRow]
-rowToLine OutputKapjiCgtCalc (RestructuringRow {..}) =
+rowToLineWithCurrency targetCurr OutputKapjiCgtCalc (RestructuringRow {..}) =
   [ T.pack $
       printf
-        "%s,STOCK_SPLIT,%s,%.6f,0.00,0.00,GBP"
+        "%s,STOCK_SPLIT,%s,%.6f,0.00,0.00,%s"
         (formatTime defaultTimeLocale "%Y-%m-%d" rrDate)
         (T.unpack rrCommodity)
         (rrNewQty - rrOldQty)
+        (T.unpack (targetCurrencyIsoCode targetCurr))
   ]
-rowToLine OutputKapjiCgtCalc (SpinOffRow {..}) =
-  let dateStr = formatTime defaultTimeLocale "%Y-%m-%d" srDate
+rowToLineWithCurrency targetCurr OutputKapjiCgtCalc (SpinOffRow {..}) =
+  let isoCurr = T.unpack (targetCurrencyIsoCode targetCurr)
+      dateStr = formatTime defaultTimeLocale "%Y-%m-%d" srDate
       roundedFees = roundTo 4 srExpenses
       spinLine =
         T.pack $
           printf
-            "%s,SPIN_OFF,%s,%s,,%.4f,GBP"
+            "%s,SPIN_OFF,%s,%s,,%.4f,%s"
             dateStr
             (T.unpack srCommodity)
-            (formatWebQty srQty)
+            (formatTrimmedQty 4 srQty)
             srExpenses
+            isoCurr
    in if roundedFees > 0
         then
-          [ T.pack $ printf "%s,TRANSFER,,1,%f,0.00,GBP" dateStr roundedFees,
+          [ T.pack $ printf "%s,TRANSFER,,1,%f,0.00,%s" dateStr roundedFees isoCurr,
             spinLine
           ]
         else [spinLine]
-rowToLine OutputGallowayCgtCalc (TradeRow {..}) =
+rowToLineWithCurrency _ OutputGallowayCgtCalc (TradeRow {..}) =
   [ T.pack $
       printf
         "%s %s %s %.4f %.8f %.4f"
@@ -457,7 +472,7 @@ rowToLine OutputGallowayCgtCalc (TradeRow {..}) =
         trPrice
         (trExpenses + trTax)
   ]
-rowToLine OutputGallowayCgtCalc rr@(RestructuringRow {..}) =
+rowToLineWithCurrency _ OutputGallowayCgtCalc rr@(RestructuringRow {..}) =
   let factor = restructuringFactor rr
    in if factor > 1
         then
@@ -476,8 +491,12 @@ rowToLine OutputGallowayCgtCalc rr@(RestructuringRow {..}) =
                 (T.unpack rrCommodity)
                 (1 / factor)
           ]
-rowToLine OutputGallowayCgtCalc SpinOffRow {} = [] -- Pre-converted via approximateSpinOffs
-rowToLine OutputDebug row = [T.pack $ show row]
+rowToLineWithCurrency _ OutputGallowayCgtCalc SpinOffRow {} = [] -- Pre-converted via approximateSpinOffs
+rowToLineWithCurrency _ OutputDebug row = [T.pack $ show row]
+
+-- Format the CgtRow into the required string format(s)
+rowToLine :: OutputFormat -> CgtRow -> [Text]
+rowToLine = rowToLineWithCurrency "£"
 
 versionOpt :: Parser (a -> a)
 versionOpt =
@@ -510,6 +529,7 @@ runApp outputFn opts@Options {..} = do
   (resolvedComms, chronologicalRows) <- readJournalPortfolio journalPath opts >>= either die return
   let resolvedSet = Set.fromList resolvedComms
       keepResolved r = null resolvedComms || Set.member (cgtRowCommodity r) resolvedSet
+      formatRow = rowToLineWithCurrency targetCurrency outputFormat
   -- Output
   outputRows <- case outputFormat of
     OutputText ->
@@ -518,18 +538,18 @@ runApp outputFn opts@Options {..} = do
       (warns, approxRows) <- either (die . formatCalcError) return (approximateSpinOffs chronologicalRows)
       mapM_ (TIO.hPutStrLn stderr) warns
       let visibleRows = filter keepResolved (rebaseSplits approxRows)
-      return $ concatMap (rowToLine outputFormat) visibleRows
+      return $ concatMap formatRow visibleRows
     OutputGallowayCgtCalc -> do
       (warns, approxRows) <- either (die . formatCalcError) return (approximateSpinOffs chronologicalRows)
       mapM_ (TIO.hPutStrLn stderr) warns
       let visibleRows = filter keepResolved approxRows
-      return $ concatMap (rowToLine outputFormat) visibleRows
+      return $ concatMap formatRow visibleRows
     OutputKapjiCgtCalc ->
       return $
         "Date,Action,Symbol,Quantity,Price,Fees,Currency"
-          : concatMap (rowToLine outputFormat) chronologicalRows
+          : concatMap formatRow chronologicalRows
     OutputDebug ->
-      return $ concatMap (rowToLine outputFormat) (filter keepResolved chronologicalRows)
+      return $ concatMap formatRow (filter keepResolved chronologicalRows)
   mapM_ outputFn outputRows
 
 -- | Resolve the target commodities to calculate for a 'Journal':

@@ -365,6 +365,27 @@ testCgtCalcTransferFullPrecision = testCase "Preserves 11-dp product in cgt-calc
           ]
   assertEqual "cgt-calc TRANSFER preserves full 11-dp product" expectedOutput output
 
+  -- Also verify 8-dp crypto quantities and targetCurrencyIsoCode ("$" -> "USD")
+  let satoshiRow =
+        TradeRow
+          { trDate = fromGregorian 2024 3 10,
+            trType = Lib.Buy,
+            trCommodity = "BTC",
+            trQty = 0.00012345,
+            trPrice = 50000,
+            trGrossAmount = 6.1725,
+            trExpenses = 0,
+            trTax = 0,
+            trBalance = 0.00012345,
+            trNotes = "Micro BTC buy"
+          }
+  assertEqual
+    "cgt-calc preserves 8-dp fractional crypto quantity and normalizes $ to USD"
+    [ "2024-03-10,TRANSFER,,1,6.1725,0.00,USD",
+      "2024-03-10,BUY,BTC,0.00012345,50000.00000000,0.0000,USD"
+    ]
+    (Lib.rowToLineWithCurrency "$" Lib.OutputKapjiCgtCalc satoshiRow)
+
 testCgtCalcSellAsProceeds :: TestTree
 testCgtCalcSellAsProceeds = testCase "Correctly formats a Sell with cash transfer for cgt-calc" $ do
   let sellTxn :: Transaction
