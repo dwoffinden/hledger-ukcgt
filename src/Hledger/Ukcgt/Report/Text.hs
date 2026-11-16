@@ -5,7 +5,7 @@ module Hledger.Ukcgt.Report.Text
   )
 where
 
-import Data.List (foldl', transpose)
+import Data.List (transpose)
 import Data.Ratio (denominator, numerator)
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -335,7 +335,7 @@ renderPortfolioTaxYear targetCurrency allActions ptys =
             ["", "Corporate actions:"]
               ++ map (formatCorporateAction targetCurrency) yearActions
       disposalBlocks =
-        concatMap (renderDisposal targetCurrency) (zip [1 ..] ptys.disposals)
+        concatMap (renderDisposal targetCurrency) (zip [1 :: Int ..] ptys.disposals)
    in summaryLines
         ++ corporateActionSection
         ++ ["", "Disposals:"]
@@ -349,7 +349,7 @@ wrapCommodityHeader comms =
       prefix = "Commodities (" <> T.pack (show n) <> "): "
       tokens =
         [ c <> (if idx < n then "," else "")
-        | (idx, c) <- zip [1 ..] comms
+        | (idx, c) <- zip [1 :: Int ..] comms
         ]
       stepLines [] cur = [cur]
       stepLines (tok : rest) cur

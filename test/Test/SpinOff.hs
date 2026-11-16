@@ -4,6 +4,7 @@ import qualified Data.Text as T
 import Hledger.Read (readJournal'')
 import qualified Hledger.Ukcgt as Lib
 import qualified Hledger.Ukcgt.Calc as Calc
+import qualified Hledger.Ukcgt.Export as Export
 import Test.Helpers (defaultOptions)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
@@ -59,7 +60,7 @@ testSpinOffs =
         assertBool
           "Emits SPIN_OFF for GEV"
           (any (T.isPrefixOf "2024-04-02,SPIN_OFF,GEV,2.5000,,0.0000,GBP") cgtCalcLines)
-        case Calc.approximateSpinOffs rows of
+        case Export.approximateSpinOffs rows of
           Left err -> assertFailure (Calc.formatCalcError err)
           Right (warns, approxRows) -> do
             assertEqual "No warnings when parent had no pre-spinoff disposals" [] warns
@@ -207,7 +208,7 @@ testSpinOffs =
                 "  assets:cash    £700"
               ]
         let (_, rPartial) = Lib.extractJournalPortfolio defaultOptions jPartialSell
-        case Calc.approximateSpinOffs rPartial of
+        case Export.approximateSpinOffs rPartial of
           Left err -> assertFailure (Calc.formatCalcError err)
           Right (warns, _) ->
             assertEqual "Emits 1 warning when parent had disposals before and after spin-off" 1 (length warns),

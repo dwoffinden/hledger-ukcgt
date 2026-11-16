@@ -27,6 +27,12 @@ extra-source-files:
 
 common shared
   default-language: Haskell2010
+  ghc-options:
+    -Wall
+    -Werror=missing-fields
+    -Werror=incomplete-record-updates
+    -Werror=partial-fields
+
   default-extensions:
     DuplicateRecordFields
     FlexibleContexts
@@ -34,6 +40,7 @@ common shared
     NoFieldSelectors
     OverloadedRecordDot
     OverloadedStrings
+    StrictData
 
 library hledger-ukcgt-lib
   import: shared
@@ -41,7 +48,10 @@ library hledger-ukcgt-lib
     Hledger.Ukcgt
     Hledger.Ukcgt.Calc
     Hledger.Ukcgt.Calc.Types
+    Hledger.Ukcgt.Cli
     Hledger.Ukcgt.Currency
+    Hledger.Ukcgt.Export
+    Hledger.Ukcgt.Extract
     Hledger.Ukcgt.Report.Text
     Hledger.Ukcgt.TaxYear
     Hledger.Ukcgt.Types

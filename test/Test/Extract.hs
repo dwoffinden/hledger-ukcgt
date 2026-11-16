@@ -1,6 +1,3 @@
-{-# LANGUAGE NamedFieldPuns #-}
-{-# LANGUAGE OverloadedStrings #-}
-
 module Test.Extract (testExtract) where
 
 import Data.IORef (readIORef)
@@ -56,18 +53,18 @@ testBuyTransaction = testCase "Correctly identifies a Buy and creates a TradeRow
 
   assertEqual "Final balance should be 10" 10 (Map.findWithDefault 0 comm finalBals)
   case rows of
-    [TradeRow {trType, trQty, trPrice, trGrossAmount, trExpenses, trTax, trBalance}] -> do
-      assertEqual "Transaction type is Buy" Lib.Buy trType
-      assertEqual "Quantity is correct" 10 trQty
-      assertApproxEqual "Unit price is correct (10)" 10 trPrice 0.0001
-      assertEqual "Gross amount is exact (100)" 100 trGrossAmount
-      assertEqual "Total fees are correct" 5 trExpenses
-      assertEqual "Total tax is correct" 0 trTax
-      assertEqual "Balance is correct" 10 trBalance
+    [Trade tr] -> do
+      assertEqual "Transaction type is Buy" Lib.Buy tr.tradeType
+      assertEqual "Quantity is correct" 10 tr.qty
+      assertApproxEqual "Unit price is correct (10)" 10 tr.price 0.0001
+      assertEqual "Gross amount is exact (100)" 100 tr.grossAmount
+      assertEqual "Total fees are correct" 5 tr.expenses
+      assertEqual "Total tax is correct" 0 tr.tax
+      assertEqual "Balance is correct" 10 tr.balance
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
 
 testExactGrossAmountRepeatingDecimal :: TestTree
-testExactGrossAmountRepeatingDecimal = testCase "Preserves exact trGrossAmount for @@ total cost with repeating decimal price" $ do
+testExactGrossAmountRepeatingDecimal = testCase "Preserves exact grossAmount for @@ total cost with repeating decimal price" $ do
   let buyTxn =
         t
           (fromGregorian 2021 1 1)
@@ -86,8 +83,8 @@ testExactGrossAmountRepeatingDecimal = testCase "Preserves exact trGrossAmount f
       opts = defaultOptions {Lib.commodities = ["TOKENE"]}
       (_, rows) = Lib.processTxn oracle opts (Map.empty, []) buyTxn
   case rows of
-    [TradeRow {trGrossAmount}] ->
-      assertEqual "Exact gross amount preserved without division rounding" 200000 trGrossAmount
+    [Trade tr] ->
+      assertEqual "Exact gross amount preserved without division rounding" 200000 tr.grossAmount
     _ -> assertFailure $ "Expected one TradeRow, got " ++ show (length rows)
 
 testSellTransaction :: TestTree
@@ -107,13 +104,13 @@ testSellTransaction = testCase "Correctly identifies a Sell and creates a TradeR
 
   assertEqual "Final balance should be 5" 5 (Map.findWithDefault 0 comm finalBals)
   case rows of
-    [TradeRow {trType, trQty, trPrice, trExpenses, trTax, trBalance}] -> do
-      assertEqual "Transaction type is Sell" Lib.Sell trType
-      assertEqual "Quantity sold is 5" 5 trQty
-      assertApproxEqual "Unit price is correct (15.00)" 15.00 trPrice 0.0001
-      assertEqual "Total fees are correct" 0 trExpenses
-      assertEqual "Total tax is correct" 0 trTax
-      assertEqual "Balance is correct" 5 trBalance
+    [Trade tr] -> do
+      assertEqual "Transaction type is Sell" Lib.Sell tr.tradeType
+      assertEqual "Quantity sold is 5" 5 tr.qty
+      assertApproxEqual "Unit price is correct (15.00)" 15.00 tr.price 0.0001
+      assertEqual "Total fees are correct" 0 tr.expenses
+      assertEqual "Total tax is correct" 0 tr.tax
+      assertEqual "Balance is correct" 5 tr.balance
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
 
 testSplitTransaction :: TestTree
@@ -133,9 +130,9 @@ testSplitTransaction = testCase "Correctly identifies a Split and creates a Rest
 
   assertEqual "Final balance should be 20" 20 (Map.findWithDefault 0 comm finalBals)
   case rows of
-    [RestructuringRow {rrOldQty, rrNewQty}] -> do
-      assertEqual "Old Qty is 10" 10 rrOldQty
-      assertEqual "New Qty is 20" 20 rrNewQty
+    [Restructuring rr] -> do
+      assertEqual "Old Qty is 10" 10 rr.oldQty
+      assertEqual "New Qty is 20" 20 rr.newQty
     _ -> assertFailure $ "Expected exactly one RestructuringRow, but got " ++ show (length rows)
 
 testStampDutyTransaction :: TestTree
@@ -157,13 +154,13 @@ testStampDutyTransaction = testCase "Correctly identifies a Buy with Stamp Duty"
 
   assertEqual "Final balance should be 10" 10 (Map.findWithDefault 0 comm finalBals)
   case rows of
-    [TradeRow {trType, trQty, trPrice, trExpenses, trTax, trBalance}] -> do
-      assertEqual "Transaction type is Buy" Lib.Buy trType
-      assertEqual "Quantity is correct" 10 trQty
-      assertApproxEqual "Unit price is correct (10)" 10 trPrice 0.0001
-      assertEqual "Total fees are correct" 5 trExpenses
-      assertEqual "Total tax is correct" 0.25 trTax
-      assertEqual "Balance is correct" 10 trBalance
+    [Trade tr] -> do
+      assertEqual "Transaction type is Buy" Lib.Buy tr.tradeType
+      assertEqual "Quantity is correct" 10 tr.qty
+      assertApproxEqual "Unit price is correct (10)" 10 tr.price 0.0001
+      assertEqual "Total fees are correct" 5 tr.expenses
+      assertEqual "Total tax is correct" 0.25 tr.tax
+      assertEqual "Balance is correct" 10 tr.balance
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
 
 testLedgerFileEnvVar :: TestTree
@@ -242,13 +239,13 @@ testFxTransaction = testCase "Correctly converts currency for a sale" $ do
 
   assertEqual "Final balance should be 0" 0 (Map.findWithDefault 0 comm finalBals)
   case rows of
-    [TradeRow {trType, trQty, trPrice, trExpenses, trTax, trBalance}] -> do
-      assertEqual "Transaction type is Sell" Lib.Sell trType
-      assertEqual "Quantity sold is correct" 10 trQty
-      assertApproxEqual "Unit price is correct (80.00)" 80.00 trPrice 0.0001
-      assertEqual "Total fees are correct" 0 trExpenses
-      assertEqual "Total tax is correct" 0 trTax
-      assertEqual "Balance is correct" 0 trBalance
+    [Trade tr] -> do
+      assertEqual "Transaction type is Sell" Lib.Sell tr.tradeType
+      assertEqual "Quantity sold is correct" 10 tr.qty
+      assertApproxEqual "Unit price is correct (80.00)" 80.00 tr.price 0.0001
+      assertEqual "Total fees are correct" 0 tr.expenses
+      assertEqual "Total tax is correct" 0 tr.tax
+      assertEqual "Balance is correct" 0 tr.balance
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
 
 testVestTransaction :: TestTree
@@ -272,14 +269,14 @@ testVestTransaction = testCase "Correctly identifies a Vest transaction as a Buy
 
   assertEqual "Final balance should be 2.121" 2.121 (Map.findWithDefault 0 comm finalBals)
   case rows of
-    [TradeRow {trType, trQty, trPrice, trExpenses, trTax, trBalance, trNotes}] -> do
-      assertEqual "Transaction type is Buy" Lib.Buy trType
-      assertEqual "Quantity is correct" 2.121 trQty
-      assertApproxEqual "Unit price is correct (market price)" 1150.0 trPrice 0.0001
-      assertEqual "Total fees are correct" 0 trExpenses
-      assertEqual "Total tax is correct" 0 trTax
-      assertEqual "Balance is correct" 2.121 trBalance
-      assertEqual "Preserves transaction description on vest" "Vest @ $1,431.97" trNotes
+    [Trade tr] -> do
+      assertEqual "Transaction type is Buy" Lib.Buy tr.tradeType
+      assertEqual "Quantity is correct" 2.121 tr.qty
+      assertApproxEqual "Unit price is correct (market price)" 1150.0 tr.price 0.0001
+      assertEqual "Total fees are correct" 0 tr.expenses
+      assertEqual "Total tax is correct" 0 tr.tax
+      assertEqual "Balance is correct" 2.121 tr.balance
+      assertEqual "Preserves transaction description on vest" "Vest @ $1,431.97" tr.notes
     _ -> assertFailure $ "Expected exactly one TradeRow for Vest, but got " ++ show (length rows)
 
   jMulti <-
@@ -297,9 +294,9 @@ testVestTransaction = testCase "Correctly identifies a Vest transaction as a Buy
           "  Income:GSU"
         ]
   case Lib.extractJournalRows (defaultOptions {Lib.commodities = ["GOOG"]}) jMulti of
-    [TradeRow {trGrossAmount = g1}, TradeRow {trGrossAmount = g2}] -> do
-      assertEqual "Capitalized Income:GSU uses P market price (£280)" 280 g1
-      assertEqual "Multi-tranche @ postings sum explicit costs (£750)" 750 g2
+    [Trade r1, Trade r2] -> do
+      assertEqual "Capitalized Income:GSU uses P market price (£280)" 280 r1.grossAmount
+      assertEqual "Multi-tranche @ postings sum explicit costs (£750)" 750 r2.grossAmount
     other -> assertFailure $ "Expected 2 TradeRows, got " ++ show (length other)
 
 testSaleWithTotalCost :: TestTree
@@ -330,13 +327,13 @@ testSaleWithTotalCost = testCase "Correctly processes a Sale with '@@' total cos
 
   assertEqual "Final balance should be 4.879" 4.879 (Map.findWithDefault 0 comm finalBals)
   case rows of
-    [TradeRow {trType, trQty, trPrice, trExpenses, trTax, trBalance}] -> do
-      assertEqual "Transaction type is Sell" Lib.Sell trType
-      assertEqual "Quantity is correct" 5.121 trQty
-      assertApproxEqual "Unit price is correct" 1176.0 trPrice 0.01
-      assertApproxEqual "Total fees are correct" 0.128 trExpenses 0.0001
-      assertEqual "Total tax is correct" 0 trTax
-      assertEqual "Balance is correct" 4.879 trBalance
+    [Trade tr] -> do
+      assertEqual "Transaction type is Sell" Lib.Sell tr.tradeType
+      assertEqual "Quantity is correct" 5.121 tr.qty
+      assertApproxEqual "Unit price is correct" 1176.0 tr.price 0.01
+      assertApproxEqual "Total fees are correct" 0.128 tr.expenses 0.0001
+      assertEqual "Total tax is correct" 0 tr.tax
+      assertEqual "Balance is correct" 4.879 tr.balance
     _ -> assertFailure $ "Expected exactly one TradeRow for Sale, but got " ++ show (length rows)
 
 testNegativePriceSale :: TestTree
@@ -493,11 +490,11 @@ testMultiCommodityDiscovery =
               ]
         let rows = Lib.extractJournalRows defaultOptions journal
         case rows of
-          [TradeRow {trType = t1, trCommodity = c1, trExpenses = e1}, TradeRow {trType = t2, trCommodity = c2, trExpenses = e2}] -> do
-            assertEqual "First leg is Sell TOKENG" (Lib.Sell, "TOKENG") (t1, c1)
-            assertEqual "Second leg is Buy TOKENH" (Lib.Buy, "TOKENH") (t2, c2)
-            assertEqual "Total fees across both legs equals £10 (not £20)" 10 (e1 + e2)
-            assertEqual "Equal-value legs each get £5 fee" (5, 5) (e1, e2)
+          [Trade r1, Trade r2] -> do
+            assertEqual "First leg is Sell TOKENG" (Lib.Sell, "TOKENG") (r1.tradeType, r1.commodity)
+            assertEqual "Second leg is Buy TOKENH" (Lib.Buy, "TOKENH") (r2.tradeType, r2.commodity)
+            assertEqual "Total fees across both legs equals £10 (not £20)" 10 (r1.expenses + r2.expenses)
+            assertEqual "Equal-value legs each get £5 fee" (5, 5) (r1.expenses, r2.expenses)
           other -> assertFailure $ "Expected 2 TradeRows, got " ++ show (length other)
     ]
 

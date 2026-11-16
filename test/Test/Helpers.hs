@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 module Test.Helpers
   ( withMockedOutput,
     assertApproxEqual,
@@ -10,6 +8,7 @@ module Test.Helpers
     defaultOptions,
     calcFixture,
     mkTradeRow,
+    mkRestructuringRow,
     withHomeDirectory,
   )
 where
@@ -29,20 +28,20 @@ import Hledger.Data.Types
     Transaction (tdate, tdescription, tpostings),
     nullsourcepos,
   )
-import Hledger.Ukcgt (CgtRow (..))
+import Hledger.Ukcgt (CgtRow (..), RestructuringRow (..), TradeRow (..))
 import qualified Hledger.Ukcgt as Lib
 import qualified Hledger.Ukcgt.Calc as Calc
 import System.Environment (lookupEnv, setEnv, unsetEnv)
 import Test.Tasty.HUnit (Assertion, assertBool, assertFailure)
 
-withMockedOutput :: ((Text -> IO ()) -> IO a) -> IO (IORef [Text], a)
+withMockedOutput :: ((Text -> IO ()) -> IO b) -> IO (IORef [Text], b)
 withMockedOutput action = do
   ref <- newIORef []
   let mockPutStrLn text = modifyIORef ref (\ls -> ls ++ [text])
   result <- action mockPutStrLn
   pure (ref, result)
 
-assertApproxEqual :: (Show a, Ord a, Num a) => String -> a -> a -> a -> Assertion
+assertApproxEqual :: (Show n, Ord n, Num n) => String -> n -> n -> n -> Assertion
 assertApproxEqual msg expected actual delta =
   assertBool
     (msg ++ ": expected " ++ show expected ++ ", got " ++ show actual)
@@ -55,32 +54,22 @@ p :: Text -> Quantity -> Text -> Posting
 p acct qty comm = nullposting {paccount = acct, pamount = mixedAmount $ a comm qty}
 
 t :: Day -> Text -> [Posting] -> Transaction
-t date desc postings = txn
+t d desc postings = txn
   where
-    txn = nulltransaction {tdate = date, tdescription = desc, tpostings = map setTxn postings}
+    txn = nulltransaction {tdate = d, tdescription = desc, tpostings = map setTxn postings}
     setTxn p' = p' {ptransaction = Just txn}
 
 price :: Day -> Text -> Text -> Quantity -> PriceDirective
-price date fromComm toComm qty =
+price d fromComm toComm qty =
   PriceDirective
     { pdsourcepos = nullsourcepos,
-      pddate = date,
+      pddate = d,
       pdcommodity = fromComm,
       pdamount = a toComm qty
     }
 
 defaultOptions :: Lib.Options
-defaultOptions =
-  Lib.Options
-    { Lib.journalFile = Nothing,
-      Lib.commodities = [],
-      Lib.targetCurrency = "£",
-      Lib.accountQuery = Lib.defaultAccountQuery,
-      Lib.feesAcctRegex = Lib.defaultFeesRegex,
-      Lib.stampDutyAcctRegex = Lib.defaultStampDutyRegex,
-      Lib.outputFormat = Lib.OutputText,
-      Lib.hledgerDebug = Nothing
-    }
+defaultOptions = Lib.defaultOptions
 
 calcFixture :: FilePath -> Text -> IO Calc.CgtReport
 calcFixture path comm = do
@@ -91,18 +80,29 @@ calcFixture path comm = do
 
 mkTradeRow :: Day -> Lib.TradeType -> Text -> Quantity -> Quantity -> Quantity -> CgtRow
 mkTradeRow d ty comm qty gross fees =
-  TradeRow
-    { trDate = d,
-      trType = ty,
-      trCommodity = comm,
-      trQty = qty,
-      trPrice = if qty /= 0 then gross / qty else 0,
-      trGrossAmount = gross,
-      trExpenses = fees,
-      trTax = 0,
-      trBalance = 0,
-      trNotes = ""
-    }
+  Trade
+    TradeRow
+      { date = d,
+        tradeType = ty,
+        commodity = comm,
+        qty = qty,
+        price = if qty /= 0 then gross / qty else 0,
+        grossAmount = gross,
+        expenses = fees,
+        tax = 0,
+        balance = 0,
+        notes = ""
+      }
+
+mkRestructuringRow :: Day -> Text -> Quantity -> Quantity -> CgtRow
+mkRestructuringRow d comm oldQ newQ =
+  Restructuring
+    RestructuringRow
+      { date = d,
+        commodity = comm,
+        oldQty = oldQ,
+        newQty = newQ
+      }
 
 withHomeDirectory :: FilePath -> IO () -> IO ()
 withHomeDirectory tmpDir action = do

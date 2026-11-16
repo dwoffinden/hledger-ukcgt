@@ -6,11 +6,10 @@ import Data.IORef (readIORef)
 import qualified Data.Text as T
 import Data.Time (fromGregorian)
 import Hledger.Read (readJournal'')
-import Hledger.Ukcgt (CgtRow (..))
 import qualified Hledger.Ukcgt as Lib
 import qualified Hledger.Ukcgt.Calc as Calc
 import qualified Hledger.Ukcgt.Report.Text as ReportText
-import Test.Helpers (defaultOptions, mkTradeRow, withMockedOutput)
+import Test.Helpers (defaultOptions, mkRestructuringRow, mkTradeRow, withMockedOutput)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 import Text.Printf (printf)
@@ -56,19 +55,7 @@ testReportText =
         assertEqual "8-dp satoshi share qty" "0.00000001" (Calc.formatShareQty (1 / 100000000))
         assertEqual "Zero share qty" "0" (Calc.formatShareQty 0),
       testCase "renderTextReport handles buy-only journals, non-sterling currencies, and errors" $ do
-        let buyOnly =
-              [ TradeRow
-                  (fromGregorian 2024 6 1)
-                  Lib.Buy
-                  "GOOG"
-                  10
-                  100
-                  1000
-                  5
-                  0
-                  10
-                  "Buy"
-              ]
+        let buyOnly = [mkTradeRow (fromGregorian 2024 6 1) Lib.Buy "GOOG" 10 1000 5]
         case ReportText.renderTextReport "GOOG" "£" buyOnly of
           Left err -> assertFailure err
           Right ls -> do
@@ -76,20 +63,7 @@ testReportText =
             assertBool "Notes no disposals" (T.isInfixOf "No disposals recorded." txt)
             assertBool "Omits multi-year overview when 0 disposal years" (not (T.isInfixOf "Overview Across Tax Years:" txt))
             assertBool "Shows final pool" (T.isInfixOf "Final Section 104 pool: 10 GOOG (cost £1,005.00) [@ £100.50/share]" txt)
-        let sellUsd =
-              buyOnly
-                ++ [ TradeRow
-                       (fromGregorian 2024 7 1)
-                       Lib.Sell
-                       "GOOG"
-                       5
-                       150
-                       750
-                       0
-                       0
-                       5
-                       "Sell"
-                   ]
+        let sellUsd = buyOnly ++ [mkTradeRow (fromGregorian 2024 7 1) Lib.Sell "GOOG" 5 750 0]
         case ReportText.renderTextReport "GOOG" "$" sellUsd of
           Left err -> assertFailure err
           Right ls -> do
@@ -98,27 +72,15 @@ testReportText =
             assertBool
               "Marks AEA n/a for non-GBP currency"
               (T.isInfixOf "Annual Exempt Amount: n/a (target currency is not GBP/£)" txt)
-        let badSell =
-              [ TradeRow
-                  (fromGregorian 2024 7 1)
-                  Lib.Sell
-                  "GOOG"
-                  5
-                  150
-                  750
-                  0
-                  0
-                  (-5)
-                  "Oversell"
-              ]
+        let badSell = [mkTradeRow (fromGregorian 2024 7 1) Lib.Sell "GOOG" 5 750 0]
         case ReportText.renderTextReport "GOOG" "£" badSell of
           Left err -> assertBool "Mentions insufficient shares" ("cannot match" `T.isInfixOf` T.pack err)
           Right _ -> assertFailure "Expected Left error on oversell",
       testCase "renderTextReport renders 2024/25 Budget rate split, corporate actions, loss note, and rounding note" $ do
         let rows2024Split =
               [ mkTradeRow (fromGregorian 2023 5 1) Lib.Buy "GOOG" 10 1000 0,
-                RestructuringRow (fromGregorian 2023 7 1) "GOOG" 10 20,
-                RestructuringRow (fromGregorian 2024 5 1) "GOOG" 20 10,
+                mkRestructuringRow (fromGregorian 2023 7 1) "GOOG" 10 20,
+                mkRestructuringRow (fromGregorian 2024 5 1) "GOOG" 20 10,
                 mkTradeRow (fromGregorian 2024 10 29) Lib.Sell "GOOG" 2 300 0,
                 mkTradeRow (fromGregorian 2024 10 30) Lib.Sell "GOOG" 3 600 0,
                 mkTradeRow (fromGregorian 2025 4 5) Lib.Sell "GOOG" 5 500 0

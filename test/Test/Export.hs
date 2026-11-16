@@ -1,6 +1,3 @@
-{-# LANGUAGE NamedFieldPuns #-}
-{-# LANGUAGE OverloadedStrings #-}
-
 module Test.Export (testExport) where
 
 import Data.IORef (readIORef)
@@ -11,41 +8,45 @@ import Data.Time (fromGregorian)
 import Hledger.Data.Journal (addTransaction, nulljournal)
 import Hledger.Data.Types (Quantity)
 import Hledger.Data.Valuation (journalPriceOracle)
-import Hledger.Ukcgt (CgtRow (..))
+import Hledger.Ukcgt (CgtRow (..), TradeRow (..))
 import qualified Hledger.Ukcgt as Lib
-import Test.Helpers (defaultOptions, mkTradeRow, p, t, withMockedOutput)
+import Test.Helpers (defaultOptions, mkRestructuringRow, mkTradeRow, p, t, withMockedOutput)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 import Text.Printf (printf)
 
 testSplitTransactionOutput :: TestTree
 testSplitTransactionOutput = testCase "Pre-rebases pre-split fractional trades and omits R rows for cgtcalculator.com" $ do
-  let preSplitBuy =
+  let preSplitTr =
         TradeRow
-          (fromGregorian 2022 6 25)
-          Lib.Buy
-          "GOOG"
-          1.553
-          1843.25
-          2862.56725
-          0
-          0
-          1.553
-          "Pre-split vest"
-      split20 = RestructuringRow (fromGregorian 2022 7 18) "GOOG" 1.553 31.06
+          { date = fromGregorian 2022 6 25,
+            tradeType = Lib.Buy,
+            commodity = "GOOG",
+            qty = 1.553,
+            price = 1843.25,
+            grossAmount = 2862.56725,
+            expenses = 0,
+            tax = 0,
+            balance = 1.553,
+            notes = "Pre-split vest"
+          }
+      preSplitBuy = Trade preSplitTr
+      split20 = mkRestructuringRow (fromGregorian 2022 7 18) "GOOG" 1.553 31.06
       postSplitSell =
-        TradeRow
-          (fromGregorian 2022 10 14)
-          Lib.Sell
-          "GOOG"
-          31.06
-          90
-          2795.4
-          0
-          0
-          0
-          "Post-split sale"
-      consolidation = RestructuringRow (fromGregorian 2023 3 1) "GOOG" 10 1
+        Trade
+          TradeRow
+            { date = fromGregorian 2022 10 14,
+              tradeType = Lib.Sell,
+              commodity = "GOOG",
+              qty = 31.06,
+              price = 90,
+              grossAmount = 2795.4,
+              expenses = 0,
+              tax = 0,
+              balance = 0,
+              notes = "Post-split sale"
+            }
+      consolidation = mkRestructuringRow (fromGregorian 2023 3 1) "GOOG" 10 1
   assertEqual "RestructuringRow emits no R line" [] (Lib.rowToLine Lib.OutputWebCgtCalculator split20)
   let rebased = Lib.rebaseSplits [preSplitBuy, split20, postSplitSell]
       formatted = concatMap (Lib.rowToLine Lib.OutputWebCgtCalculator) rebased
@@ -54,7 +55,7 @@ testSplitTransactionOutput = testCase "Pre-rebases pre-split fractional trades a
           "SELL\t14/10/2022\tGOOG\t31.0600\t90.00000000\t0.0000\t0.0000"
         ]
   assertEqual "Pre-split fractional buy is rebased to 31.0600 post-split shares" expected formatted
-  let fineBuy = preSplitBuy {trQty = 1.11111, trGrossAmount = 222.222}
+  let fineBuy = Trade (preSplitTr {qty = 1.11111, grossAmount = 222.222})
       seqFormatted =
         concatMap
           (Lib.rowToLine Lib.OutputWebCgtCalculator)
@@ -73,14 +74,14 @@ testRebaseSplitsMultiCommodity = testCase "rebaseSplits tracks split multipliers
         [ mkTradeRow d1 Lib.Buy "GOOG" 2 4000 0,
           mkTradeRow d1 Lib.Buy "AAPL" 3 1200 0,
           mkTradeRow d1 Lib.Buy "MSFT" 5 1000 0,
-          RestructuringRow d2 "GOOG" 2 40,
-          RestructuringRow d3 "AAPL" 3 12
+          mkRestructuringRow d2 "GOOG" 2 40,
+          mkRestructuringRow d3 "AAPL" 3 12
         ]
       rebased = Lib.rebaseSplits rows
   assertEqual
     "GOOG->40, AAPL->12, MSFT->5 (unsplit)"
     [("GOOG", 40), ("AAPL", 12), ("MSFT", 5)]
-    [(trCommodity, trQty) | TradeRow {trCommodity, trQty} <- rebased]
+    [(tr.commodity, tr.qty) | Trade tr <- rebased]
 
 testCgtCalcBuyAsTransfer :: TestTree
 testCgtCalcBuyAsTransfer = testCase "Correctly formats a Buy as TRANSFER for cgt-calc" $ do
@@ -129,18 +130,19 @@ testCgtCalcTransferFullPrecision = testCase "Preserves 11-dp product in cgt-calc
   assertEqual "cgt-calc TRANSFER preserves full 11-dp product" expectedOutput output
 
   let satoshiRow =
-        TradeRow
-          { trDate = fromGregorian 2024 3 10,
-            trType = Lib.Buy,
-            trCommodity = "BTC",
-            trQty = 0.00012345,
-            trPrice = 50000,
-            trGrossAmount = 6.1725,
-            trExpenses = 0,
-            trTax = 0,
-            trBalance = 0.00012345,
-            trNotes = "Micro BTC buy"
-          }
+        Trade
+          TradeRow
+            { date = fromGregorian 2024 3 10,
+              tradeType = Lib.Buy,
+              commodity = "BTC",
+              qty = 0.00012345,
+              price = 50000,
+              grossAmount = 6.1725,
+              expenses = 0,
+              tax = 0,
+              balance = 0.00012345,
+              notes = "Micro BTC buy"
+            }
   assertEqual
     "cgt-calc preserves 8-dp fractional crypto quantity and normalizes $ to USD"
     [ "2024-03-10,TRANSFER,,1,6.1725,0.00,USD",
@@ -205,7 +207,7 @@ testDebugOutput = testCase "Debug output shows internal representation" $ do
       (_, rows) = Lib.processTxn oracle opts (Map.empty, []) txn
       outputStr = T.unlines $ concatMap (Lib.rowToLine Lib.OutputDebug) rows
   assertBool "Output should contain TradeRow representation" (T.isInfixOf "TradeRow" outputStr)
-  assertBool "Output should contain balance field" (T.isInfixOf "trBalance =" outputStr)
+  assertBool "Output should contain balance field" (T.isInfixOf "balance =" outputStr)
 
 testGallowayCgtCalcBuy :: TestTree
 testGallowayCgtCalcBuy = testCase "Correctly formats a Buy for mattjgalloway cgtcalc" $ do

@@ -10,7 +10,6 @@ module Hledger.Ukcgt.Calc
     calculatePortfolioCgt,
     calculateCommodityCgt,
     calculateCgt,
-    approximateSpinOffs,
 
     -- * Re-exported Domain Types & Tax Year Helpers
     module Hledger.Ukcgt.Calc.Types,
@@ -19,9 +18,8 @@ module Hledger.Ukcgt.Calc
 where
 
 import Data.Containers.ListUtils (nubOrd)
-import Data.Decimal (roundTo)
 import Data.Function (on)
-import Data.List (foldl', groupBy, sortOn)
+import Data.List (groupBy, sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -30,7 +28,15 @@ import qualified Data.Text as T
 import Data.Time (Day, addDays)
 import Hledger.Ukcgt.Calc.Types
 import Hledger.Ukcgt.TaxYear
-import Hledger.Ukcgt.Types (CgtRow (..), TradeType (..), cgtRowCommodity)
+import Hledger.Ukcgt.Types
+  ( CgtRow (..),
+    RestructuringRow (..),
+    SpinOffRow (..),
+    TradeRow (..),
+    TradeType (..),
+    cgtRowCommodity,
+    rowInvolvedCommodities,
+  )
 
 data AcqItem = AcqItem
   { seqNum :: Int,
@@ -261,21 +267,21 @@ matchBedAndBreakfast (ev : rest) =
 
 -- | Convert a single indexed 'CgtRow' into a validated 'TimelineEvent'.
 rowToTimelineEvent :: (Int, CgtRow) -> Either CalcError TimelineEvent
-rowToTimelineEvent (idx, TradeRow {trDate, trType, trCommodity, trQty, trGrossAmount, trExpenses, trTax}) =
+rowToTimelineEvent (idx, Trade tr) =
   let seqNum = idx * 2
-      qtyRat = quantityToRational trQty
-      gross = quantityToRational trGrossAmount
-      incidental = quantityToRational trExpenses + quantityToRational trTax
+      qtyRat = quantityToRational tr.qty
+      gross = quantityToRational tr.grossAmount
+      incidental = quantityToRational tr.expenses + quantityToRational tr.tax
    in if qtyRat <= 0
-        then Left (NonPositiveTradeQuantity trDate trCommodity qtyRat)
-        else case trType of
+        then Left (NonPositiveTradeQuantity tr.date tr.commodity qtyRat)
+        else case tr.tradeType of
           Buy ->
             Right $
               AcqEvent
                 AcqItem
                   { seqNum = seqNum,
-                    date = trDate,
-                    commodity = trCommodity,
+                    date = tr.date,
+                    commodity = tr.commodity,
                     remQty = qtyRat,
                     remCost = gross + incidental
                   }
@@ -284,53 +290,53 @@ rowToTimelineEvent (idx, TradeRow {trDate, trType, trCommodity, trQty, trGrossAm
               DispEvent
                 DispItem
                   { seqNum = seqNum,
-                    date = trDate,
-                    commodity = trCommodity,
+                    date = tr.date,
+                    commodity = tr.commodity,
                     totalQty = qtyRat,
                     unmatchedQty = qtyRat,
                     grossProceeds = gross,
                     disposalCosts = incidental,
                     priorMatches = []
                   }
-rowToTimelineEvent (idx, RestructuringRow {rrDate, rrCommodity, rrOldQty, rrNewQty}) =
-  let oldRat = quantityToRational rrOldQty
-      newRat = quantityToRational rrNewQty
+rowToTimelineEvent (idx, Restructuring rr) =
+  let oldRat = quantityToRational rr.oldQty
+      newRat = quantityToRational rr.newQty
    in if oldRat <= 0 || newRat <= 0
-        then Left (InvalidRestructuring rrDate rrCommodity oldRat newRat 0)
+        then Left (InvalidRestructuring rr.date rr.commodity oldRat newRat 0)
         else
           Right $
             RestructEvent
               RestructItem
                 { seqNum = idx * 2,
-                  date = rrDate,
-                  commodity = rrCommodity,
+                  date = rr.date,
+                  commodity = rr.commodity,
                   oldQty = oldRat,
                   newQty = newRat
                 }
-rowToTimelineEvent (idx, SpinOffRow {srDate, srCommodity, srParentCommodity, srQty, srChildPrice, srParentPrice, srExpenses})
+rowToTimelineEvent (idx, SpinOff sr)
   | qtyRat <= 0 = spinErr "spin-off quantity must be positive"
-  | srCommodity == srParentCommodity = spinErr "cannot spin off a security from itself"
-  | pPrice <= 0 = spinErr ("missing market price (P directive) for parent " <> srParentCommodity)
-  | cPrice <= 0 = spinErr ("missing market price (P directive) for " <> srCommodity)
+  | sr.commodity == sr.parentCommodity = spinErr "cannot spin off a security from itself"
+  | pPrice <= 0 = spinErr ("missing market price (P directive) for parent " <> sr.parentCommodity)
+  | cPrice <= 0 = spinErr ("missing market price (P directive) for " <> sr.commodity)
   | otherwise =
       Right $
         SpinOffEvent
           SpinOffItem
             { seqNum = idx * 2,
-              date = srDate,
-              commodity = srCommodity,
-              parentCommodity = srParentCommodity,
+              date = sr.date,
+              commodity = sr.commodity,
+              parentCommodity = sr.parentCommodity,
               qty = qtyRat,
               childPrice = cPrice,
               parentPrice = pPrice,
               expenses = expRat
             }
   where
-    qtyRat = quantityToRational srQty
-    cPrice = quantityToRational srChildPrice
-    pPrice = quantityToRational srParentPrice
-    expRat = quantityToRational srExpenses
-    spinErr msg = Left (InvalidSpinOff srDate srCommodity srParentCommodity msg)
+    qtyRat = quantityToRational sr.qty
+    cPrice = quantityToRational sr.childPrice
+    pPrice = quantityToRational sr.parentPrice
+    expRat = quantityToRational sr.expenses
+    spinErr msg = Left (InvalidSpinOff sr.date sr.commodity sr.parentCommodity msg)
 
 -- | Convert indexed 'CgtRow's into validated 'TimelineEvent's in stable chronological order.
 toIndexedTimelineEvents :: [(Int, CgtRow)] -> Either CalcError [TimelineEvent]
@@ -565,10 +571,6 @@ physicalQtyAtOrBefore cutoff =
     step q (RestructEvent r) = q * (r.newQty / r.oldQty)
     step q (SpinOffEvent s) = q + s.qty
 
-rowInvolvedCommodities :: CgtRow -> [Text]
-rowInvolvedCommodities SpinOffRow {srCommodity, srParentCommodity} = [srParentCommodity, srCommodity]
-rowInvolvedCommodities r = [cgtRowCommodity r]
-
 -- | Calculate UK CGT across all tax years for a specific single commodity from a list of
 -- 'CgtRow's (which may also include ancestor/sibling rows required for spin-off cost basis).
 calculateCommodityCgt :: Text -> [CgtRow] -> Either CalcError CgtReport
@@ -612,6 +614,9 @@ calculateCommodityCgt targetComm rows
           }
 
 -- | Calculate UK CGT across all tax years from a list of 'CgtRow's for a single commodity.
+--
+-- When @rows@ may include ancestor commodities expanded for spin-off cost apportionment,
+-- prefer 'calculateCommodityCgt' with an explicit target commodity symbol.
 calculateCgt :: [CgtRow] -> Either CalcError CgtReport
 calculateCgt [] =
   Right
@@ -705,113 +710,3 @@ calculatePortfolioCgt requestedComms rows = do
         corporateActions = visibleActions,
         finalPools = finalPools
       }
-
-isSpinOffRow :: CgtRow -> Bool
-isSpinOffRow SpinOffRow {} = True
-isSpinOffRow _ = False
-
--- | Convert 'SpinOffRow's into synthetic 'Buy' 'TradeRow's at their apportioned UK CGT cost basis
--- and scale pre-spin-off parent 'Buy' rows when no intervening parent 'Sell' prevents exact
--- pre-rebasing (used for external calculators like @cgtcalc@ and @cgtcalculator.com@).
-approximateSpinOffs :: [CgtRow] -> Either CalcError ([Text], [CgtRow])
-approximateSpinOffs rows
-  | not (any isSpinOffRow rows) = Right ([], rows)
-  | otherwise = do
-      report <- calculatePortfolioCgt [] rows
-      let childCostMap =
-            Map.fromList
-              [ ((s.date, s.commodity, s.parentCommodity), s.apportionedCost)
-              | SpinOffAction s <- report.corporateActions
-              ]
-          parentEvents =
-            Map.toAscList $
-              Map.fromList
-                [ ( (s.date, s.parentCommodity),
-                    if s.parentOldCost > 0 then s.parentNewCost / s.parentOldCost else 1
-                  )
-                | SpinOffAction s <- report.corporateActions
-                ]
-          replaceSpinRow SpinOffRow {srDate, srCommodity, srParentCommodity, srQty, srBalance, srExpenses, srNotes} =
-            let appCost = Map.findWithDefault 0 (srDate, srCommodity, srParentCommodity) childCostMap
-                qtyRat = quantityToRational srQty
-                unitPriceRat = if qtyRat > 0 then appCost / qtyRat else 0
-             in TradeRow
-                  { trDate = srDate,
-                    trType = Buy,
-                    trCommodity = srCommodity,
-                    trQty = srQty,
-                    trPrice = roundTo 8 (fromRational unitPriceRat),
-                    trGrossAmount = roundTo 8 (fromRational appCost),
-                    trExpenses = srExpenses,
-                    trTax = 0,
-                    trBalance = srBalance,
-                    trNotes = srNotes
-                  }
-          replaceSpinRow r = r
-          baseRows = map replaceSpinRow rows
-          applyParentEvent (warns, curRows) ((dSpin, pComm), retainRatio) =
-            let hasSellBefore =
-                  not $
-                    null
-                      [ ()
-                      | TradeRow {trDate, trType, trCommodity} <- curRows,
-                        trCommodity == pComm,
-                        trType == Sell,
-                        trDate <= dSpin
-                      ]
-                hasSellAfter =
-                  not $
-                    null
-                      [ ()
-                      | TradeRow {trDate, trType, trCommodity} <- curRows,
-                        trCommodity == pComm,
-                        trType == Sell,
-                        trDate > dSpin
-                      ]
-                scaleRow TradeRow {trDate, trType, trCommodity, trQty, trGrossAmount, trExpenses, trTax, trBalance, trNotes}
-                  | trCommodity == pComm && trType == Buy && trDate <= dSpin =
-                      let gross' = quantityToRational trGrossAmount * retainRatio
-                          qtyRat = quantityToRational trQty
-                          price' = if qtyRat /= 0 then gross' / qtyRat else 0
-                          exp' = quantityToRational trExpenses * retainRatio
-                          tax' = quantityToRational trTax * retainRatio
-                       in TradeRow
-                            { trDate = trDate,
-                              trType = trType,
-                              trCommodity = trCommodity,
-                              trQty = trQty,
-                              trPrice = roundTo 8 (fromRational price'),
-                              trGrossAmount = roundTo 8 (fromRational gross'),
-                              trExpenses = roundTo 8 (fromRational exp'),
-                              trTax = roundTo 8 (fromRational tax'),
-                              trBalance = trBalance,
-                              trNotes = trNotes
-                            }
-                scaleRow r = r
-             in if not hasSellBefore
-                  then (warns, map scaleRow curRows)
-                  else
-                    if not hasSellAfter
-                      then
-                        let w =
-                              "Note: parent "
-                                <> pComm
-                                <> " had disposals before the "
-                                <> T.pack (show dSpin)
-                                <> " spin-off; leaving historical "
-                                <> pComm
-                                <> " buy costs unscaled (no post-spin-off disposals of "
-                                <> pComm
-                                <> " affected)."
-                         in (warns ++ [w], curRows)
-                      else
-                        let w =
-                              "Warning: parent "
-                                <> pComm
-                                <> " has disposals both before and after the "
-                                <> T.pack (show dSpin)
-                                <> " spin-off; external format lacks a cost-reduction action, so post-spin-off "
-                                <> pComm
-                                <> " disposals will overstate allowable cost (use -o text or -o cgt-calc for exact figures)."
-                         in (warns ++ [w], curRows)
-      Right (foldl' applyParentEvent ([], baseRows) parentEvents)

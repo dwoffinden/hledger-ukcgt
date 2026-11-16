@@ -1,0 +1,378 @@
+-- | Formatting and pre-rebasing transforms for external UK CGT calculators
+-- (@cgt-calc@, @cgtcalc@, @LateGenXer/finance@, and @cgtcalculator.com@).
+module Hledger.Ukcgt.Export
+  ( OutputFormat (..),
+    rebaseSplits,
+    approximateSpinOffs,
+    rowToLine,
+    rowToLineWithCurrency,
+  )
+where
+
+import Data.Decimal (roundTo)
+import Data.List (intercalate)
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
+import Data.Text (Text)
+import qualified Data.Text as T
+import Data.Time (Day)
+import Data.Time.Format (defaultTimeLocale, formatTime)
+import Hledger.Data.Types (CommoditySymbol, Quantity)
+import Hledger.Ukcgt.Calc (calculatePortfolioCgt)
+import Hledger.Ukcgt.Calc.Types
+  ( CalcError,
+    CorporateAction (..),
+    PortfolioCgtReport (..),
+    SpinOffDetails (..),
+    quantityToRational,
+  )
+import Hledger.Ukcgt.Currency (targetCurrencyIsoCode)
+import Hledger.Ukcgt.Printf ()
+import Hledger.Ukcgt.Types
+  ( CgtRow (..),
+    RestructuringRow (..),
+    SpinOffRow (..),
+    TradeRow (..),
+    TradeType (..),
+    isSpinOffRow,
+    restructuringFactor,
+  )
+import Text.Printf (printf)
+
+-- | Output format selected via @-o@ / @--output@.
+--
+-- Note on naming: two distinct third-party UK CGT CLI tools are named @cgt-calc@
+-- and @cgtcalc@ (differing only by a hyphen on the command line, which disappears
+-- in PascalCase). Internally we retain their original author names ('OutputKapjiCgtCalc'
+-- vs 'OutputGallowayCgtCalc') so the two formats cannot be confused in code.
+data OutputFormat
+  = -- | @--output text@ (default): Native UK CGT plain-text calculation report.
+    OutputText
+  | -- | @--output cgtcalculator.com@: Tab-separated trade format for <https://cgtcalculator.com>.
+    OutputWebCgtCalculator
+  | -- | @--output cgt-calc@: CSV @--raw-file@ format for @cgt-calc@
+    -- (<https://github.com/cgt-calc/capital-gains-calculator>, originally created by @KapJI@).
+    OutputKapjiCgtCalc
+  | -- | @--output cgtcalc@: Space-separated format for @cgtcalc@
+    -- (<https://github.com/mattjgalloway/cgtcalc>, created by Matt Galloway) and
+    -- <https://github.com/LateGenXer/finance>.
+    OutputGallowayCgtCalc
+  | -- | @--output debug@: Dumps the internal 'Show' representation of extracted 'CgtRow's.
+    OutputDebug
+  deriving (Show, Eq)
+
+formatTradeDirection :: TradeType -> String
+formatTradeDirection Buy = "BUY"
+formatTradeDirection Sell = "SELL"
+
+formatIsoDate :: Day -> String
+formatIsoDate = formatTime defaultTimeLocale "%Y-%m-%d"
+
+formatUkDate :: Day -> String
+formatUkDate = formatTime defaultTimeLocale "%d/%m/%Y"
+
+-- | Format a quantity with at least @minDp@ decimal places and up to 8 decimal places
+-- (trimming trailing zeros past @minDp@ when finer fractional precision is present).
+formatTrimmedQty :: Int -> Quantity -> String
+formatTrimmedQty minDp q
+  | roundTo (fromIntegral minDp) q == q = printf ("%." ++ show minDp ++ "f") q
+  | otherwise = T.unpack . T.dropWhileEnd (== '0') . T.pack $ printf "%.8f" q
+
+-- | Pre-rebase all 'Trade' and 'SpinOff' quantities and unit prices into
+-- post-restructuring units, removing 'Restructuring' rows.
+--
+-- Required for 'OutputWebCgtCalculator' because @cgtcalculator.com@ truncates @R@-rebased
+-- share counts to whole integers (destroying fractional pre-split shares) and allows
+-- at most one @R@ row per stock.
+rebaseSplits :: [CgtRow] -> [CgtRow]
+rebaseSplits = snd . foldr step (Map.empty, [])
+  where
+    step :: CgtRow -> (Map CommoditySymbol Rational, [CgtRow]) -> (Map CommoditySymbol Rational, [CgtRow])
+    step (Restructuring rr) (factors, acc)
+      | rr.oldQty > 0 && rr.newQty > 0 =
+          let factor = toRational rr.newQty / toRational rr.oldQty
+              prev = Map.findWithDefault 1 rr.commodity factors
+           in (Map.insert rr.commodity (prev * factor) factors, acc)
+      | otherwise = (factors, acc)
+    step row@(Trade tr) (factors, acc) =
+      let cumFactor = Map.findWithDefault 1 tr.commodity factors
+       in if cumFactor == 1
+            then (factors, row : acc)
+            else
+              let qtyRat = toRational tr.qty * cumFactor
+                  balRat = toRational tr.balance * cumFactor
+                  grossRat = toRational tr.grossAmount
+                  priceRat = if qtyRat /= 0 then grossRat / qtyRat else 0
+                  rebasedRow =
+                    Trade
+                      TradeRow
+                        { date = tr.date,
+                          tradeType = tr.tradeType,
+                          commodity = tr.commodity,
+                          qty = roundTo 8 (fromRational qtyRat),
+                          price = roundTo 8 (fromRational priceRat),
+                          grossAmount = tr.grossAmount,
+                          expenses = tr.expenses,
+                          tax = tr.tax,
+                          balance = roundTo 8 (fromRational balRat),
+                          notes = tr.notes
+                        }
+               in (factors, rebasedRow : acc)
+    step row@(SpinOff sr) (factors, acc) =
+      let cumFactor = Map.findWithDefault 1 sr.commodity factors
+       in if cumFactor == 1
+            then (factors, row : acc)
+            else
+              let qtyRat = toRational sr.qty * cumFactor
+                  balRat = toRational sr.balance * cumFactor
+                  priceRat = toRational sr.childPrice / cumFactor
+                  rebasedRow =
+                    SpinOff
+                      SpinOffRow
+                        { date = sr.date,
+                          commodity = sr.commodity,
+                          parentCommodity = sr.parentCommodity,
+                          qty = roundTo 8 (fromRational qtyRat),
+                          balance = roundTo 8 (fromRational balRat),
+                          childPrice = roundTo 8 (fromRational priceRat),
+                          parentPrice = sr.parentPrice,
+                          expenses = sr.expenses,
+                          notes = sr.notes
+                        }
+               in (factors, rebasedRow : acc)
+
+-- | Convert a 'SpinOff' row into a synthetic 'Buy' 'Trade' row at its apportioned UK CGT cost basis.
+spinOffToBuyRow :: Map (Day, Text, Text) Rational -> CgtRow -> CgtRow
+spinOffToBuyRow childCostMap (SpinOff sr) =
+  let appCost = Map.findWithDefault 0 (sr.date, sr.commodity, sr.parentCommodity) childCostMap
+      qtyRat = quantityToRational sr.qty
+      unitPriceRat = if qtyRat > 0 then appCost / qtyRat else 0
+   in Trade
+        TradeRow
+          { date = sr.date,
+            tradeType = Buy,
+            commodity = sr.commodity,
+            qty = sr.qty,
+            price = roundTo 8 (fromRational unitPriceRat),
+            grossAmount = roundTo 8 (fromRational appCost),
+            expenses = sr.expenses,
+            tax = 0,
+            balance = sr.balance,
+            notes = sr.notes
+          }
+spinOffToBuyRow _ row = row
+
+-- | Scale historical parent 'Buy' costs by @retainRatio@ when no pre-spin-off parent 'Sell'
+-- prevents exact pre-rebasing, or record an explanatory note/warning otherwise.
+scaleParentHistory ::
+  ([Text], [CgtRow]) ->
+  ((Day, Text), Rational) ->
+  ([Text], [CgtRow])
+scaleParentHistory (warns, curRows) ((dSpin, pComm), retainRatio)
+  | not hasSellBefore = (warns, map scaleRow curRows)
+  | not hasSellAfter =
+      let note =
+            "Note: parent "
+              <> pComm
+              <> " had disposals before the "
+              <> T.pack (show dSpin)
+              <> " spin-off; leaving historical "
+              <> pComm
+              <> " buy costs unscaled (no post-spin-off disposals of "
+              <> pComm
+              <> " affected)."
+       in (warns ++ [note], curRows)
+  | otherwise =
+      let warning =
+            "Warning: parent "
+              <> pComm
+              <> " has disposals both before and after the "
+              <> T.pack (show dSpin)
+              <> " spin-off; external format lacks a cost-reduction action, so post-spin-off "
+              <> pComm
+              <> " disposals will overstate allowable cost (use -o text or -o cgt-calc for exact figures)."
+       in (warns ++ [warning], curRows)
+  where
+    hasSellBefore =
+      not $
+        null
+          [ ()
+          | Trade tr <- curRows,
+            tr.commodity == pComm,
+            tr.tradeType == Sell,
+            tr.date <= dSpin
+          ]
+    hasSellAfter =
+      not $
+        null
+          [ ()
+          | Trade tr <- curRows,
+            tr.commodity == pComm,
+            tr.tradeType == Sell,
+            tr.date > dSpin
+          ]
+    scaleRow (Trade tr)
+      | tr.commodity == pComm && tr.tradeType == Buy && tr.date <= dSpin =
+          let gross' = quantityToRational tr.grossAmount * retainRatio
+              qtyRat = quantityToRational tr.qty
+              price' = if qtyRat /= 0 then gross' / qtyRat else 0
+              exp' = quantityToRational tr.expenses * retainRatio
+              tax' = quantityToRational tr.tax * retainRatio
+           in Trade
+                TradeRow
+                  { date = tr.date,
+                    tradeType = tr.tradeType,
+                    commodity = tr.commodity,
+                    qty = tr.qty,
+                    price = roundTo 8 (fromRational price'),
+                    grossAmount = roundTo 8 (fromRational gross'),
+                    expenses = roundTo 8 (fromRational exp'),
+                    tax = roundTo 8 (fromRational tax'),
+                    balance = tr.balance,
+                    notes = tr.notes
+                  }
+    scaleRow r = r
+
+-- | Convert 'SpinOff' rows into synthetic 'Buy' 'Trade' rows at their apportioned UK CGT cost basis
+-- and scale pre-spin-off parent 'Buy' rows when no intervening parent 'Sell' prevents exact
+-- pre-rebasing (used for external calculators like @cgtcalc@ and @cgtcalculator.com@ that have
+-- no native spin-off action).
+--
+-- Returns @(warnings, convertedRows)@.
+approximateSpinOffs :: [CgtRow] -> Either CalcError ([Text], [CgtRow])
+approximateSpinOffs rows
+  | not (any isSpinOffRow rows) = Right ([], rows)
+  | otherwise = do
+      report <- calculatePortfolioCgt [] rows
+      let childCostMap =
+            Map.fromList
+              [ ((s.date, s.commodity, s.parentCommodity), s.apportionedCost)
+              | SpinOffAction s <- report.corporateActions
+              ]
+          -- Unique parent spin-off retention ratios (deduplicated per (date, parent) so
+          -- simultaneous multi-child spin-offs scale the parent once by newCost/oldCost).
+          parentEvents =
+            Map.toAscList $
+              Map.fromList
+                [ ( (s.date, s.parentCommodity),
+                    if s.parentOldCost > 0 then s.parentNewCost / s.parentOldCost else 1
+                  )
+                | SpinOffAction s <- report.corporateActions
+                ]
+          baseRows = map (spinOffToBuyRow childCostMap) rows
+      Right (foldl' scaleParentHistory ([], baseRows) parentEvents)
+
+formatWebCgtCalculatorRow :: CgtRow -> [Text]
+formatWebCgtCalculatorRow (Trade tr) =
+  [ T.pack $
+      printf
+        (intercalate "\t" ["%s", "%s", "%s", "%s", "%.8f", "%.4f", "%.4f"])
+        (formatTradeDirection tr.tradeType)
+        (formatUkDate tr.date)
+        (T.unpack tr.commodity)
+        (formatTrimmedQty 4 tr.qty)
+        tr.price
+        tr.expenses
+        tr.tax
+  ]
+formatWebCgtCalculatorRow (Restructuring _) = []
+formatWebCgtCalculatorRow (SpinOff _) = []
+
+formatKapjiCgtCalcRow :: Text -> CgtRow -> [Text]
+formatKapjiCgtCalcRow isoCurr (Trade tr) =
+  let currStr = T.unpack isoCurr
+      dateStr = formatIsoDate tr.date
+      -- Pre-round quantity (up to 8 dp), price (8 dp), and fees (4 dp) to match the exact
+      -- decimal precisions formatted on the BUY/SELL line below. cgt-calc computes the broker
+      -- cash balance change from those formatted CSV fields and errors if a BUY leaves a
+      -- negative balance (even by sub-penny amounts like -8.0E-10). %f via PrintfArg Quantity
+      -- prints the exact Decimal product without binary floating-point loss.
+      roundedQty = roundTo 8 tr.qty
+      roundedPrice = roundTo 8 tr.price
+      roundedFees = roundTo 4 (tr.expenses + tr.tax)
+      cashAmount = case tr.tradeType of
+        Buy -> (roundedQty * roundedPrice) + roundedFees
+        Sell -> -((roundedQty * roundedPrice) - roundedFees)
+      cashRow =
+        T.pack $
+          printf "%s,TRANSFER,,1,%f,0.00,%s" dateStr cashAmount currStr
+      tradeRow =
+        T.pack $
+          printf
+            "%s,%s,%s,%s,%.8f,%.4f,%s"
+            dateStr
+            (formatTradeDirection tr.tradeType)
+            (T.unpack tr.commodity)
+            (formatTrimmedQty 3 tr.qty)
+            tr.price
+            (tr.expenses + tr.tax)
+            currStr
+   in case tr.tradeType of
+        Buy -> [cashRow, tradeRow]
+        Sell -> [tradeRow, cashRow]
+formatKapjiCgtCalcRow isoCurr (Restructuring rr) =
+  [ T.pack $
+      printf
+        "%s,STOCK_SPLIT,%s,%.6f,0.00,0.00,%s"
+        (formatIsoDate rr.date)
+        (T.unpack rr.commodity)
+        (rr.newQty - rr.oldQty)
+        (T.unpack isoCurr)
+  ]
+formatKapjiCgtCalcRow isoCurr (SpinOff sr) =
+  let currStr = T.unpack isoCurr
+      dateStr = formatIsoDate sr.date
+      roundedFees = roundTo 4 sr.expenses
+      spinLine =
+        T.pack $
+          printf
+            "%s,SPIN_OFF,%s,%s,,%.4f,%s"
+            dateStr
+            (T.unpack sr.commodity)
+            (formatTrimmedQty 4 sr.qty)
+            sr.expenses
+            currStr
+   in if roundedFees > 0
+        then
+          [ T.pack $ printf "%s,TRANSFER,,1,%f,0.00,%s" dateStr roundedFees currStr,
+            spinLine
+          ]
+        else [spinLine]
+
+formatGallowayCgtCalcRow :: CgtRow -> [Text]
+formatGallowayCgtCalcRow (Trade tr) =
+  [ T.pack $
+      printf
+        "%s %s %s %.4f %.8f %.4f"
+        (formatTradeDirection tr.tradeType)
+        (formatUkDate tr.date)
+        (T.unpack tr.commodity)
+        tr.qty
+        tr.price
+        (tr.expenses + tr.tax)
+  ]
+formatGallowayCgtCalcRow (Restructuring rr) =
+  let factor = restructuringFactor rr
+   in if factor > 1
+        then
+          [ T.pack $
+              printf "SPLIT %s %s %.6f" (formatUkDate rr.date) (T.unpack rr.commodity) factor
+          ]
+        else
+          [ T.pack $
+              printf "UNSPLIT %s %s %.6f" (formatUkDate rr.date) (T.unpack rr.commodity) (1 / factor)
+          ]
+formatGallowayCgtCalcRow (SpinOff _) = []
+
+-- | Format a 'CgtRow' into line(s) for an external calculator using the given target currency.
+rowToLineWithCurrency :: Text -> OutputFormat -> CgtRow -> [Text]
+rowToLineWithCurrency _ OutputText _ = []
+rowToLineWithCurrency _ OutputWebCgtCalculator row = formatWebCgtCalculatorRow row
+rowToLineWithCurrency targetCurr OutputKapjiCgtCalc row =
+  formatKapjiCgtCalcRow (targetCurrencyIsoCode targetCurr) row
+rowToLineWithCurrency _ OutputGallowayCgtCalc row = formatGallowayCgtCalcRow row
+rowToLineWithCurrency _ OutputDebug row = [T.pack (show row)]
+
+-- | Format a 'CgtRow' into line(s) for an external calculator (defaulting CSV currency codes to @GBP@).
+rowToLine :: OutputFormat -> CgtRow -> [Text]
+rowToLine = rowToLineWithCurrency "£"

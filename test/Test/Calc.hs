@@ -3,11 +3,11 @@ module Test.Calc (testCalc) where
 import qualified Data.Text as T
 import Data.Time (fromGregorian)
 import Hledger.Read (readJournal'')
-import Hledger.Ukcgt (CgtRow (..))
+import Hledger.Ukcgt (CgtRow (..), TradeRow (..))
 import qualified Hledger.Ukcgt as Lib
 import qualified Hledger.Ukcgt.Calc as Calc
 import qualified Hledger.Ukcgt.Report.Text as ReportText
-import Test.Helpers (calcFixture, defaultOptions, mkTradeRow)
+import Test.Helpers (calcFixture, defaultOptions, mkRestructuringRow, mkTradeRow)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
@@ -141,7 +141,7 @@ testCalcS104Pool =
       testCase "2-for-1 stock split scales S104 pool quantity while preserving pool cost" $ do
         let rows =
               [ mkTradeRow (fromGregorian 2023 1 10) Lib.Buy "GSK" 100 1000 0,
-                RestructuringRow (fromGregorian 2023 3 1) "GSK" 100 200,
+                mkRestructuringRow (fromGregorian 2023 3 1) "GSK" 100 200,
                 mkTradeRow (fromGregorian 2023 6 1) Lib.Sell "GSK" 50 400 0
               ]
         case Calc.calculateCgt rows of
@@ -156,7 +156,7 @@ testCalcS104Pool =
       testCase "1-for-10 consolidation reduces S104 pool quantity while preserving pool cost" $ do
         let rows =
               [ mkTradeRow (fromGregorian 2023 1 10) Lib.Buy "TSCO" 100 1000 0,
-                RestructuringRow (fromGregorian 2023 3 1) "TSCO" 100 10,
+                mkRestructuringRow (fromGregorian 2023 3 1) "TSCO" 100 10,
                 mkTradeRow (fromGregorian 2023 6 1) Lib.Sell "TSCO" 4 500 0
               ]
         case Calc.calculateCgt rows of
@@ -195,7 +195,7 @@ testCalcS104Pool =
           (Left (Calc.InsufficientShares (fromGregorian 2023 6 1) "GOOG" 60 50))
           (Calc.calculateCgt rows),
       testCase "Restructuring on an empty S104 pool returns InvalidRestructuring error" $ do
-        let rows = [RestructuringRow (fromGregorian 2023 3 1) "GOOG" 100 200]
+        let rows = [mkRestructuringRow (fromGregorian 2023 3 1) "GOOG" 100 200]
         assertEqual
           "Returns InvalidRestructuring"
           (Left (Calc.InvalidRestructuring (fromGregorian 2023 3 1) "GOOG" 100 200 0))
@@ -269,31 +269,33 @@ testCalcSameDay =
       testCase "Same-day partial match apportions buy fees and stamp duty pro-rata" $ do
         let d = fromGregorian 2024 6 10
             buy1 =
-              TradeRow
-                { trDate = d,
-                  trType = Lib.Buy,
-                  trCommodity = "BARC",
-                  trQty = 100,
-                  trPrice = 10,
-                  trGrossAmount = 1000,
-                  trExpenses = 10,
-                  trTax = 5,
-                  trBalance = 0,
-                  trNotes = ""
-                }
+              Trade
+                TradeRow
+                  { date = d,
+                    tradeType = Lib.Buy,
+                    commodity = "BARC",
+                    qty = 100,
+                    price = 10,
+                    grossAmount = 1000,
+                    expenses = 10,
+                    tax = 5,
+                    balance = 0,
+                    notes = ""
+                  }
             buy2 =
-              TradeRow
-                { trDate = d,
-                  trType = Lib.Buy,
-                  trCommodity = "BARC",
-                  trQty = 100,
-                  trPrice = 12,
-                  trGrossAmount = 1200,
-                  trExpenses = 10,
-                  trTax = 6,
-                  trBalance = 0,
-                  trNotes = ""
-                }
+              Trade
+                TradeRow
+                  { date = d,
+                    tradeType = Lib.Buy,
+                    commodity = "BARC",
+                    qty = 100,
+                    price = 12,
+                    grossAmount = 1200,
+                    expenses = 10,
+                    tax = 6,
+                    balance = 0,
+                    notes = ""
+                  }
             sell = mkTradeRow d Lib.Sell "BARC" 150 1800 15
         case Calc.calculateCgt [buy1, sell, buy2] of
           Left err -> assertFailure (Calc.formatCalcError err)
@@ -308,7 +310,7 @@ testCalcSameDay =
         let d = fromGregorian 2024 6 10
             rows =
               [ mkTradeRow d Lib.Buy "GSK" 100 1000 0,
-                RestructuringRow d "GSK" 100 200,
+                mkRestructuringRow d "GSK" 100 200,
                 mkTradeRow d Lib.Sell "GSK" 50 400 0
               ]
         case Calc.calculateCgt rows of
@@ -438,7 +440,7 @@ testCalcBedAndBreakfast =
         let rows =
               [ mkTradeRow (fromGregorian 2023 1 10) Lib.Buy "GSK" 150 1500 0,
                 mkTradeRow (fromGregorian 2023 6 1) Lib.Sell "GSK" 100 1500 0,
-                RestructuringRow (fromGregorian 2023 6 10) "GSK" 50 100,
+                mkRestructuringRow (fromGregorian 2023 6 10) "GSK" 50 100,
                 mkTradeRow (fromGregorian 2023 6 20) Lib.Buy "GSK" 120 600 0
               ]
         case Calc.calculateCgt rows of
@@ -454,7 +456,7 @@ testCalcBedAndBreakfast =
         let rows =
               [ mkTradeRow (fromGregorian 2023 1 10) Lib.Buy "TSCO" 200 2000 0,
                 mkTradeRow (fromGregorian 2023 6 1) Lib.Sell "TSCO" 100 1500 0,
-                RestructuringRow (fromGregorian 2023 6 10) "TSCO" 100 10,
+                mkRestructuringRow (fromGregorian 2023 6 10) "TSCO" 100 10,
                 mkTradeRow (fromGregorian 2023 6 20) Lib.Buy "TSCO" 6 900 0
               ]
         case Calc.calculateCgt rows of
