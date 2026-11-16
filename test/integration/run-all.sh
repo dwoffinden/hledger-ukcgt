@@ -517,7 +517,7 @@ fi
 
 # Combined multi-commodity auto-discovery (no -c) and repeatable -c across text, cgtcalc, and cgt-calc
 out=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -o text)
-assert_contains "CRYPTO22257 multi text: header lists TOKENG, TOKENH" "UK Capital Gains Tax Report: TOKENG, TOKENH" "$out"
+assert_contains "CRYPTO22257 multi text: header lists TOKENG, TOKENH" "Commodities (2): TOKENG, TOKENH" "$out"
 assert_contains "CRYPTO22257 multi text: 5 disposals" "Disposals: 5" "$out"
 assert_contains "CRYPTO22257 multi text: proceeds £10838" "Disposal proceeds: £10,838.00" "$out"
 assert_contains "CRYPTO22257 multi text: costs £11810" "Allowable costs: £11,810.00" "$out"
@@ -525,7 +525,7 @@ assert_contains "CRYPTO22257 multi text: gains £564.67" "Total gains: £564.67"
 assert_contains "CRYPTO22257 multi text: losses £1536.67" "Total losses: £1,536.67" "$out"
 assert_contains "CRYPTO22257 multi text: net loss -£972" "Net gain/loss: -£972.00" "$out"
 assert_contains "CRYPTO22257 multi text: final pool TOKENG" "99730 TOKENG (cost £298,890.00" "$out"
-assert_contains "CRYPTO22257 multi text: final pool TOKENH" "0 TOKENH (cost £0.00)" "$out"
+assert_contains "CRYPTO22257 multi text: closing pool TOKENH" "0 TOKENH (cost £0.00)" "$out"
 
 out_explicit=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -c TOKENG -c TOKENH -o text)
 if [ "$out" = "$out_explicit" ]; then
@@ -572,6 +572,54 @@ else
   echo "$out" >&2
   fail "CRYPTO22280 cgt-calc 2021/22: command failed"
 fi
+
+# ── 15. Corporate Spin-offs (GE -> GEHC & GEV) ──────────────────────
+# 80 GE (£800) -> 1:8 consolidation -> 10 GE (£800)
+# -> 2023-01-04 spin-off 5 GEHC (25% = £200; GE = £600)
+# -> 2024-04-02 spin-off 2.5 GEV (20% = £120; GE = £480)
+# -> 2024/25 disposals: GEHC gain £50, GEV gain £230, GE gain £328 (total £608, costs £512)
+
+echo "=== Spin-offs (GE -> GEHC & GEV) ==="
+j_spin="$FIXTURES_DIR/spinoff-ge.journal"
+
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_spin" -o text)
+assert_contains "Spin-off text: header lists GE, GEHC, GEV" "Commodities (3): GE, GEHC, GEV" "$out"
+assert_contains "Spin-off text: 3 disposals" "Disposals: 3" "$out"
+assert_contains "Spin-off text: proceeds £1120" "Disposal proceeds: £1,120.00" "$out"
+assert_contains "Spin-off text: costs £512" "Allowable costs: £512.00" "$out"
+assert_contains "Spin-off text: gains £608" "Total gains: £608.00" "$out"
+assert_contains "Spin-off text: GEHC spin-off action" "2023-01-04: Spin-off 5 GEHC from 10 GE (cost £800.00 -> £600.00 GE + £200.00 GEHC, 75.00% / 25.00%)" "$out"
+assert_contains "Spin-off text: GEV spin-off action" "2024-04-02: Spin-off 2.5 GEV from 10 GE (cost £600.00 -> £480.00 GE + £120.00 GEV, 80.00% / 20.00%)" "$out"
+assert_contains "Spin-off text: final pool 6 GE (£288)" "6 GE (cost £288.00)" "$out"
+
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_spin" -o cgtcalc | cgtcalc -)
+assert_contains "Spin-off cgtcalc: GEHC gain £50" "GAIN of £50" "$out"
+assert_contains "Spin-off cgtcalc: GEV gain £230" "GAIN of £230" "$out"
+assert_contains "Spin-off cgtcalc: GE gain £328" "GAIN of £328" "$out"
+
+spin_map="$HOME/hledger-ukcgt-spinoffs.csv"
+spin_prices="$HOME/hledger-ukcgt-spinoff-prices.csv"
+cat << "EOF" > "$spin_map"
+dst,src
+GEHC,GE
+GEV,GE
+EOF
+cat << "EOF" > "$spin_prices"
+date,symbol,price
+"Jan 04, 2023",GE,60
+"Jan 04, 2023",GEHC,40
+"Apr 02, 2024",GE,120
+"Apr 02, 2024",GEV,120
+EOF
+
+if out=$("${HLEDGER_UKCGT[@]}" -f "$j_spin" -o cgt-calc | cgt-calc --raw-file - --exchange-rates-file "$dummy_fx" --spin-offs-file "$spin_map" --prices-file "$spin_prices" --no-report --year 2024 2>&1); then
+  assert_contains "Spin-off cgt-calc 2024/25: total gain £608" "Total gain: £608.00" "$out"
+  assert_contains "Spin-off cgt-calc 2024/25: allowable costs £512" "Allowable costs: £512.00" "$out"
+else
+  echo "$out" >&2
+  fail "Spin-off cgt-calc 2024/25: command failed"
+fi
+rm -f "$spin_map" "$spin_prices"
 
 # ── Result ───────────────────────────────────────────────────────────
 

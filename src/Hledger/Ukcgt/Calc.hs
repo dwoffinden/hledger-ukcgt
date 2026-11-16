@@ -14,6 +14,8 @@ module Hledger.Ukcgt.Calc
     S104Pool (..),
     emptyPool,
     CorporateAction (..),
+    corporateActionDate,
+    corporateActionCommodities,
     MatchRule (..),
     MatchPiece (..),
     MatchedDisposal (..),
@@ -37,6 +39,7 @@ module Hledger.Ukcgt.Calc
     -- * Calculation Engine
     calculateCgt,
     calculatePortfolioCgt,
+    approximateSpinOffs,
 
     -- * Precision & Formatting Helpers
     quantityToRational,
@@ -61,7 +64,7 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Time (Day, addDays, fromGregorian, toGregorian)
 import Hledger.Data.Types (Quantity)
-import Hledger.Ukcgt.Types (CgtRow (..), TradeType (..))
+import Hledger.Ukcgt.Types (CgtRow (..), TradeType (..), cgtRowCommodity)
 import Text.Printf (printf)
 
 -- | UK tax year identified by the calendar year in which it begins.
@@ -141,17 +144,48 @@ data S104Pool = S104Pool
 emptyPool :: S104Pool
 emptyPool = S104Pool {poolQty = 0, poolCost = 0}
 
--- | Corporate restructuring (share split or consolidation) applied to the Section 104 pool.
-data CorporateAction = CorporateAction
-  { caDate :: Day,
-    caCommodity :: Text,
-    caOldRatio :: Rational,
-    caNewRatio :: Rational,
-    caOldPoolQty :: Rational,
-    caNewPoolQty :: Rational,
-    caPoolCost :: Rational
-  }
+-- | Corporate restructuring (share split, consolidation, or spin-off/demerger)
+-- applied to one or more Section 104 pools.
+data CorporateAction
+  = CorporateAction
+      { caDate :: Day,
+        caCommodity :: Text,
+        caOldRatio :: Rational,
+        caNewRatio :: Rational,
+        caOldPoolQty :: Rational,
+        caNewPoolQty :: Rational,
+        caPoolCost :: Rational
+      }
+  | SpinOffAction
+      { saDate :: Day,
+        -- | Child security received (e.g. @"GEHC"@).
+        saCommodity :: Text,
+        -- | Parent security from which cost was apportioned (e.g. @"GE"@).
+        saParentCommodity :: Text,
+        -- | Quantity of child shares received.
+        saQty :: Rational,
+        -- | Parent S104 pool quantity on 'saDate'.
+        saParentQty :: Rational,
+        -- | Parent S104 pool cost immediately before the spin-off.
+        saParentOldCost :: Rational,
+        -- | Parent S104 pool cost remaining after the spin-off.
+        saParentNewCost :: Rational,
+        -- | Cost apportioned from the parent pool to this child pool.
+        saApportionedCost :: Rational,
+        -- | Child S104 pool immediately after the spin-off (including any incidental expenses).
+        saChildPoolAfter :: S104Pool
+      }
   deriving (Eq, Show)
+
+-- | Date on which a 'CorporateAction' took place.
+corporateActionDate :: CorporateAction -> Day
+corporateActionDate CorporateAction {..} = caDate
+corporateActionDate SpinOffAction {..} = saDate
+
+-- | Commodities whose Section 104 pools were affected by a 'CorporateAction'.
+corporateActionCommodities :: CorporateAction -> [Text]
+corporateActionCommodities CorporateAction {..} = [caCommodity]
+corporateActionCommodities SpinOffAction {..} = [saCommodity, saParentCommodity]
 
 -- | Statutory share-identification rule under TCGA 1992.
 data MatchRule
@@ -363,6 +397,12 @@ data CalcError
         errCommodity :: Text,
         errQty :: Rational
       }
+  | InvalidSpinOff
+      { errDate :: Day,
+        errCommodity :: Text,
+        errParentCommodity :: Text,
+        errReason :: Text
+      }
   deriving (Eq, Show)
 
 -- | Render a human-readable error message for CLI output.
@@ -388,17 +428,26 @@ formatCalcError NonPositiveTradeQuantity {..} =
     (show errDate)
     (T.unpack errCommodity)
     (fromRational errQty :: Double)
+formatCalcError InvalidSpinOff {..} =
+  printf
+    "CGT calculation error on %s for spin-off of %s from %s: %s."
+    (show errDate)
+    (T.unpack errCommodity)
+    (T.unpack errParentCommodity)
+    (T.unpack errReason)
 
 -- | Internal timeline event with exact 'Rational' quantities and costs.
 data TimelineEvent
   = AcqEvent
-      { aeDate :: Day,
+      { aeSeq :: Int,
+        aeDate :: Day,
         aeCommodity :: Text,
         aeRemQty :: Rational,
         aeRemCost :: Rational
       }
   | DispEvent
-      { deDate :: Day,
+      { deSeq :: Int,
+        deDate :: Day,
         deCommodity :: Text,
         deTotalQty :: Rational,
         deUnmatchedQty :: Rational,
@@ -407,10 +456,21 @@ data TimelineEvent
         dePriorMatches :: [MatchPiece]
       }
   | RestructEvent
-      { reDate :: Day,
+      { reSeq :: Int,
+        reDate :: Day,
         reCommodity :: Text,
         reOldQty :: Rational,
         reNewQty :: Rational
+      }
+  | SpinOffEvent
+      { seSeq :: Int,
+        seDate :: Day,
+        seCommodity :: Text,
+        seParentCommodity :: Text,
+        seQty :: Rational,
+        seChildPrice :: Rational,
+        seParentPrice :: Rational,
+        seExpenses :: Rational
       }
   deriving (Eq, Show)
 
@@ -418,14 +478,26 @@ eventDate :: TimelineEvent -> Day
 eventDate AcqEvent {..} = aeDate
 eventDate DispEvent {..} = deDate
 eventDate RestructEvent {..} = reDate
+eventDate SpinOffEvent {..} = seDate
+
+eventSeq :: TimelineEvent -> Int
+eventSeq AcqEvent {..} = aeSeq
+eventSeq DispEvent {..} = deSeq
+eventSeq RestructEvent {..} = reSeq
+eventSeq SpinOffEvent {..} = seSeq
 
 isRestructEvent :: TimelineEvent -> Bool
 isRestructEvent RestructEvent {} = True
 isRestructEvent _ = False
 
+isSpinOffEvent :: TimelineEvent -> Bool
+isSpinOffEvent SpinOffEvent {} = True
+isSpinOffEvent _ = False
+
 -- | Pool same-day acquisitions and same-day disposals and match them under TCGA 1992 s.105(1).
 -- Corporate restructuring events act as intra-day boundaries so pre- and post-split
--- share quantities are never mixed without scaling.
+-- share quantities are never mixed without scaling. Spin-offs are not market acquisitions
+-- under TCGA 1992 s.127 and pass through unchanged.
 matchSameDay :: [TimelineEvent] -> [TimelineEvent]
 matchSameDay =
   concatMap matchGroup . groupBy sameSession
@@ -438,33 +510,37 @@ matchSameDay =
     matchGroup [] = []
     matchGroup [r@RestructEvent {}] = [r]
     matchGroup grp =
-      case (aggregateAcqs grp, aggregateDisps grp) of
-        (Nothing, Nothing) -> grp
-        (Just acq, Nothing) -> [acq]
-        (Nothing, Just disp) -> [disp]
-        (Just acq@AcqEvent {..}, Just disp@DispEvent {..}) ->
-          let matchedQty = min deUnmatchedQty aeRemQty
-           in if matchedQty <= 0
-                then [acq, disp]
-                else
-                  let (matchedCost, remAcqQty, remAcqCost)
-                        | matchedQty == aeRemQty = (aeRemCost, 0, 0)
-                        | otherwise =
-                            let c = aeRemCost * (matchedQty / aeRemQty)
-                             in (c, aeRemQty - matchedQty, aeRemCost - c)
-                      piece = MatchPiece SameDay matchedQty matchedCost
-                      disp' =
-                        disp
-                          { deUnmatchedQty = deUnmatchedQty - matchedQty,
-                            dePriorMatches = dePriorMatches ++ [piece]
-                          }
-                   in if remAcqQty > 0
-                        then
-                          [ acq {aeRemQty = remAcqQty, aeRemCost = remAcqCost},
-                            disp'
-                          ]
-                        else [disp']
-        (Just a, Just d) -> [a, d]
+      let spinOffs = [e | e@SpinOffEvent {} <- grp]
+       in spinOffs ++ case (aggregateAcqs grp, aggregateDisps grp) of
+            (Nothing, Nothing) -> []
+            (Just acq, Nothing) -> [acq]
+            (Nothing, Just disp) -> [disp]
+            (Just acq@AcqEvent {..}, Just disp@DispEvent {..}) ->
+              let acqSeq' = min aeSeq deSeq
+                  dispSeq' = max aeSeq deSeq + 1
+                  matchedQty = min deUnmatchedQty aeRemQty
+               in if matchedQty <= 0
+                    then [acq {aeSeq = acqSeq'}, disp {deSeq = dispSeq'}]
+                    else
+                      let (matchedCost, remAcqQty, remAcqCost)
+                            | matchedQty == aeRemQty = (aeRemCost, 0, 0)
+                            | otherwise =
+                                let c = aeRemCost * (matchedQty / aeRemQty)
+                                 in (c, aeRemQty - matchedQty, aeRemCost - c)
+                          piece = MatchPiece SameDay matchedQty matchedCost
+                          disp' =
+                            disp
+                              { deSeq = dispSeq',
+                                deUnmatchedQty = deUnmatchedQty - matchedQty,
+                                dePriorMatches = dePriorMatches ++ [piece]
+                              }
+                       in if remAcqQty > 0
+                            then
+                              [ acq {aeSeq = acqSeq', aeRemQty = remAcqQty, aeRemCost = remAcqCost},
+                                disp'
+                              ]
+                            else [disp']
+            (Just a, Just d) -> [a, d]
 
     aggregateAcqs grp =
       case [e | e@AcqEvent {} <- grp] of
@@ -473,7 +549,8 @@ matchSameDay =
           let allAcqs = first : rest
            in Just
                 first
-                  { aeRemQty = sum [aeRemQty | AcqEvent {..} <- allAcqs],
+                  { aeSeq = minimum [aeSeq | AcqEvent {..} <- allAcqs],
+                    aeRemQty = sum [aeRemQty | AcqEvent {..} <- allAcqs],
                     aeRemCost = sum [aeRemCost | AcqEvent {..} <- allAcqs]
                   }
         _ -> Nothing
@@ -485,7 +562,8 @@ matchSameDay =
           let allDisps = first : rest
            in Just
                 first
-                  { deTotalQty = sum [deTotalQty | DispEvent {..} <- allDisps],
+                  { deSeq = maximum [deSeq | DispEvent {..} <- allDisps],
+                    deTotalQty = sum [deTotalQty | DispEvent {..} <- allDisps],
                     deUnmatchedQty = sum [deUnmatchedQty | DispEvent {..} <- allDisps],
                     deGrossProceeds = sum [deGrossProceeds | DispEvent {..} <- allDisps],
                     deDisposalCosts = sum [deDisposalCosts | DispEvent {..} <- allDisps],
@@ -557,12 +635,14 @@ matchBedAndBreakfast (ev : rest) =
                     scanWindow dDisp cutoff cumFactor remDisp es
                in (remDisp', pieces, e : es')
 
--- | Convert 'CgtRow's into validated 'TimelineEvent's in stable chronological order.
-toTimelineEvents :: [CgtRow] -> Either CalcError [TimelineEvent]
-toTimelineEvents rows = sortOn eventDate <$> traverse toEvent rows
+-- | Convert indexed 'CgtRow's into validated 'TimelineEvent's in stable chronological order.
+toIndexedTimelineEvents :: [(Int, CgtRow)] -> Either CalcError [TimelineEvent]
+toIndexedTimelineEvents indexedRows =
+  sortOn (\e -> (eventDate e, eventSeq e)) <$> traverse toEvent indexedRows
   where
-    toEvent TradeRow {..} =
-      let qty = quantityToRational trQty
+    toEvent (idx, TradeRow {..}) =
+      let seqNum = idx * 2
+          qty = quantityToRational trQty
           gross = quantityToRational trGrossAmount
           incidental = quantityToRational trExpenses + quantityToRational trTax
        in if qty <= 0
@@ -571,7 +651,8 @@ toTimelineEvents rows = sortOn eventDate <$> traverse toEvent rows
               Buy ->
                 Right
                   AcqEvent
-                    { aeDate = trDate,
+                    { aeSeq = seqNum,
+                      aeDate = trDate,
                       aeCommodity = trCommodity,
                       aeRemQty = qty,
                       aeRemCost = gross + incidental
@@ -579,7 +660,8 @@ toTimelineEvents rows = sortOn eventDate <$> traverse toEvent rows
               Sell ->
                 Right
                   DispEvent
-                    { deDate = trDate,
+                    { deSeq = seqNum,
+                      deDate = trDate,
                       deCommodity = trCommodity,
                       deTotalQty = qty,
                       deUnmatchedQty = qty,
@@ -587,7 +669,7 @@ toTimelineEvents rows = sortOn eventDate <$> traverse toEvent rows
                       deDisposalCosts = incidental,
                       dePriorMatches = []
                     }
-    toEvent RestructuringRow {..} =
+    toEvent (idx, RestructuringRow {..}) =
       let oldQty = quantityToRational rrOldQty
           newQty = quantityToRational rrNewQty
        in if oldQty <= 0 || newQty <= 0
@@ -603,93 +685,295 @@ toTimelineEvents rows = sortOn eventDate <$> traverse toEvent rows
             else
               Right
                 RestructEvent
-                  { reDate = rrDate,
+                  { reSeq = idx * 2,
+                    reDate = rrDate,
                     reCommodity = rrCommodity,
                     reOldQty = oldQty,
                     reNewQty = newQty
                   }
+    toEvent (idx, SpinOffRow {..}) =
+      let qty = quantityToRational srQty
+          cPrice = quantityToRational srChildPrice
+          pPrice = quantityToRational srParentPrice
+          expenses = quantityToRational srExpenses
+       in if qty <= 0
+            then
+              Left
+                InvalidSpinOff
+                  { errDate = srDate,
+                    errCommodity = srCommodity,
+                    errParentCommodity = srParentCommodity,
+                    errReason = "spin-off quantity must be positive"
+                  }
+            else
+              if srCommodity == srParentCommodity
+                then
+                  Left
+                    InvalidSpinOff
+                      { errDate = srDate,
+                        errCommodity = srCommodity,
+                        errParentCommodity = srParentCommodity,
+                        errReason = "cannot spin off a security from itself"
+                      }
+                else
+                  if pPrice <= 0
+                    then
+                      Left
+                        InvalidSpinOff
+                          { errDate = srDate,
+                            errCommodity = srCommodity,
+                            errParentCommodity = srParentCommodity,
+                            errReason = "missing market price (P directive) for parent " <> srParentCommodity
+                          }
+                    else
+                      if cPrice <= 0
+                        then
+                          Left
+                            InvalidSpinOff
+                              { errDate = srDate,
+                                errCommodity = srCommodity,
+                                errParentCommodity = srParentCommodity,
+                                errReason = "missing market price (P directive) for " <> srCommodity
+                              }
+                        else
+                          Right
+                            SpinOffEvent
+                              { seSeq = idx * 2,
+                                seDate = srDate,
+                                seCommodity = srCommodity,
+                                seParentCommodity = srParentCommodity,
+                                seQty = qty,
+                                seChildPrice = cPrice,
+                                seParentPrice = pPrice,
+                                seExpenses = expenses
+                              }
 
--- | Walk the timeline chronologically to apply Section 104 pooling and restructurings.
-walkS104 ::
+data PortfolioWalkItem
+  = WalkSingle TimelineEvent
+  | WalkSpinOffBatch Day Text [TimelineEvent]
+
+-- | Group events for a single calendar day into ordered walk items.
+-- On days without spin-offs, preserves exact event sequence (including intra-day splits).
+-- On days with spin-offs, processes acquisitions/splits first, simultaneous spin-off batches
+-- grouped by parent security next, and disposals last.
+planDayWalkItems :: [TimelineEvent] -> [PortfolioWalkItem]
+planDayWalkItems [] = []
+planDayWalkItems dayEvents@(firstEv : _)
+  | not (any isSpinOffEvent dayEvents) = map WalkSingle dayEvents
+  | otherwise =
+      let preSpin =
+            [ WalkSingle e
+            | e <- dayEvents,
+              case e of
+                AcqEvent {} -> True
+                RestructEvent {} -> True
+                _ -> False
+            ]
+          spinEvents = [e | e@SpinOffEvent {} <- dayEvents]
+          parentOrder = nub [seParentCommodity | SpinOffEvent {..} <- spinEvents]
+          d = eventDate firstEv
+          spinBatches =
+            [ WalkSpinOffBatch d p [e | e@SpinOffEvent {..} <- spinEvents, seParentCommodity == p]
+            | p <- parentOrder
+            ]
+          postSpin = [WalkSingle e | e@DispEvent {} <- dayEvents]
+       in preSpin ++ spinBatches ++ postSpin
+
+-- | Walk the merged timeline chronologically across all commodities to apply Section 104
+-- pooling, splits/consolidations, and cross-commodity spin-off cost-basis apportionment
+-- (TCGA 1992 s.104, s.127, s.129-s.130).
+walkPortfolioS104 ::
   [TimelineEvent] ->
-  Either CalcError ([(Day, S104Pool)], [MatchedDisposal], [CorporateAction], S104Pool)
-walkS104 events = do
-  (revHistory, revDisposals, revActions, finalPool) <-
-    foldl' step (Right ([], [], [], emptyPool)) events
-  Right (reverse revHistory, reverse revDisposals, reverse revActions, finalPool)
+  Either
+    CalcError
+    ( Map Text [(Day, S104Pool)],
+      [MatchedDisposal],
+      [CorporateAction],
+      Map Text S104Pool
+    )
+walkPortfolioS104 allEvents = do
+  let sortedEvents = sortOn (\e -> (eventDate e, eventSeq e)) allEvents
+      byDay = groupBy (\a b -> eventDate a == eventDate b) sortedEvents
+      walkItems = concatMap planDayWalkItems byDay
+  (revHistMap, revDisposals, revActions, finalPools) <-
+    foldl' step (Right (Map.empty, [], [], Map.empty)) walkItems
+  Right
+    ( Map.map reverse revHistMap,
+      reverse revDisposals,
+      reverse revActions,
+      finalPools
+    )
   where
-    step acc ev = do
-      (history, disposals, actions, pool@S104Pool {..}) <- acc
-      case ev of
-        AcqEvent {..}
-          | aeRemQty <= 0 -> Right (history, disposals, actions, pool)
-          | otherwise ->
-              let pool' = S104Pool (poolQty + aeRemQty) (poolCost + aeRemCost)
-               in Right ((aeDate, pool') : history, disposals, actions, pool')
-        RestructEvent {..}
-          | reOldQty <= 0 || reNewQty <= 0 || poolQty <= 0 ->
-              Left
-                InvalidRestructuring
-                  { errDate = reDate,
-                    errCommodity = reCommodity,
-                    errOldQty = reOldQty,
-                    errNewQty = reNewQty,
-                    errPoolQty = poolQty
-                  }
-          | otherwise ->
-              let factor = reNewQty / reOldQty
-                  newPoolQty = poolQty * factor
-                  pool' = S104Pool newPoolQty poolCost
-                  action =
-                    CorporateAction
-                      { caDate = reDate,
-                        caCommodity = reCommodity,
-                        caOldRatio = reOldQty,
-                        caNewRatio = reNewQty,
-                        caOldPoolQty = poolQty,
-                        caNewPoolQty = newPoolQty,
-                        caPoolCost = poolCost
+    recordHistory comm d pool =
+      Map.insertWith (++) comm [(d, pool)]
+
+    step acc item = do
+      (histMap, disposals, actions, pools) <- acc
+      case item of
+        WalkSingle ev ->
+          case ev of
+            AcqEvent {..}
+              | aeRemQty <= 0 -> Right (histMap, disposals, actions, pools)
+              | otherwise ->
+                  let S104Pool {..} = Map.findWithDefault emptyPool aeCommodity pools
+                      pool' = S104Pool (poolQty + aeRemQty) (poolCost + aeRemCost)
+                   in Right
+                        ( recordHistory aeCommodity aeDate pool' histMap,
+                          disposals,
+                          actions,
+                          Map.insert aeCommodity pool' pools
+                        )
+            RestructEvent {..} ->
+              let S104Pool {..} = Map.findWithDefault emptyPool reCommodity pools
+               in if reOldQty <= 0 || reNewQty <= 0 || poolQty <= 0
+                    then
+                      Left
+                        InvalidRestructuring
+                          { errDate = reDate,
+                            errCommodity = reCommodity,
+                            errOldQty = reOldQty,
+                            errNewQty = reNewQty,
+                            errPoolQty = poolQty
+                          }
+                    else
+                      let factor = reNewQty / reOldQty
+                          newPoolQty = poolQty * factor
+                          pool' = S104Pool newPoolQty poolCost
+                          action =
+                            CorporateAction
+                              { caDate = reDate,
+                                caCommodity = reCommodity,
+                                caOldRatio = reOldQty,
+                                caNewRatio = reNewQty,
+                                caOldPoolQty = poolQty,
+                                caNewPoolQty = newPoolQty,
+                                caPoolCost = poolCost
+                              }
+                       in Right
+                            ( recordHistory reCommodity reDate pool' histMap,
+                              disposals,
+                              action : actions,
+                              Map.insert reCommodity pool' pools
+                            )
+            DispEvent {..} ->
+              let pool@S104Pool {..} = Map.findWithDefault emptyPool deCommodity pools
+               in if deUnmatchedQty <= 0
+                    then
+                      let md =
+                            MatchedDisposal
+                              { mdDate = deDate,
+                                mdCommodity = deCommodity,
+                                mdQty = deTotalQty,
+                                mdGrossProceeds = deGrossProceeds,
+                                mdDisposalCosts = deDisposalCosts,
+                                mdMatches = dePriorMatches,
+                                mdPoolAfter = pool
+                              }
+                       in Right
+                            ( recordHistory deCommodity deDate pool histMap,
+                              md : disposals,
+                              actions,
+                              pools
+                            )
+                    else
+                      if deUnmatchedQty > poolQty
+                        then
+                          Left
+                            InsufficientShares
+                              { errDate = deDate,
+                                errCommodity = deCommodity,
+                                errUnmatchedQty = deUnmatchedQty,
+                                errPoolAvailable = poolQty
+                              }
+                        else
+                          let (allocatedCost, pool')
+                                | deUnmatchedQty == poolQty = (poolCost, emptyPool)
+                                | otherwise =
+                                    let c = poolCost * (deUnmatchedQty / poolQty)
+                                     in (c, S104Pool (poolQty - deUnmatchedQty) (poolCost - c))
+                              s104Piece = MatchPiece Section104 deUnmatchedQty allocatedCost
+                              md =
+                                MatchedDisposal
+                                  { mdDate = deDate,
+                                    mdCommodity = deCommodity,
+                                    mdQty = deTotalQty,
+                                    mdGrossProceeds = deGrossProceeds,
+                                    mdDisposalCosts = deDisposalCosts,
+                                    mdMatches = dePriorMatches ++ [s104Piece],
+                                    mdPoolAfter = pool'
+                                  }
+                           in Right
+                                ( recordHistory deCommodity deDate pool' histMap,
+                                  md : disposals,
+                                  actions,
+                                  Map.insert deCommodity pool' pools
+                                )
+            SpinOffEvent {..} ->
+              step acc (WalkSpinOffBatch seDate seParentCommodity [ev])
+        WalkSpinOffBatch d parentComm spinEvents ->
+          let S104Pool {poolQty = pQty, poolCost = pCost} =
+                Map.findWithDefault emptyPool parentComm pools
+              firstChild = case spinEvents of
+                SpinOffEvent {..} : _ -> seCommodity
+                _ -> parentComm
+           in if pQty <= 0
+                then
+                  Left
+                    InvalidSpinOff
+                      { errDate = d,
+                        errCommodity = firstChild,
+                        errParentCommodity = parentComm,
+                        errReason =
+                          "parent "
+                            <> parentComm
+                            <> " holds 0 shares in Section 104 pool (check for missing parent acquisition)"
                       }
-               in Right ((reDate, pool') : history, disposals, action : actions, pool')
-        DispEvent {..}
-          | deUnmatchedQty <= 0 ->
-              let md =
-                    MatchedDisposal
-                      { mdDate = deDate,
-                        mdCommodity = deCommodity,
-                        mdQty = deTotalQty,
-                        mdGrossProceeds = deGrossProceeds,
-                        mdDisposalCosts = deDisposalCosts,
-                        mdMatches = dePriorMatches,
-                        mdPoolAfter = pool
-                      }
-               in Right ((deDate, pool) : history, md : disposals, actions, pool)
-          | deUnmatchedQty > poolQty ->
-              Left
-                InsufficientShares
-                  { errDate = deDate,
-                    errCommodity = deCommodity,
-                    errUnmatchedQty = deUnmatchedQty,
-                    errPoolAvailable = poolQty
-                  }
-          | otherwise ->
-              let (allocatedCost, pool')
-                    | deUnmatchedQty == poolQty = (poolCost, emptyPool)
-                    | otherwise =
-                        let c = poolCost * (deUnmatchedQty / poolQty)
-                         in (c, S104Pool (poolQty - deUnmatchedQty) (poolCost - c))
-                  s104Piece = MatchPiece Section104 deUnmatchedQty allocatedCost
-                  md =
-                    MatchedDisposal
-                      { mdDate = deDate,
-                        mdCommodity = deCommodity,
-                        mdQty = deTotalQty,
-                        mdGrossProceeds = deGrossProceeds,
-                        mdDisposalCosts = deDisposalCosts,
-                        mdMatches = dePriorMatches ++ [s104Piece],
-                        mdPoolAfter = pool'
-                      }
-               in Right ((deDate, pool') : history, md : disposals, actions, pool')
+                else
+                  let pPrice = case spinEvents of
+                        SpinOffEvent {..} : _ -> seParentPrice
+                        _ -> 0
+                      parentVal = pQty * pPrice
+                      childVals =
+                        [ seQty * seChildPrice
+                        | SpinOffEvent {..} <- spinEvents
+                        ]
+                      totalVal = parentVal + sum childVals
+                      apportionedCosts =
+                        [ if totalVal > 0 then pCost * (cv / totalVal) else 0
+                        | cv <- childVals
+                        ]
+                      totalMoved = sum apportionedCosts
+                      newParentCost = max 0 (pCost - totalMoved)
+                      newParentPool = S104Pool pQty newParentCost
+                      pools1 = Map.insert parentComm newParentPool pools
+                      histMap1 = recordHistory parentComm d newParentPool histMap
+                      applyChild (hm, acts, ps) (SpinOffEvent {..}, appCost) =
+                        let S104Pool {poolQty = cOldQty, poolCost = cOldCost} =
+                              Map.findWithDefault emptyPool seCommodity ps
+                            childPool' =
+                              S104Pool
+                                (cOldQty + seQty)
+                                (cOldCost + appCost + seExpenses)
+                            act =
+                              SpinOffAction
+                                { saDate = d,
+                                  saCommodity = seCommodity,
+                                  saParentCommodity = parentComm,
+                                  saQty = seQty,
+                                  saParentQty = pQty,
+                                  saParentOldCost = pCost,
+                                  saParentNewCost = newParentCost,
+                                  saApportionedCost = appCost,
+                                  saChildPoolAfter = childPool'
+                                }
+                         in ( recordHistory seCommodity d childPool' hm,
+                              act : acts,
+                              Map.insert seCommodity childPool' ps
+                            )
+                      applyChild st _ = st
+                      (histMap2, actions2, pools2) =
+                        foldl' applyChild (histMap1, actions, pools1) (zip spinEvents apportionedCosts)
+                   in Right (histMap2, disposals, actions2, pools2)
 
 -- | Look up the Section 104 pool state as of the end of the given date.
 poolAtOrBefore :: Day -> [(Day, S104Pool)] -> S104Pool
@@ -706,74 +990,97 @@ physicalQtyAtOrBefore cutoff =
     step q AcqEvent {..} = q + aeRemQty
     step q DispEvent {..} = q - deTotalQty
     step q RestructEvent {..} = q * (reNewQty / reOldQty)
+    step q SpinOffEvent {..} = q + seQty
 
-rowCommodity :: CgtRow -> Text
-rowCommodity TradeRow {..} = trCommodity
-rowCommodity RestructuringRow {..} = rrCommodity
+rowInvolvedCommodities :: CgtRow -> [Text]
+rowInvolvedCommodities SpinOffRow {..} = [srParentCommodity, srCommodity]
+rowInvolvedCommodities r = [cgtRowCommodity r]
 
 -- | Calculate UK CGT across all tax years from a list of 'CgtRow's for a single commodity.
 calculateCgt :: [CgtRow] -> Either CalcError CgtReport
-calculateCgt rows = do
-  rawEvents <- toTimelineEvents rows
-  let events = matchBedAndBreakfast (matchSameDay rawEvents)
-  (poolHistory, disposals, corporateActions, finalPool) <- walkS104 events
-  let grouped =
-        groupBy
-          (\a b -> taxYearOf (mdDate a) == taxYearOf (mdDate b))
-          disposals
-      summaries =
-        [ (buildTaxYearSummary ty ds (poolAtOrBefore endDay poolHistory))
-            { tysPhysicalClosingQty = physicalQtyAtOrBefore endDay rawEvents
+calculateCgt [] =
+  Right
+    CgtReport
+      { crTaxYears = [],
+        crCorporateActions = [],
+        crFinalPool = emptyPool
+      }
+calculateCgt rows@(firstRow : _) = do
+  let targetComm = cgtRowCommodity firstRow
+  PortfolioCgtReport {..} <- calculatePortfolioCgt [targetComm] rows
+  let summaries =
+        [ ( buildTaxYearSummary
+              ptysTaxYear
+              ptysDisposals
+              ( maybe
+                  emptyPool
+                  cypClosingPool
+                  (case ptysClosingPools of c : _ -> Just c; [] -> Nothing)
+              )
+          )
+            { tysPhysicalClosingQty =
+                maybe
+                  0
+                  cypPhysicalClosingQty
+                  (case ptysClosingPools of c : _ -> Just c; [] -> Nothing)
             }
-        | ds@(d : _) <- grouped,
-          let ty = taxYearOf (mdDate d),
-          let endDay = taxYearEnd ty
+        | PortfolioTaxYearSummary {..} <- pcrTaxYears
         ]
+      finalPool =
+        case pcrFinalPools of
+          (_, p) : _ -> p
+          [] -> emptyPool
   Right
     CgtReport
       { crTaxYears = summaries,
-        crCorporateActions = corporateActions,
+        crCorporateActions = pcrCorporateActions,
         crFinalPool = finalPool
       }
 
 -- | Calculate UK CGT across all tax years for a portfolio of commodities, running
--- same-day, 30-day B&B, and Section 104 pooling independently per commodity and
--- aggregating chargeable gains, allowable losses, and the Annual Exempt Amount per tax year.
+-- same-day and 30-day B&B matching per commodity, walking Section 104 pools chronologically
+-- across the full connected spin-off graph, and projecting results to 'requestedComms'.
 calculatePortfolioCgt :: [Text] -> [CgtRow] -> Either CalcError PortfolioCgtReport
 calculatePortfolioCgt requestedComms rows = do
   let cleanRequested = nub [c | c <- requestedComms, not (T.null c)]
-      comms
+      discoveredFromRows = nub (map cgtRowCommodity rows)
+      displayComms
         | not (null cleanRequested) = cleanRequested
-        | otherwise = nub (map rowCommodity rows)
+        | otherwise = discoveredFromRows
+      calcComms = nub (displayComms ++ concatMap rowInvolvedCommodities rows)
+      indexedRows = zip [0 :: Int ..] rows
       rowsByComm =
         foldr
-          (\r m -> Map.insertWith (++) (rowCommodity r) [r] m)
+          (\ir@(_, r) m -> Map.insertWith (++) (cgtRowCommodity r) [ir] m)
           Map.empty
-          rows
-      calcOne comm = do
-        rawEvents <- toTimelineEvents (Map.findWithDefault [] comm rowsByComm)
-        let events = matchBedAndBreakfast (matchSameDay rawEvents)
-        (poolHistory, disposals, corporateActions, finalPool) <- walkS104 events
-        Right (comm, rawEvents, poolHistory, disposals, corporateActions, finalPool)
-  perComm <- traverse calcOne comms
-  let disposalYears =
+          indexedRows
+      prepareComm comm = do
+        rawEvents <- toIndexedTimelineEvents (Map.findWithDefault [] comm rowsByComm)
+        let matchedEvents = matchBedAndBreakfast (matchSameDay rawEvents)
+        Right (comm, rawEvents, matchedEvents)
+  prepared <- traverse prepareComm calcComms
+  let rawByComm = Map.fromList [(c, raw) | (c, raw, _) <- prepared]
+      allMatchedEvents = concat [matched | (_, _, matched) <- prepared]
+  (histByComm, allDisposals, allActions, finalPoolsMap) <- walkPortfolioS104 allMatchedEvents
+  let displaySet = Set.fromList displayComms
+      visibleDisposals = [d | d <- allDisposals, Set.member (mdCommodity d) displaySet]
+      visibleActions =
+        sortOn
+          (\ca -> (corporateActionDate ca, corporateActionCommodities ca))
+          [ ca
+          | ca <- allActions,
+            any (`Set.member` displaySet) (corporateActionCommodities ca)
+          ]
+      disposalYears =
         Set.toAscList $
-          Set.fromList
-            [ taxYearOf (mdDate d)
-            | (_, _, _, ds, _, _) <- perComm,
-              d <- ds
-            ]
+          Set.fromList [taxYearOf (mdDate d) | d <- visibleDisposals]
       buildYear ty =
         let endDay = taxYearEnd ty
             ptysTaxYear = ty
             ptysDisposals =
               sortOn
                 (\d -> (mdDate d, mdCommodity d))
-                [ d
-                | (_, _, _, ds, _, _) <- perComm,
-                  d <- ds,
-                  taxYearOf (mdDate d) == ty
-                ]
+                [d | d <- visibleDisposals, taxYearOf (mdDate d) == ty]
             ptysDisposalCount = length ptysDisposals
             ptysGrossProceeds = sum (map mdGrossProceeds ptysDisposals)
             ptysAllowableCosts = sum (map disposalAllowableCost ptysDisposals)
@@ -787,25 +1094,141 @@ calculatePortfolioCgt requestedComms rows = do
             ptysClosingPools =
               [ CommodityYearPool
                   { cypCommodity = comm,
-                    cypClosingPool = poolAtOrBefore endDay poolHistory,
+                    cypClosingPool = poolAtOrBefore endDay (Map.findWithDefault [] comm histByComm),
                     cypPhysicalClosingQty = physicalQtyAtOrBefore endDay rawEvents,
-                    cypActiveInYear = any (\e -> taxYearOf (eventDate e) == ty) rawEvents
+                    cypActiveInYear =
+                      any (\e -> taxYearOf (eventDate e) == ty) rawEvents
+                        || any
+                          (\ca -> taxYearOf (corporateActionDate ca) == ty && comm `elem` corporateActionCommodities ca)
+                          visibleActions
                   }
-              | (comm, rawEvents, poolHistory, _, _, _) <- perComm
+              | comm <- displayComms,
+                let rawEvents = Map.findWithDefault [] comm rawByComm
               ]
          in PortfolioTaxYearSummary {..}
-      allCorporateActions =
-        sortOn
-          (\ca -> (caDate ca, caCommodity ca))
-          (concat [cas | (_, _, _, _, cas, _) <- perComm])
-      finalPools = [(comm, finalPool) | (comm, _, _, _, _, finalPool) <- perComm]
+      finalPools =
+        [ (comm, Map.findWithDefault emptyPool comm finalPoolsMap)
+        | comm <- displayComms
+        ]
   Right
     PortfolioCgtReport
-      { pcrCommodities = comms,
+      { pcrCommodities = displayComms,
         pcrTaxYears = map buildYear disposalYears,
-        pcrCorporateActions = allCorporateActions,
+        pcrCorporateActions = visibleActions,
         pcrFinalPools = finalPools
       }
+
+isSpinOffRow :: CgtRow -> Bool
+isSpinOffRow SpinOffRow {} = True
+isSpinOffRow _ = False
+
+-- | Convert 'SpinOffRow's into synthetic 'Buy' 'TradeRow's at their apportioned UK CGT cost basis
+-- and scale pre-spin-off parent 'Buy' rows when no intervening parent 'Sell' prevents exact
+-- pre-rebasing (used for external calculators like @cgtcalc@ and @cgtcalculator.com@ that have
+-- no native spin-off action).
+--
+-- Returns @(warnings, convertedRows)@.
+approximateSpinOffs :: [CgtRow] -> Either CalcError ([Text], [CgtRow])
+approximateSpinOffs rows
+  | not (any isSpinOffRow rows) = Right ([], rows)
+  | otherwise = do
+      PortfolioCgtReport {..} <- calculatePortfolioCgt [] rows
+      let spinActions = [sa | sa@SpinOffAction {} <- pcrCorporateActions]
+          childCostMap =
+            Map.fromList
+              [ ((saDate, saCommodity, saParentCommodity), saApportionedCost)
+              | SpinOffAction {..} <- spinActions
+              ]
+          -- Unique parent spin-off retention ratios (deduplicated per (date, parent) so
+          -- simultaneous multi-child spin-offs scale the parent once by newCost/oldCost).
+          parentEvents =
+            Map.toAscList $
+              Map.fromList
+                [ ( (saDate, saParentCommodity),
+                    if saParentOldCost > 0 then saParentNewCost / saParentOldCost else 1
+                  )
+                | SpinOffAction {..} <- spinActions
+                ]
+          replaceSpinRow SpinOffRow {..} =
+            let appCost =
+                  Map.findWithDefault 0 (srDate, srCommodity, srParentCommodity) childCostMap
+                qtyRat = quantityToRational srQty
+                unitPriceRat = if qtyRat > 0 then appCost / qtyRat else 0
+             in TradeRow
+                  { trDate = srDate,
+                    trType = Buy,
+                    trCommodity = srCommodity,
+                    trQty = srQty,
+                    trPrice = roundTo 8 (fromRational unitPriceRat),
+                    trGrossAmount = roundTo 8 (fromRational appCost),
+                    trExpenses = srExpenses,
+                    trTax = 0,
+                    trBalance = srBalance,
+                    trNotes = srNotes
+                  }
+          replaceSpinRow r = r
+          baseRows = map replaceSpinRow rows
+          applyParentEvent (warns, curRows) ((dSpin, pComm), retainRatio) =
+            let hasSellBefore =
+                  not $
+                    null
+                      [ ()
+                      | TradeRow {..} <- curRows,
+                        trCommodity == pComm,
+                        trType == Sell,
+                        trDate <= dSpin
+                      ]
+                hasSellAfter =
+                  not $
+                    null
+                      [ ()
+                      | TradeRow {..} <- curRows,
+                        trCommodity == pComm,
+                        trType == Sell,
+                        trDate > dSpin
+                      ]
+                scaleRow r@TradeRow {..}
+                  | trCommodity == pComm && trType == Buy && trDate <= dSpin =
+                      let gross' = quantityToRational trGrossAmount * retainRatio
+                          qtyRat = quantityToRational trQty
+                          price' = if qtyRat /= 0 then gross' / qtyRat else 0
+                          exp' = quantityToRational trExpenses * retainRatio
+                          tax' = quantityToRational trTax * retainRatio
+                       in r
+                            { trPrice = roundTo 8 (fromRational price'),
+                              trGrossAmount = roundTo 8 (fromRational gross'),
+                              trExpenses = roundTo 8 (fromRational exp'),
+                              trTax = roundTo 8 (fromRational tax')
+                            }
+                scaleRow r = r
+             in if not hasSellBefore
+                  then (warns, map scaleRow curRows)
+                  else
+                    if not hasSellAfter
+                      then
+                        let w =
+                              "Note: parent "
+                                <> pComm
+                                <> " had disposals before the "
+                                <> T.pack (show dSpin)
+                                <> " spin-off; leaving historical "
+                                <> pComm
+                                <> " buy costs unscaled (no post-spin-off disposals of "
+                                <> pComm
+                                <> " affected)."
+                         in (warns ++ [w], curRows)
+                      else
+                        let w =
+                              "Warning: parent "
+                                <> pComm
+                                <> " has disposals both before and after the "
+                                <> T.pack (show dSpin)
+                                <> " spin-off; external format lacks a cost-reduction action, so post-spin-off "
+                                <> pComm
+                                <> " disposals will overstate allowable cost (use -o text or -o cgt-calc for exact figures)."
+                         in (warns ++ [w], curRows)
+          (warnings, finalRows) = foldl' applyParentEvent ([], baseRows) parentEvents
+      Right (warnings, finalRows)
 
 -- | Convert a hledger 'Quantity' ('Data.Decimal.Decimal') losslessly to an exact 'Rational'.
 quantityToRational :: Quantity -> Rational
@@ -882,6 +1305,39 @@ formatCorporateAction targetCurrency CorporateAction {..} =
         <> ", cost "
         <> formatMoney targetCurrency caPoolCost
         <> " unchanged)"
+formatCorporateAction targetCurrency SpinOffAction {..} =
+  let childPct :: Double
+      childPct
+        | saParentOldCost > 0 = fromRational ((saApportionedCost / saParentOldCost) * 100)
+        | otherwise = 0
+      parentPct :: Double
+      parentPct
+        | saParentOldCost > 0 = fromRational ((saParentNewCost / saParentOldCost) * 100)
+        | otherwise = 100
+      pctText = T.pack (printf "%.2f%% / %.2f%%" parentPct childPct)
+   in "  - "
+        <> T.pack (show saDate)
+        <> ": Spin-off "
+        <> formatShareQty saQty
+        <> " "
+        <> saCommodity
+        <> " from "
+        <> formatShareQty saParentQty
+        <> " "
+        <> saParentCommodity
+        <> " (cost "
+        <> formatMoney targetCurrency saParentOldCost
+        <> " -> "
+        <> formatMoney targetCurrency saParentNewCost
+        <> " "
+        <> saParentCommodity
+        <> " + "
+        <> formatMoney targetCurrency saApportionedCost
+        <> " "
+        <> saCommodity
+        <> ", "
+        <> pctText
+        <> ")"
 
 formatMatchRule :: MatchRule -> Text
 formatMatchRule SameDay = "Same-day (s.105)"
@@ -1093,7 +1549,7 @@ renderPortfolioTaxYear targetCurrency allActions ptys@PortfolioTaxYearSummary {.
           ++ footnoteLines
           ++ lossNoteLines
           ++ roundingNoteLines
-      yearActions = [ca | ca <- allActions, taxYearOf (caDate ca) == ptysTaxYear]
+      yearActions = [ca | ca <- allActions, taxYearOf (corporateActionDate ca) == ptysTaxYear]
       corporateActionSection
         | null yearActions = []
         | otherwise =
@@ -1106,6 +1562,25 @@ renderPortfolioTaxYear targetCurrency allActions ptys@PortfolioTaxYearSummary {.
         ++ ["", "Disposals:"]
         ++ disposalBlocks
         ++ [""]
+
+wrapCommodityHeader :: [Text] -> [Text]
+wrapCommodityHeader [] = []
+wrapCommodityHeader comms =
+  let n = length comms
+      prefix = "Commodities (" <> T.pack (show n) <> "): "
+      tokens =
+        [ c <> (if idx < n then "," else "")
+        | (idx, c) <- zip [1 ..] comms
+        ]
+      stepLines [] cur = [cur]
+      stepLines (t : ts) cur
+        | T.length cur + 1 + T.length t <= 80 = stepLines ts (cur <> " " <> t)
+        | otherwise = cur : stepLines ts ("  " <> t)
+   in case tokens of
+        [] -> []
+        t0 : rest ->
+          let firstLine = prefix <> t0
+           in stepLines rest firstLine
 
 -- | Render a plain-text UK CGT report across a portfolio of one or more commodities.
 renderPortfolioTextReport :: [Text] -> Text -> [CgtRow] -> Either String [Text]
@@ -1123,8 +1598,14 @@ renderPortfolioTextReport requestedComms targetCurrency rows =
                   "No non-currency commodities found in matched accounts."
                 ]
       | otherwise ->
-          let title = "UK Capital Gains Tax Report: " <> T.intercalate ", " pcrCommodities
-              underline = T.replicate (T.length title) "="
+          let headerLines =
+                case pcrCommodities of
+                  [singleComm] ->
+                    let title = "UK Capital Gains Tax Report: " <> singleComm
+                     in [title, T.replicate (T.length title) "="]
+                  manyComms ->
+                    let title = "UK Capital Gains Tax Report"
+                     in [title, T.replicate (T.length title) "="] ++ wrapCommodityHeader manyComms
               overviewSection
                 | length pcrTaxYears > 1 = renderPortfolioOverviewTable targetCurrency pcrTaxYears
                 | otherwise = []
@@ -1132,7 +1613,7 @@ renderPortfolioTextReport requestedComms targetCurrency rows =
               orphanActions =
                 [ ca
                 | ca <- pcrCorporateActions,
-                  taxYearOf (caDate ca) `notElem` disposalYears
+                  taxYearOf (corporateActionDate ca) `notElem` disposalYears
                 ]
               orphanActionsSection
                 | null orphanActions = []
@@ -1151,11 +1632,15 @@ renderPortfolioTextReport requestedComms targetCurrency rows =
                   [(comm, pool)] ->
                     ["Final Section 104 pool: " <> formatPool comm targetCurrency pool]
                   manyPools ->
-                    "Final Section 104 pools:"
-                      : [ "  - " <> formatPool comm targetCurrency pool
-                        | (comm, pool) <- manyPools
-                        ]
-           in Right ([title, underline, ""] ++ body ++ footerLines)
+                    let nonZeroPools = [(c, p) | (c, p) <- manyPools, poolQty p > 0]
+                     in if null nonZeroPools
+                          then ["Final Section 104 pools: none (all holdings disposed)"]
+                          else
+                            "Final Section 104 pools:"
+                              : [ "  - " <> formatPool comm targetCurrency pool
+                                | (comm, pool) <- nonZeroPools
+                                ]
+           in Right (headerLines ++ [""] ++ body ++ footerLines)
 
 -- | Render a plain-text UK CGT report for a single commodity from chronological 'CgtRow's.
 renderTextReport :: Text -> Text -> [CgtRow] -> Either String [Text]

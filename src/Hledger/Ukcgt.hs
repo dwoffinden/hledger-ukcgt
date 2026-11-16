@@ -32,13 +32,13 @@ import Data.Decimal (roundTo)
 import Data.List (foldl', intercalate, nub, sortBy)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
-import qualified Data.Text as T (all, any, dropWhileEnd, isPrefixOf, null, pack, strip, toUpper, unpack)
-import qualified Data.Text.IO as TIO (putStrLn)
-import Data.Time (Day, fromGregorian)
+import qualified Data.Text as T (all, any, drop, dropWhileEnd, isPrefixOf, length, null, pack, strip, toLower, toUpper, unpack)
+import qualified Data.Text.IO as TIO (hPutStrLn, putStrLn)
+import Data.Time (Day, addDays, fromGregorian)
 import Data.Time.Format (defaultTimeLocale, formatTime)
 import Hledger.Data.Amount (amountsRaw)
 import qualified Hledger.Data.Currency as HC
@@ -57,9 +57,11 @@ import Hledger.Data.Types
     jtxns,
     paccount,
     pamount,
+    ptags,
     tdate,
     tdescription,
     tpostings,
+    ttags,
   )
 import Hledger.Data.Valuation (PriceOracle, journalPriceOracle)
 import Hledger.Query
@@ -72,9 +74,9 @@ import Hledger.Query
   )
 import Hledger.Read (readJournalFile)
 import Hledger.Read.InputOptions (definputopts)
-import Hledger.Ukcgt.Calc (renderPortfolioTextReport)
+import Hledger.Ukcgt.Calc (approximateSpinOffs, formatCalcError, renderPortfolioTextReport)
 import Hledger.Ukcgt.Printf ()
-import Hledger.Ukcgt.Types (CgtRow (..), TradeType (..), restructuringFactor)
+import Hledger.Ukcgt.Types (CgtRow (..), TradeType (..), cgtRowCommodity, restructuringFactor)
 import Hledger.Utils.Regex (Regexp, reString, toRegexCI, toRegexCI')
 import Options.Applicative
   ( Mod,
@@ -105,6 +107,7 @@ import System.Directory (doesFileExist, getHomeDirectory)
 import System.Environment (lookupEnv)
 import System.Exit (die)
 import System.FilePath ((</>))
+import System.IO (stderr)
 import Text.Printf (printf)
 
 -- Custom ReadM for Regexp from String
@@ -338,6 +341,21 @@ rebaseSplits = snd . foldr step (Map.empty, [])
                         trBalance = roundTo 8 (fromRational balRat)
                       }
                in (factors, rebasedRow : acc)
+    step row@SpinOffRow {..} (factors, acc) =
+      let cumFactor = Map.findWithDefault 1 srCommodity factors
+       in if cumFactor == 1
+            then (factors, row : acc)
+            else
+              let qtyRat = toRational srQty * cumFactor
+                  balRat = toRational srBalance * cumFactor
+                  priceRat = toRational srChildPrice / cumFactor
+                  rebasedRow =
+                    row
+                      { srQty = roundTo 8 (fromRational qtyRat),
+                        srBalance = roundTo 8 (fromRational balRat),
+                        srChildPrice = roundTo 8 (fromRational priceRat)
+                      }
+               in (factors, rebasedRow : acc)
 
 -- Format the CgtRow into the required string format(s)
 rowToLine :: OutputFormat -> CgtRow -> [Text]
@@ -355,6 +373,7 @@ rowToLine OutputWebCgtCalculator (TradeRow {..}) =
         trTax
   ]
 rowToLine OutputWebCgtCalculator RestructuringRow {} = [] -- Pre-rebased via rebaseSplits
+rowToLine OutputWebCgtCalculator SpinOffRow {} = [] -- Pre-converted via approximateSpinOffs
 rowToLine OutputKapjiCgtCalc (TradeRow {..}) =
   let -- Cash flow row for cgt-calc
       -- For BUY: we transfer IN the total cost (positive quantity 1, price = cost)
@@ -407,6 +426,23 @@ rowToLine OutputKapjiCgtCalc (RestructuringRow {..}) =
         (T.unpack rrCommodity)
         (rrNewQty - rrOldQty)
   ]
+rowToLine OutputKapjiCgtCalc (SpinOffRow {..}) =
+  let dateStr = formatTime defaultTimeLocale "%Y-%m-%d" srDate
+      roundedFees = roundTo 4 srExpenses
+      spinLine =
+        T.pack $
+          printf
+            "%s,SPIN_OFF,%s,%s,,%.4f,GBP"
+            dateStr
+            (T.unpack srCommodity)
+            (formatWebQty srQty)
+            srExpenses
+   in if roundedFees > 0
+        then
+          [ T.pack $ printf "%s,TRANSFER,,1,%f,0.00,GBP" dateStr roundedFees,
+            spinLine
+          ]
+        else [spinLine]
 rowToLine OutputGallowayCgtCalc (TradeRow {..}) =
   [ T.pack $
       printf
@@ -437,6 +473,7 @@ rowToLine OutputGallowayCgtCalc rr@(RestructuringRow {..}) =
                 (T.unpack rrCommodity)
                 (1 / factor)
           ]
+rowToLine OutputGallowayCgtCalc SpinOffRow {} = [] -- Pre-converted via approximateSpinOffs
 rowToLine OutputDebug row = [T.pack $ show row]
 
 -- 3. Main Execution
@@ -462,17 +499,28 @@ runApp outputFn opts@Options {..} = do
 
   -- Load Journal & Extract Portfolio
   (resolvedComms, chronologicalRows) <- readJournalPortfolio journalPath opts >>= either die return
+  let resolvedSet = Set.fromList resolvedComms
+      keepResolved r = null resolvedComms || Set.member (cgtRowCommodity r) resolvedSet
   -- Output
   outputRows <- case outputFormat of
     OutputText ->
       either die return (renderPortfolioTextReport resolvedComms targetCurrency chronologicalRows)
-    OutputWebCgtCalculator ->
-      return $ concatMap (rowToLine outputFormat) (rebaseSplits chronologicalRows)
+    OutputWebCgtCalculator -> do
+      (warns, approxRows) <- either (die . formatCalcError) return (approximateSpinOffs chronologicalRows)
+      mapM_ (TIO.hPutStrLn stderr) warns
+      let visibleRows = filter keepResolved (rebaseSplits approxRows)
+      return $ concatMap (rowToLine outputFormat) visibleRows
+    OutputGallowayCgtCalc -> do
+      (warns, approxRows) <- either (die . formatCalcError) return (approximateSpinOffs chronologicalRows)
+      mapM_ (TIO.hPutStrLn stderr) warns
+      let visibleRows = filter keepResolved approxRows
+      return $ concatMap (rowToLine outputFormat) visibleRows
     OutputKapjiCgtCalc ->
       return $
         "Date,Action,Symbol,Quantity,Price,Fees,Currency"
           : concatMap (rowToLine outputFormat) chronologicalRows
-    _ -> return $ concatMap (rowToLine outputFormat) chronologicalRows
+    OutputDebug ->
+      return $ concatMap (rowToLine outputFormat) (filter keepResolved chronologicalRows)
   mapM_ outputFn outputRows
 
 -- | Resolve the target commodities to calculate for a 'Journal':
@@ -496,16 +544,89 @@ resolveCommodities Options {..} rawJournal =
                 not (isCurrencyCommodity targetCurrency sym)
               ]
 
+findSpinOffTag :: [(Text, Text)] -> Maybe CommoditySymbol
+findSpinOffTag tags =
+  listToMaybe
+    [ trimmed
+    | (k, v) <- tags,
+      T.toLower k `elem` ["spinoff", "spinoff-from", "spin-off"],
+      let trimmed = T.strip v,
+      not (T.null trimmed)
+    ]
+
+extractSplitsSubaccount :: Text -> Maybe CommoditySymbol
+extractSplitsSubaccount acct =
+  let prefix = "equity:splits:"
+   in if prefix `T.isPrefixOf` T.toLower acct
+        then
+          let suffix = T.strip (T.drop (T.length prefix) acct)
+           in if T.null suffix then Nothing else Just suffix
+        else Nothing
+
+detectSpinOffParent :: Bool -> Transaction -> [Posting] -> CommoditySymbol -> Maybe CommoditySymbol
+detectSpinOffParent isSplit txn commPostings comm =
+  case findSpinOffTag (concatMap ptags commPostings) of
+    Just parent -> Just parent
+    Nothing ->
+      case findSpinOffTag (ttags txn) of
+        Just parent -> Just parent
+        Nothing
+          | isSplit ->
+              listToMaybe
+                [ sub
+                | p <- tpostings txn,
+                  Just sub <- [extractSplitsSubaccount (paccount p)],
+                  sub /= comm
+                ]
+          | otherwise -> Nothing
+
+-- | Expand a set of target commodities with any connected spin-off parents/siblings
+-- so single-commodity queries (e.g. @-c GEV@) still have the parent S104 pool history.
+expandSpinOffFamilies :: Options -> Journal -> [CommoditySymbol] -> [CommoditySymbol]
+expandSpinOffFamilies Options {..} journal startComms
+  | null startComms = []
+  | Map.null adjMap = startComms
+  | otherwise =
+      let reachable = bfs Set.empty startComms
+       in nub (startComms ++ Set.toAscList reachable)
+  where
+    edges =
+      [ (sym, parent)
+      | txn <- jtxns journal,
+        let isSplit = any (matchesAccount (Acct defaultSplitsRegex) . paccount) (tpostings txn),
+        let matched = filter (matchesPosting accountQuery) (tpostings txn),
+        let syms = nub [acommodity amt | p <- matched, amt <- postingAmounts p, not (isCurrencyCommodity targetCurrency (acommodity amt))],
+        sym <- syms,
+        let commPs = filter (any (amountHasCommodity sym) . postingAmounts) matched,
+        Just parent <- [detectSpinOffParent isSplit txn commPs sym]
+      ]
+    adjMap :: Map CommoditySymbol (Set CommoditySymbol)
+    adjMap =
+      foldl'
+        ( \m (a, b) ->
+            Map.insertWith Set.union a (Set.singleton b) $
+              Map.insertWith Set.union b (Set.singleton a) m
+        )
+        Map.empty
+        edges
+    bfs visited [] = visited
+    bfs visited (x : xs)
+      | Set.member x visited = bfs visited xs
+      | otherwise =
+          let neighbors = Set.toList (Map.findWithDefault Set.empty x adjMap)
+           in bfs (Set.insert x visited) (neighbors ++ xs)
+
 -- | Extract resolved target commodities and chronological 'CgtRow's from a parsed 'Journal'.
 extractJournalPortfolio :: Options -> Journal -> ([CommoditySymbol], [CgtRow])
 extractJournalPortfolio opts rawJournal =
   let journal = journalPostingsAddAccountTags rawJournal
       resolvedComms = resolveCommodities opts journal
-      optsResolved = opts {commodities = resolvedComms}
+      extractionComms = expandSpinOffFamilies opts journal resolvedComms
+      optsExtraction = opts {commodities = extractionComms}
       oracle = journalPriceOracle True journal
       relevantTxns = sortBy (\a b -> compare (tdate a) (tdate b)) $ jtxns journal
       step (bals, revAcc) txn =
-        let (bals', newRows) = processTxnStep oracle optsResolved bals txn
+        let (bals', newRows) = processTxnStep oracle optsExtraction bals txn
          in (bals', reverse newRows ++ revAcc)
       (_, revRows) =
         if null resolvedComms
@@ -535,12 +656,14 @@ postingAmounts = amountsRaw . pamount
 
 data PendingLeg
   = PendingRestruct CommoditySymbol Quantity Quantity
+  | PendingSpinOff CommoditySymbol CommoditySymbol Quantity Quantity Quantity Quantity
   | PendingGrant CommoditySymbol Quantity Quantity Quantity Quantity
   | PendingBuy CommoditySymbol Quantity (Maybe Quantity) Quantity Quantity
   | PendingSell CommoditySymbol Quantity Quantity Quantity
 
 legWeight :: PendingLeg -> Maybe Quantity
 legWeight PendingRestruct {} = Nothing
+legWeight (PendingSpinOff _ _ qty childPrice _ _) = Just (qty * childPrice)
 legWeight (PendingGrant _ _ _ gross _) = Just gross
 legWeight (PendingBuy _ _ _ totalVal _) = Just totalVal
 legWeight (PendingSell _ _ totalVal _) = Just totalVal
@@ -568,6 +691,35 @@ apportionAmount total weights
             | w <- init weights
             ]
        in shares ++ [total - sum shares]
+
+-- | Look up post-spin-off market prices (in 'targetCurr') for a parent security and its
+-- spun-off child securities, searching up to 7 days from 'spinDate' for the first day
+-- on which quotations exist for all involved securities (TCGA 1992 s.130(1)(a)).
+resolveSpinOffPrices ::
+  PriceOracle ->
+  Day ->
+  CommoditySymbol ->
+  CommoditySymbol ->
+  [CommoditySymbol] ->
+  (Quantity, Map CommoditySymbol Quantity)
+resolveSpinOffPrices oracle spinDate targetCurr parentComm childComms =
+  let lookupPos d sym
+        | sym == targetCurr = Just 1
+        | otherwise =
+            case oracle (d, sym, Just targetCurr) of
+              Just (_, r) | r > 0 -> Just r
+              _ -> Nothing
+      candidateDays = [addDays off spinDate | off <- [0 .. 7]]
+      tryDay d = do
+        pPrice <- lookupPos d parentComm
+        cPrices <- traverse (lookupPos d) childComms
+        Just (pPrice, Map.fromList (zip childComms cPrices))
+   in case [res | d <- candidateDays, Just res <- [tryDay d]] of
+        res : _ -> res
+        [] ->
+          ( fromMaybe 0 (lookupPos spinDate parentComm),
+            Map.fromList [(c, fromMaybe 0 (lookupPos spinDate c)) | c <- childComms]
+          )
 
 -- 4. Transaction Processor
 processTxn ::
@@ -633,6 +785,29 @@ processTxnStep oracle Options {..} balMap t =
       isIncomeOrEquity = any (matchesIncomeOrEquity . paccount) (tpostings t)
       isSplit = any (matchesAccount (Acct defaultSplitsRegex) . paccount) (tpostings t)
 
+      -- Pre-resolve market prices for any spin-off groups in this transaction
+      spinOffPairs :: [(CommoditySymbol, CommoditySymbol)]
+      spinOffPairs =
+        [ (comm, parent)
+        | comm <- activeComms,
+          let commPs = filter (any (amountHasCommodity comm) . postingAmounts) matchedAssetPostings,
+          Just parent <- [detectSpinOffParent isSplit t commPs comm]
+        ]
+      spinOffParents = nub (map snd spinOffPairs)
+      spinOffPricesByParent :: Map CommoditySymbol (Quantity, Map CommoditySymbol Quantity)
+      spinOffPricesByParent =
+        Map.fromList
+          [ ( parent,
+              resolveSpinOffPrices
+                oracle
+                (tdate t)
+                targetCurrency
+                parent
+                [c | (c, p) <- spinOffPairs, p == parent]
+            )
+          | parent <- spinOffParents
+          ]
+
       buildLeg ::
         Map CommoditySymbol Quantity ->
         CommoditySymbol ->
@@ -649,6 +824,7 @@ processTxnStep oracle Options {..} balMap t =
                 ]
             currentBal = Map.findWithDefault 0 comm bals
             newBal = currentBal + netChange
+            mSpinParent = detectSpinOffParent isSplit t commPostings comm
             valueFromCost =
               case [amt | p <- commPostings, amt <- postingAmounts p, amountHasCommodity comm amt] of
                 [assetAmount] -> do
@@ -667,17 +843,24 @@ processTxnStep oracle Options {..} balMap t =
             valueFromBalancingPostings =
               abs $ sum $ map toTarget (concatMap postingAmounts balancingPostings)
             totalValue = fromMaybe valueFromBalancingPostings valueFromCost
-            mLeg
-              | isSplit = Just (PendingRestruct comm currentBal newBal)
-              | netChange > 0 && totalValue < 0.01 && isIncomeOrEquity =
-                  let mktPrice = getMarketValue oracle (tdate t) comm targetCurrency
-                      grossAmount = mktPrice * netChange
-                   in Just (PendingGrant comm netChange mktPrice grossAmount newBal)
-              | netChange > 0 =
-                  Just (PendingBuy comm netChange valueFromCost totalValue newBal)
-              | netChange < 0 =
-                  Just (PendingSell comm (abs netChange) totalValue newBal)
-              | otherwise = Nothing
+            mLeg =
+              case mSpinParent of
+                Just parentComm ->
+                  let (pPrice, cMap) =
+                        Map.findWithDefault (0, Map.empty) parentComm spinOffPricesByParent
+                      cPrice = Map.findWithDefault 0 comm cMap
+                   in Just (PendingSpinOff comm parentComm netChange cPrice pPrice newBal)
+                Nothing
+                  | isSplit -> Just (PendingRestruct comm currentBal newBal)
+                  | netChange > 0 && totalValue < 0.01 && isIncomeOrEquity ->
+                      let mktPrice = getMarketValue oracle (tdate t) comm targetCurrency
+                          grossAmount = mktPrice * netChange
+                       in Just (PendingGrant comm netChange mktPrice grossAmount newBal)
+                  | netChange > 0 ->
+                      Just (PendingBuy comm netChange valueFromCost totalValue newBal)
+                  | netChange < 0 ->
+                      Just (PendingSell comm (abs netChange) totalValue newBal)
+                  | otherwise -> Nothing
          in case mLeg of
               Nothing -> (bals, Nothing)
               Just leg -> (Map.insert comm newBal bals, Just leg)
@@ -715,6 +898,18 @@ processTxnStep oracle Options {..} balMap t =
          in case leg of
               PendingRestruct comm oldBal newBal ->
                 RestructuringRow (tdate t) comm oldBal newBal
+              PendingSpinOff comm parentComm qty childPrice parentPrice newBal ->
+                SpinOffRow
+                  { srDate = tdate t,
+                    srCommodity = comm,
+                    srParentCommodity = parentComm,
+                    srQty = qty,
+                    srBalance = newBal,
+                    srChildPrice = childPrice,
+                    srParentPrice = parentPrice,
+                    srExpenses = legFees + legTax,
+                    srNotes = tdescription t
+                  }
               PendingGrant comm qty mktPrice grossAmount newBal ->
                 TradeRow
                   (tdate t)

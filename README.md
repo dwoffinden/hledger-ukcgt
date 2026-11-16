@@ -5,15 +5,16 @@
 > Output may contain errors or omit rules relevant to your circumstances; always
 > verify your figures against HMRC guidance before filing your Self Assessment.
 
-Calculate Capital Gains Tax due from a hledger journal according to UK rules.
-
-See https://gov.uk/capital-gains-tax.
+Calculate Capital Gains Tax due from a [hledger](https://hledger.org)
+([GitHub](https://github.com/simonmichael/hledger)) journal according to
+[UK rules](https://gov.uk/capital-gains-tax).
 
 This tool performs native UK CGT calculations directly across all non-currency
 assets in your taxable accounts (the default `text` output, covering per-asset
 same-day matching, 30-day "Bed & Breakfast" matching, Section 104 pooling, stock
-splits/consolidations, and cross-portfolio per-tax-year Annual Exempt Amounts),
-or outputs trade data compatible with external calculators:
+splits/consolidations, corporate spin-offs/demergers, and cross-portfolio
+per-tax-year Annual Exempt Amounts), or outputs trade data compatible with
+external calculators:
 
 - Native plain-text UK CGT report (`hledger-ukcgt`, default)
 - [cgt-calc](https://github.com/cgt-calc/capital-gains-calculator)
@@ -25,7 +26,6 @@ or outputs trade data compatible with external calculators:
 
 TODO:
 
-- corporate spinoffs (e.g. GE spinning off GEV and GEHC)
 - equalisation payments and notional distributions for accumulating funds. n.b.
   https://github.com/KapJI/capital-gains-calculator/issues/253
 
@@ -72,20 +72,24 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
     multi-commodity portfolio) with a multi-year overview table, per-tax-year
     summary totals (proceeds, allowable costs, gains/losses including the
     `2024/25` pre-/post-30 October 2024 rate-period split, Annual Exempt Amount,
-    and closing Section 104 pools), corporate actions, and a
-    disposal-by-disposal matching breakdown with per-share unit rates.
+    and closing Section 104 pools), corporate actions (splits, consolidations,
+    and spin-offs), and a disposal-by-disposal matching breakdown with per-share
+    unit rates.
   - `cgtcalculator.com`: Tab-separated output (compatible with
     https://cgtcalculator.com). **No header.** Stock splits and consolidations
     are pre-rebased into post-split share quantities and unit prices (avoiding
     `cgtcalculator.com`'s integer-truncation bug on fractional pre-split shares
-    and single-restructuring limit).
-  - `cgt-calc`: CSV output for `cgt-calc --raw-file <file>` RAW mode. **Includes
-    header.** Prices are documented in the target currency (e.g. GBP). See
+    and single-restructuring limit), and spin-offs are approximated as synthetic
+    acquisitions with apportioned parent cost basis where possible.
+  - `cgt-calc`: CSV output for `cgt-calc --raw-file <file>` RAW mode (including
+    native `SPIN_OFF` rows). **Includes header.** Prices are documented in the
+    target currency (e.g. GBP). See
     https://github.com/cgt-calc/capital-gains-calculator.
   - `cgtcalc`: Space-separated output compatible with both
     [mattjgalloway/cgtcalc](https://github.com/mattjgalloway/cgtcalc) and
     [LateGenXer/finance](https://github.com/LateGenXer/finance) (`cgtcalc.py`
-    and [lategenxer.streamlit.app/CGT_Calculator](https://lategenxer.streamlit.app/CGT_Calculator)).
+    and [lategenxer.streamlit.app/CGT_Calculator](https://lategenxer.streamlit.app/CGT_Calculator)),
+    with spin-offs approximated via apportioned `BUY` costs where possible.
   - `debug`: Dumps the internal representation of the transaction rows,
     including running balance.
   - Default: `text`
@@ -181,6 +185,39 @@ Here's how to record a 1-for-10 reverse split when you hold 100 shares.
 2023-03-01 1-for-10 Consolidation
   assets:broker  -90 TSCO =* 10 TSCO
   equity:splits
+```
+
+#### Corporate Spin-offs / Demergers
+
+Under TCGA 1992 s.127 and s.129–s.130, a qualifying corporate spin-off
+apportions the parent security's Section 104 pool cost between the parent and
+spun-off shares in proportion to their post-spin-off market values (using `P`
+price directives on the spin-off date, or the first day within 7 days on which
+both securities are quoted under s.130(1)(a)).
+
+Identify the parent security using either a `; spinoff: PARENT` tag (recommended
+to keep your account hierarchy flat) or an `equity:splits:PARENT` subaccount:
+
+```journal
+2021-02-04 Buy GE
+  assets:broker  10 GE @ £60
+  assets:cash
+
+P 2023-01-04 GE £60
+P 2023-01-04 GEHC £40
+
+; Recommended: tag the transaction (or posting) with ; spinoff: <PARENT>
+2023-01-04 GEHC spin-off  ; spinoff: GE
+  assets:broker  5 GEHC =* 5 GEHC
+  equity:splits
+
+P 2024-04-02 GE £120
+P 2024-04-02 GEV £120
+
+; Alternative: use an equity:splits:<PARENT> subaccount
+2024-04-02 GEV spin-off
+  assets:broker  2.5 GEV =* 2.5 GEV
+  equity:splits:GE
 ```
 
 #### Foreign Currency Transactions

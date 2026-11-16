@@ -1,0 +1,52 @@
+; Worked UK CGT corporate spin-off example (TCGA 1992 s.127, s.129-s.130)
+; Modeled on General Electric's 1-for-8 consolidation (2021), GE HealthCare
+; spin-off (2023), and GE Vernova spin-off (2024).
+;
+; Timeline & expected Section 104 pools:
+;   1. 2021-02-04: Buy 80 GE @ £10.00 -> 80 GE (cost £800.00)
+;   2. 2021-08-02: 1:8 consolidation -> 10 GE (cost £800.00)
+;   3. 2023-01-04: Spin-off 5 GEHC from GE (; spinoff: GE tag)
+;        Market values: 10 GE * £60 = £600 (75%), 5 GEHC * £40 = £200 (25%)
+;        Pools after:   10 GE (cost £600.00), 5 GEHC (cost £200.00)
+;   4. 2024-04-02: Spin-off 2.5 GEV from GE (equity:splits:GE subaccount)
+;        Market values: 10 GE * £120 = £1,200 (80%), 2.5 GEV * £120 = £300 (20%)
+;        Pools after:   10 GE (cost £480.00), 2.5 GEV (cost £120.00)
+;   5. 2024-06-10: Sell 5 GEHC @ £50 (£250) -> cost £200.00, gain £50.00
+;   6. 2024-06-11: Sell 2.5 GEV @ £140 (£350) -> cost £120.00, gain £230.00
+;   7. 2024-06-12: Sell 4 GE @ £130 (£520) -> cost £192.00, gain £328.00
+;        Combined 2024/25: proceeds £1,120.00, costs £512.00, total gains £608.00
+;        Final S104 pool:  6 GE (cost £288.00)
+
+2021-02-04 Buy GE
+  assets:broker  80 GE @ £10
+  assets:cash    -£800
+
+2021-08-02 GE 1:8 consolidation
+  assets:broker  -70 GE =* 10 GE
+  equity:splits
+
+P 2023-01-04 GE £60
+P 2023-01-04 GEHC £40
+
+2023-01-04 GEHC spin-off  ; spinoff: GE
+  assets:broker  5 GEHC =* 5 GEHC
+  equity:splits
+
+P 2024-04-02 GE £120
+P 2024-04-02 GEV £120
+
+2024-04-02 GEV spin-off
+  assets:broker  2.5 GEV =* 2.5 GEV
+  equity:splits:GE
+
+2024-06-10 Sell GEHC
+  assets:broker  -5 GEHC @ £50 =* 0 GEHC
+  assets:cash    £250
+
+2024-06-11 Sell GEV
+  assets:broker  -2.5 GEV @ £140 =* 0 GEV
+  assets:cash    £350
+
+2024-06-12 Sell partial GE
+  assets:broker  -4 GE @ £130 =* 6 GE
+  assets:cash    £520
