@@ -414,7 +414,7 @@ testAccountQueryFiltering =
         case Calc.calculateCgt rows of
           Left err -> assertFailure (Calc.formatCalcError err)
           Right report ->
-            assertEqual "Final S104 pool has 10 GOOG" 10 (Calc.poolQty (Calc.crFinalPool report)),
+            assertEqual "Final S104 pool has 10 GOOG" 10 report.finalPool.qty,
       testCase "Supports plain account regexes and account/posting tag queries" $ do
         journal <-
           readJournal'' $

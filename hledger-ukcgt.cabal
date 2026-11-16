@@ -29,7 +29,9 @@ common shared
   default-language: Haskell2010
   default-extensions:
     DuplicateRecordFields
+    FlexibleContexts
     NamedFieldPuns
+    NoFieldSelectors
     OverloadedRecordDot
     OverloadedStrings
 
@@ -38,7 +40,9 @@ library hledger-ukcgt-lib
   exposed-modules:
     Hledger.Ukcgt
     Hledger.Ukcgt.Calc
+    Hledger.Ukcgt.Calc.Types
     Hledger.Ukcgt.Currency
+    Hledger.Ukcgt.Report.Text
     Hledger.Ukcgt.TaxYear
     Hledger.Ukcgt.Types
 

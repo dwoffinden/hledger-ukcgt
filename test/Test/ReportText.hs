@@ -9,6 +9,7 @@ import Hledger.Read (readJournal'')
 import Hledger.Ukcgt (CgtRow (..))
 import qualified Hledger.Ukcgt as Lib
 import qualified Hledger.Ukcgt.Calc as Calc
+import qualified Hledger.Ukcgt.Report.Text as ReportText
 import Test.Helpers (defaultOptions, mkTradeRow, withMockedOutput)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
@@ -68,7 +69,7 @@ testReportText =
                   10
                   "Buy"
               ]
-        case Calc.renderTextReport "GOOG" "£" buyOnly of
+        case ReportText.renderTextReport "GOOG" "£" buyOnly of
           Left err -> assertFailure err
           Right ls -> do
             let txt = T.unlines ls
@@ -89,7 +90,7 @@ testReportText =
                        5
                        "Sell"
                    ]
-        case Calc.renderTextReport "GOOG" "$" sellUsd of
+        case ReportText.renderTextReport "GOOG" "$" sellUsd of
           Left err -> assertFailure err
           Right ls -> do
             let txt = T.unlines ls
@@ -110,7 +111,7 @@ testReportText =
                   (-5)
                   "Oversell"
               ]
-        case Calc.renderTextReport "GOOG" "£" badSell of
+        case ReportText.renderTextReport "GOOG" "£" badSell of
           Left err -> assertBool "Mentions insufficient shares" ("cannot match" `T.isInfixOf` T.pack err)
           Right _ -> assertFailure "Expected Left error on oversell",
       testCase "renderTextReport renders 2024/25 Budget rate split, corporate actions, loss note, and rounding note" $ do
@@ -122,7 +123,7 @@ testReportText =
                 mkTradeRow (fromGregorian 2024 10 30) Lib.Sell "GOOG" 3 600 0,
                 mkTradeRow (fromGregorian 2025 4 5) Lib.Sell "GOOG" 5 500 0
               ]
-        case Calc.renderTextReport "GOOG" "£" rows2024Split of
+        case ReportText.renderTextReport "GOOG" "£" rows2024Split of
           Left err -> assertFailure err
           Right ls -> do
             let txt = T.unlines ls
@@ -146,7 +147,7 @@ testReportText =
                 mkTradeRow (fromGregorian 2023 7 2) Lib.Sell "GOOG" 1 3.337 0,
                 mkTradeRow (fromGregorian 2024 6 1) Lib.Sell "GOOG" 1 1 0
               ]
-        case Calc.renderTextReport "GOOG" "£" rowsDriftAndLoss of
+        case ReportText.renderTextReport "GOOG" "£" rowsDriftAndLoss of
           Left err -> assertFailure err
           Right ls -> do
             let txt = T.unlines ls
@@ -167,7 +168,7 @@ testReportText =
         let (comms, rows) = Lib.extractJournalPortfolio defaultOptions journal
         assertEqual "No non-currency commodities" [] comms
         assertEqual "No trade rows" [] rows
-        case Calc.renderPortfolioTextReport comms "£" rows of
+        case ReportText.renderPortfolioTextReport comms "£" rows of
           Left err -> assertFailure err
           Right ls ->
             assertBool
@@ -182,7 +183,7 @@ testReportText =
                 mkTradeRow dSell Lib.Sell "TICKER01" 10 150 0,
                 mkTradeRow dBuy Lib.Buy "TICKER02" 5 200 0
               ]
-        case Calc.renderPortfolioTextReport manyComms "£" rows of
+        case ReportText.renderPortfolioTextReport manyComms "£" rows of
           Left err -> assertFailure err
           Right ls -> do
             let headerChunk = take 5 ls

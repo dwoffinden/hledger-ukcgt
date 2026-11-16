@@ -1,6 +1,3 @@
-{-# LANGUAGE NamedFieldPuns #-}
-{-# LANGUAGE OverloadedStrings #-}
-
 module Test.SpinOff (testSpinOffs) where
 
 import qualified Data.Text as T
@@ -21,39 +18,39 @@ testSpinOffs =
         assertEqual "Discovers GE, GEHC, GEV" ["GE", "GEHC", "GEV"] comms
         case Calc.calculatePortfolioCgt comms rows of
           Left err -> assertFailure (Calc.formatCalcError err)
-          Right Calc.PortfolioCgtReport {Calc.pcrFinalPools, Calc.pcrTaxYears} -> do
+          Right report -> do
             assertEqual
               "Final pools: 6 GE (£288), 0 GEHC, 0 GEV"
               [ ("GE", Calc.S104Pool 6 288),
                 ("GEHC", Calc.emptyPool),
                 ("GEV", Calc.emptyPool)
               ]
-              pcrFinalPools
-            case pcrTaxYears of
+              report.finalPools
+            case report.taxYears of
               [ptys] -> do
-                assertEqual "3 disposals in 2024/25" 3 (Calc.ptysDisposalCount ptys)
-                assertEqual "Proceeds £1,120" 1120 (Calc.ptysGrossProceeds ptys)
-                assertEqual "Allowable costs £512" 512 (Calc.ptysAllowableCosts ptys)
-                assertEqual "Total gains £608" 608 (Calc.ptysTotalGains ptys)
+                assertEqual "3 disposals in 2024/25" 3 ptys.disposalCount
+                assertEqual "Proceeds £1,120" 1120 ptys.grossProceeds
+                assertEqual "Allowable costs £512" 512 ptys.allowableCosts
+                assertEqual "Total gains £608" 608 ptys.totalGains
               other -> assertFailure $ "Expected 1 disposal tax year, got " ++ show (length other)
         gevRes <- Lib.readJournalPortfolio "test/fixtures/spinoff-ge.journal" (defaultOptions {Lib.commodities = ["GEV"]})
         (gevComms, gevRows) <- either assertFailure pure gevRes
         assertEqual "Resolved commodity is GEV only" ["GEV"] gevComms
         case Calc.calculatePortfolioCgt gevComms gevRows of
           Left err -> assertFailure (Calc.formatCalcError err)
-          Right Calc.PortfolioCgtReport {Calc.pcrTaxYears} ->
-            case pcrTaxYears of
+          Right report ->
+            case report.taxYears of
               [ptys] -> do
-                assertEqual "GEV-only allowable cost is £120" 120 (Calc.ptysAllowableCosts ptys)
-                assertEqual "GEV-only gain is £230" 230 (Calc.ptysTotalGains ptys)
+                assertEqual "GEV-only allowable cost is £120" 120 ptys.allowableCosts
+                assertEqual "GEV-only gain is £230" 230 ptys.totalGains
               other -> assertFailure $ "Expected 1 tax year for GEV, got " ++ show (length other)
         case Calc.calculateCommodityCgt "GEV" gevRows of
           Left err -> assertFailure (Calc.formatCalcError err)
           Right gevSingleRep ->
-            case Calc.crTaxYears gevSingleRep of
+            case gevSingleRep.taxYears of
               [tys] -> do
-                assertEqual "calculateCommodityCgt GEV allowable cost is £120" 120 (Calc.tysAllowableCosts tys)
-                assertEqual "calculateCommodityCgt GEV gain is £230" 230 (Calc.tysTotalGains tys)
+                assertEqual "calculateCommodityCgt GEV allowable cost is £120" 120 tys.allowableCosts
+                assertEqual "calculateCommodityCgt GEV gain is £230" 230 tys.totalGains
               other -> assertFailure $ "Expected 1 tax year from calculateCommodityCgt, got " ++ show (length other)
         let cgtCalcLines = concatMap (Lib.rowToLine Lib.OutputKapjiCgtCalc) rows
         assertBool
@@ -75,7 +72,7 @@ testSpinOffs =
                     ("GEHC", Calc.emptyPool),
                     ("GEV", Calc.emptyPool)
                   ]
-                  (Calc.pcrFinalPools approxRep),
+                  approxRep.finalPools,
       testCase "Simultaneous multi-child spin-off apportions parent cost across all children at once" $ do
         journal <-
           readJournal'' $
@@ -96,14 +93,14 @@ testSpinOffs =
         let (comms, rows) = Lib.extractJournalPortfolio defaultOptions journal
         case Calc.calculatePortfolioCgt comms rows of
           Left err -> assertFailure (Calc.formatCalcError err)
-          Right Calc.PortfolioCgtReport {Calc.pcrFinalPools} ->
+          Right report ->
             assertEqual
               "70% / 20% / 10% simultaneous apportionment of £1,000"
               [ ("CHILDA", Calc.S104Pool 50 200),
                 ("CHILDB", Calc.S104Pool 50 100),
                 ("PARENT", Calc.S104Pool 100 700)
               ]
-              pcrFinalPools,
+              report.finalPools,
       testCase "TCGA 1992 s.130(1)(a): spin-off booked before first trading day uses first day both are quoted" $ do
         journal <-
           readJournal'' $
@@ -124,13 +121,13 @@ testSpinOffs =
         let (comms, rows) = Lib.extractJournalPortfolio defaultOptions journal
         case Calc.calculatePortfolioCgt comms rows of
           Left err -> assertFailure (Calc.formatCalcError err)
-          Right Calc.PortfolioCgtReport {Calc.pcrFinalPools} ->
+          Right report ->
             assertEqual
               "Uses 2024-04-02 ex-spinoff GE + GEV prices (80% / 20% of £600)"
               [ ("GE", Calc.S104Pool 10 480),
                 ("GEV", Calc.S104Pool (5 / 2) 120)
               ]
-              pcrFinalPools,
+              report.finalPools,
       testCase "equity:splits:GE on GE itself stays a stock split while on GEHC it is a spin-off" $ do
         journal <-
           readJournal'' $
@@ -153,13 +150,13 @@ testSpinOffs =
         let (comms, rows) = Lib.extractJournalPortfolio defaultOptions journal
         case Calc.calculatePortfolioCgt comms rows of
           Left err -> assertFailure (Calc.formatCalcError err)
-          Right Calc.PortfolioCgtReport {Calc.pcrFinalPools} ->
+          Right report ->
             assertEqual
               "Consolidates GE to 10 then apportions £600 / £200"
               [ ("GE", Calc.S104Pool 10 600),
                 ("GEHC", Calc.S104Pool 5 200)
               ]
-              pcrFinalPools,
+              report.finalPools,
       testCase "Validates missing market price, empty parent pool, and partial-sale approximation warnings" $ do
         jMissingPrice <-
           readJournal'' $
@@ -174,7 +171,7 @@ testSpinOffs =
               ]
         let (_, rMissing) = Lib.extractJournalPortfolio defaultOptions jMissingPrice
         case Calc.calculatePortfolioCgt [] rMissing of
-          Left Calc.InvalidSpinOff {} -> pure ()
+          Left (Calc.InvalidSpinOff {}) -> pure ()
           other -> assertFailure $ "Expected InvalidSpinOff for missing price, got " ++ show other
 
         jEmptyParent <-
@@ -188,7 +185,7 @@ testSpinOffs =
               ]
         let (_, rEmpty) = Lib.extractJournalPortfolio defaultOptions jEmptyParent
         case Calc.calculatePortfolioCgt [] rEmpty of
-          Left Calc.InvalidSpinOff {} -> pure ()
+          Left (Calc.InvalidSpinOff {}) -> pure ()
           other -> assertFailure $ "Expected InvalidSpinOff for empty parent pool, got " ++ show other
 
         jPartialSell <-
@@ -237,11 +234,11 @@ testSpinOffs =
         let (comms, rows) = Lib.extractJournalPortfolio defaultOptions jTwoHop
         case Calc.calculatePortfolioCgt comms rows of
           Left err -> assertFailure (Calc.formatCalcError err)
-          Right Calc.PortfolioCgtReport {Calc.pcrFinalPools} ->
+          Right report ->
             assertEqual
               "Uses 2023 2-hop USD P directives (£600 GE / £200 GEHC), not stale 2021 @ £10"
               [ ("GE", Calc.S104Pool 10 600),
                 ("GEHC", Calc.S104Pool 5 200)
               ]
-              pcrFinalPools
+              report.finalPools
     ]

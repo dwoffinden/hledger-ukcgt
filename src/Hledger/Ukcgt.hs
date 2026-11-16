@@ -73,9 +73,10 @@ import Hledger.Query
   )
 import Hledger.Read (readJournalFile)
 import Hledger.Read.InputOptions (definputopts)
-import Hledger.Ukcgt.Calc (approximateSpinOffs, formatCalcError, renderPortfolioTextReport)
+import Hledger.Ukcgt.Calc (approximateSpinOffs, formatCalcError)
 import Hledger.Ukcgt.Currency (isCurrencyCommodity, targetCurrencyIsoCode)
 import Hledger.Ukcgt.Printf ()
+import Hledger.Ukcgt.Report.Text (renderPortfolioTextReport)
 import Hledger.Ukcgt.Types (CgtRow (..), TradeType (..), cgtRowCommodity, restructuringFactor)
 import Hledger.Utils.Regex (Regexp, reString, toRegexCI, toRegexCI')
 import Options.Applicative

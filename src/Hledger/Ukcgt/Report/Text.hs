@@ -1,0 +1,425 @@
+-- | Plain-text UK Capital Gains Tax report rendering (@-o text@).
+module Hledger.Ukcgt.Report.Text
+  ( renderPortfolioTextReport,
+    renderTextReport,
+  )
+where
+
+import Data.List (foldl', transpose)
+import Data.Ratio (denominator, numerator)
+import Data.Text (Text)
+import qualified Data.Text as T
+import Hledger.Ukcgt.Calc (calculatePortfolioCgt)
+import Hledger.Ukcgt.Calc.Types
+  ( CommodityYearPool (..),
+    CorporateAction (..),
+    MatchPiece (..),
+    MatchRule (..),
+    MatchedDisposal (..),
+    PortfolioCgtReport (..),
+    PortfolioTaxYearSummary (..),
+    RestructuringDetails (..),
+    S104Pool (..),
+    SpinOffDetails (..),
+    corporateActionDate,
+    disposalAllowableCost,
+    disposalGainLoss,
+    formatCalcError,
+    formatMoney,
+    formatShareQty,
+    portfolioGainsBeforeAutumnBudget2024,
+    portfolioGainsFromAutumnBudget2024,
+    roundToPence,
+  )
+import Hledger.Ukcgt.Currency (isSterling)
+import Hledger.Ukcgt.TaxYear
+  ( TaxYear (..),
+    formatTaxYear,
+    taxYearEnd,
+    taxYearOf,
+    taxYearStart,
+  )
+import Hledger.Ukcgt.Types (CgtRow)
+import Text.Printf (printf)
+
+formatUnitRate :: Text -> Rational -> Rational -> Text
+formatUnitRate targetCurrency totalAmount qty
+  | qty <= 0 = ""
+  | otherwise = " [@ " <> formatMoney targetCurrency (totalAmount / qty) <> "/share]"
+
+formatPool :: Text -> Text -> S104Pool -> Text
+formatPool commodity targetCurrency pool =
+  formatShareQty pool.qty
+    <> " "
+    <> commodity
+    <> " (cost "
+    <> formatMoney targetCurrency pool.cost
+    <> ")"
+    <> formatUnitRate targetCurrency pool.cost pool.qty
+
+formatCorporateAction :: Text -> CorporateAction -> Text
+formatCorporateAction targetCurrency (RestructuringAction r) =
+  let ratio = r.newQty / r.oldQty
+      n = numerator ratio
+      d = denominator ratio
+      kindLabel
+        | ratio > 1 = "split"
+        | ratio < 1 = "consolidation"
+        | otherwise = "restructuring"
+   in "  - "
+        <> T.pack (show r.date)
+        <> ": "
+        <> T.pack (show n)
+        <> ":"
+        <> T.pack (show d)
+        <> " "
+        <> kindLabel
+        <> " (S104 pool: "
+        <> formatShareQty r.oldPoolQty
+        <> " -> "
+        <> formatShareQty r.newPoolQty
+        <> " "
+        <> r.commodity
+        <> ", cost "
+        <> formatMoney targetCurrency r.poolCost
+        <> " unchanged)"
+formatCorporateAction targetCurrency (SpinOffAction s) =
+  let childPct :: Double
+      childPct
+        | s.parentOldCost > 0 = fromRational ((s.apportionedCost / s.parentOldCost) * 100)
+        | otherwise = 0
+      parentPct :: Double
+      parentPct
+        | s.parentOldCost > 0 = fromRational ((s.parentNewCost / s.parentOldCost) * 100)
+        | otherwise = 100
+      pctText = T.pack (printf "%.2f%% / %.2f%%" parentPct childPct)
+   in "  - "
+        <> T.pack (show s.date)
+        <> ": Spin-off "
+        <> formatShareQty s.qty
+        <> " "
+        <> s.commodity
+        <> " from "
+        <> formatShareQty s.parentQty
+        <> " "
+        <> s.parentCommodity
+        <> " (cost "
+        <> formatMoney targetCurrency s.parentOldCost
+        <> " -> "
+        <> formatMoney targetCurrency s.parentNewCost
+        <> " "
+        <> s.parentCommodity
+        <> " + "
+        <> formatMoney targetCurrency s.apportionedCost
+        <> " "
+        <> s.commodity
+        <> ", "
+        <> pctText
+        <> ")"
+
+formatMatchRule :: MatchRule -> Text
+formatMatchRule SameDay = "Same-day (s.105)"
+formatMatchRule (BedAndBreakfast acqDate) = "30-day B&B (" <> T.pack (show acqDate) <> ")"
+formatMatchRule Section104 = "Section 104 pool"
+
+renderPortfolioOverviewTable :: Text -> [PortfolioTaxYearSummary] -> [Text]
+renderPortfolioOverviewTable targetCurrency summaries =
+  let aligns = [False, True, True, True, True, True, True, True]
+      headers =
+        [ "Tax Year",
+          "Disposals",
+          "Proceeds",
+          "Costs",
+          "Gains",
+          "Losses",
+          "Net Gain/Loss",
+          "Taxable*"
+        ]
+      mkRow ptys =
+        let taxableCell
+              | not (isSterling targetCurrency) = "n/a"
+              | otherwise =
+                  maybe "unknown" (formatMoney targetCurrency) ptys.taxableGain
+         in [ formatTaxYear ptys.taxYear,
+              T.pack (show ptys.disposalCount),
+              formatMoney targetCurrency ptys.grossProceeds,
+              formatMoney targetCurrency ptys.allowableCosts,
+              formatMoney targetCurrency ptys.totalGains,
+              formatMoney targetCurrency ptys.totalLosses,
+              formatMoney targetCurrency ptys.netGain,
+              taxableCell
+            ]
+      rows = map mkRow summaries
+      allRows = headers : rows
+      colWidths = map (foldl' max 0 . map T.length) (transpose allRows)
+      padCell isRight w txt =
+        let pad = T.replicate (max 0 (w - T.length txt)) " "
+         in if isRight then pad <> txt else txt <> pad
+      formatRow cells =
+        "  " <> T.intercalate "   " (zipWith3 padCell aligns colWidths cells)
+      sepRow =
+        "  " <> T.intercalate "   " [T.replicate w "-" | w <- colWidths]
+   in ["Overview Across Tax Years:", formatRow headers, sepRow]
+        ++ map formatRow rows
+        ++ [""]
+
+renderDisposal :: Text -> (Int, MatchedDisposal) -> [Text]
+renderDisposal targetCurrency (idx, disp) =
+  let dispCostsSuffix
+        | roundToPence disp.disposalCosts == 0 = ""
+        | otherwise = " (disposal costs: " <> formatMoney targetCurrency disp.disposalCosts <> ")"
+      headerLine =
+        "  "
+          <> T.pack (show idx)
+          <> ". "
+          <> T.pack (show disp.date)
+          <> ": Sold "
+          <> formatShareQty disp.qty
+          <> " "
+          <> disp.commodity
+          <> " for "
+          <> formatMoney targetCurrency disp.grossProceeds
+          <> dispCostsSuffix
+          <> formatUnitRate targetCurrency disp.grossProceeds disp.qty
+      matchLines =
+        [ "       - "
+            <> formatMatchRule piece.rule
+            <> ": "
+            <> formatShareQty piece.qty
+            <> " "
+            <> disp.commodity
+            <> " (cost "
+            <> formatMoney targetCurrency piece.acquisitionCost
+            <> ")"
+            <> formatUnitRate targetCurrency piece.acquisitionCost piece.qty
+        | piece <- disp.matches
+        ]
+      gl = disposalGainLoss disp
+      glText
+        | roundToPence gl < 0 = "Loss: " <> formatMoney targetCurrency (negate gl)
+        | otherwise = "Gain: " <> formatMoney targetCurrency gl
+      costGainLine =
+        "     Allowable cost: "
+          <> formatMoney targetCurrency (disposalAllowableCost disp)
+          <> " | "
+          <> glText
+      poolAfterLine =
+        "     S104 pool after: " <> formatPool disp.commodity targetCurrency disp.poolAfter
+   in [headerLine, "     Matched:"] ++ matchLines ++ [costGainLine, poolAfterLine]
+
+hasPortfolioPennyRoundingDrift :: PortfolioTaxYearSummary -> Bool
+hasPortfolioPennyRoundingDrift ptys =
+  let gls = map disposalGainLoss ptys.disposals
+      rProceeds = sum [roundToPence d.grossProceeds | d <- ptys.disposals]
+      rCosts = sum [roundToPence (disposalAllowableCost d) | d <- ptys.disposals]
+      rGains = sum [roundToPence g | g <- gls, roundToPence g > 0]
+      rLosses = sum [roundToPence (negate g) | g <- gls, roundToPence g < 0]
+   in rProceeds /= roundToPence ptys.grossProceeds
+        || rCosts /= roundToPence ptys.allowableCosts
+        || rGains /= roundToPence ptys.totalGains
+        || rLosses /= roundToPence ptys.totalLosses
+
+formatCrossYearBnbNote :: Text -> TaxYear -> CommodityYearPool -> [Text]
+formatCrossYearBnbNote indent ty cyp
+  | cyp.physicalClosingQty /= cyp.closingPool.qty =
+      let diff = abs (cyp.closingPool.qty - cyp.physicalClosingQty)
+          endDayText = T.pack (show (taxYearEnd ty))
+       in [ indent
+              <> "(held on "
+              <> endDayText
+              <> ": "
+              <> formatShareQty cyp.physicalClosingQty
+              <> " "
+              <> cyp.commodity
+              <> "; "
+              <> formatShareQty diff
+              <> " "
+              <> cyp.commodity
+              <> " matched via B&B after 5 April)"
+          ]
+  | otherwise = []
+
+renderAllowanceInfo :: Text -> PortfolioTaxYearSummary -> (Text, Text, [Text])
+renderAllowanceInfo targetCurrency ptys
+  | not (isSterling targetCurrency) =
+      ( "n/a (target currency is not GBP/£)",
+        "n/a (target currency is not GBP/£)",
+        []
+      )
+  | otherwise =
+      case (ptys.annualExemptAmount, ptys.taxableGain) of
+        (Just aea, Just taxable) ->
+          ( formatMoney targetCurrency aea,
+            formatMoney targetCurrency taxable,
+            ["  (* assuming no other chargeable disposals or losses)"]
+          )
+        _ ->
+          ( "unknown (outside 2008/09-2026/27)",
+            "unknown",
+            []
+          )
+
+renderClosingPools :: Text -> TaxYear -> [CommodityYearPool] -> [Text]
+renderClosingPools targetCurrency ty [cyp] =
+  ("  Closing S104 pool:    " <> formatPool cyp.commodity targetCurrency cyp.closingPool)
+    : formatCrossYearBnbNote "                        " ty cyp
+renderClosingPools targetCurrency ty manyPools =
+  let relevantPools =
+        [ cyp
+        | cyp <- manyPools,
+          cyp.closingPool.qty > 0
+            || cyp.physicalClosingQty /= 0
+            || cyp.activeInYear
+        ]
+      shown = if null relevantPools then manyPools else relevantPools
+      renderOnePool cyp =
+        ("    - " <> formatPool cyp.commodity targetCurrency cyp.closingPool)
+          : formatCrossYearBnbNote "      " ty cyp
+   in "  Closing S104 pools:" : concatMap renderOnePool shown
+
+renderPortfolioTaxYear :: Text -> [CorporateAction] -> PortfolioTaxYearSummary -> [Text]
+renderPortfolioTaxYear targetCurrency allActions ptys =
+  let yearHeader =
+        "=== Tax Year "
+          <> formatTaxYear ptys.taxYear
+          <> " ("
+          <> T.pack (show (taxYearStart ptys.taxYear))
+          <> " to "
+          <> T.pack (show (taxYearEnd ptys.taxYear))
+          <> ") ==="
+      (aeaText, taxableText, footnoteLines) = renderAllowanceInfo targetCurrency ptys
+      budgetSplitLines
+        | ptys.taxYear == TaxYear 2024 && ptys.totalGains > 0 =
+            [ "    to 29 Oct 2024:     "
+                <> formatMoney targetCurrency (portfolioGainsBeforeAutumnBudget2024 ptys)
+                <> " (pre-Budget rate period)",
+              "    from 30 Oct 2024:   "
+                <> formatMoney targetCurrency (portfolioGainsFromAutumnBudget2024 ptys)
+                <> " (post-Budget rate period)"
+            ]
+        | otherwise = []
+      closingPoolsLines = renderClosingPools targetCurrency ptys.taxYear ptys.closingPools
+      lossNoteLines
+        | roundToPence ptys.netGain < 0 =
+            [ "  (Net loss of "
+                <> formatMoney targetCurrency (negate ptys.netGain)
+                <> " available to claim/carry forward; prior-year losses are not deducted above)"
+            ]
+        | otherwise = []
+      roundingNoteLines
+        | hasPortfolioPennyRoundingDrift ptys =
+            ["  (Note: year totals sum exact unrounded figures before rounding to pence)"]
+        | otherwise = []
+      summaryLines =
+        [ yearHeader,
+          "Summary:",
+          "  Disposals:            " <> T.pack (show ptys.disposalCount),
+          "  Disposal proceeds:    " <> formatMoney targetCurrency ptys.grossProceeds,
+          "  Allowable costs:      " <> formatMoney targetCurrency ptys.allowableCosts,
+          "  Total gains:          " <> formatMoney targetCurrency ptys.totalGains
+        ]
+          ++ budgetSplitLines
+          ++ [ "  Total losses:         " <> formatMoney targetCurrency ptys.totalLosses,
+               "  Net gain/loss:        " <> formatMoney targetCurrency ptys.netGain,
+               "  Annual Exempt Amount: " <> aeaText,
+               "  Taxable gain*:        " <> taxableText
+             ]
+          ++ closingPoolsLines
+          ++ footnoteLines
+          ++ lossNoteLines
+          ++ roundingNoteLines
+      yearActions = [ca | ca <- allActions, taxYearOf (corporateActionDate ca) == ptys.taxYear]
+      corporateActionSection
+        | null yearActions = []
+        | otherwise =
+            ["", "Corporate actions:"]
+              ++ map (formatCorporateAction targetCurrency) yearActions
+      disposalBlocks =
+        concatMap (renderDisposal targetCurrency) (zip [1 ..] ptys.disposals)
+   in summaryLines
+        ++ corporateActionSection
+        ++ ["", "Disposals:"]
+        ++ disposalBlocks
+        ++ [""]
+
+wrapCommodityHeader :: [Text] -> [Text]
+wrapCommodityHeader [] = []
+wrapCommodityHeader comms =
+  let n = length comms
+      prefix = "Commodities (" <> T.pack (show n) <> "): "
+      tokens =
+        [ c <> (if idx < n then "," else "")
+        | (idx, c) <- zip [1 ..] comms
+        ]
+      stepLines [] cur = [cur]
+      stepLines (tok : rest) cur
+        | T.length cur + 1 + T.length tok <= 80 = stepLines rest (cur <> " " <> tok)
+        | otherwise = cur : stepLines rest ("  " <> tok)
+   in case tokens of
+        [] -> []
+        t0 : rest -> stepLines rest (prefix <> t0)
+
+-- | Render a plain-text UK CGT report across a portfolio of one or more commodities.
+renderPortfolioTextReport :: [Text] -> Text -> [CgtRow] -> Either String [Text]
+renderPortfolioTextReport requestedComms targetCurrency rows =
+  case calculatePortfolioCgt requestedComms rows of
+    Left err -> Left (formatCalcError err)
+    Right report
+      | null report.commodities ->
+          let title = "UK Capital Gains Tax Report"
+              underline = T.replicate (T.length title) "="
+           in Right
+                [ title,
+                  underline,
+                  "",
+                  "No non-currency commodities found in matched accounts."
+                ]
+      | otherwise ->
+          let headerLines =
+                case report.commodities of
+                  [singleComm] ->
+                    let title = "UK Capital Gains Tax Report: " <> singleComm
+                     in [title, T.replicate (T.length title) "="]
+                  manyComms ->
+                    let title = "UK Capital Gains Tax Report"
+                     in [title, T.replicate (T.length title) "="] ++ wrapCommodityHeader manyComms
+              overviewSection
+                | length report.taxYears > 1 = renderPortfolioOverviewTable targetCurrency report.taxYears
+                | otherwise = []
+              disposalYears = [ptys.taxYear | ptys <- report.taxYears]
+              orphanActions =
+                [ ca
+                | ca <- report.corporateActions,
+                  taxYearOf (corporateActionDate ca) `notElem` disposalYears
+                ]
+              orphanActionsSection
+                | null orphanActions = []
+                | otherwise =
+                    ["Corporate actions (in tax years without disposals):"]
+                      ++ map (formatCorporateAction targetCurrency) orphanActions
+                      ++ [""]
+              body
+                | null report.taxYears = ["No disposals recorded.", ""] ++ orphanActionsSection
+                | otherwise =
+                    overviewSection
+                      ++ concatMap (renderPortfolioTaxYear targetCurrency report.corporateActions) report.taxYears
+                      ++ orphanActionsSection
+              footerLines =
+                case report.finalPools of
+                  [(comm, pool)] ->
+                    ["Final Section 104 pool: " <> formatPool comm targetCurrency pool]
+                  manyPools ->
+                    let nonZeroPools = [(c, p) | (c, p) <- manyPools, p.qty > 0]
+                     in if null nonZeroPools
+                          then ["Final Section 104 pools: none (all holdings disposed)"]
+                          else
+                            "Final Section 104 pools:"
+                              : [ "  - " <> formatPool comm targetCurrency pool
+                                | (comm, pool) <- nonZeroPools
+                                ]
+           in Right (headerLines ++ [""] ++ body ++ footerLines)
+
+-- | Render a plain-text UK CGT report for a single commodity from chronological 'CgtRow's.
+renderTextReport :: Text -> Text -> [CgtRow] -> Either String [Text]
+renderTextReport commodity =
+  renderPortfolioTextReport [commodity]
