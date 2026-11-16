@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name: hledger-ukcgt
-version: 2
+version: 3
 build-type: Simple
 extra-source-files:
   examples/mssb/*.journal
@@ -12,6 +12,12 @@ library hledger-ukcgt-lib
     Hledger.Ukcgt.Calc
     Hledger.Ukcgt.Printf
     Hledger.Ukcgt.Types
+
+  other-modules:
+    Paths_hledger_ukcgt
+
+  autogen-modules:
+    Paths_hledger_ukcgt
 
   hs-source-dirs: src
   build-depends:

@@ -40,6 +40,7 @@ import qualified Data.Text as T (all, any, drop, dropWhileEnd, isPrefixOf, lengt
 import qualified Data.Text.IO as TIO (hPutStrLn, putStrLn)
 import Data.Time (Day, addDays, fromGregorian)
 import Data.Time.Format (defaultTimeLocale, formatTime)
+import Data.Version (showVersion)
 import Hledger.Data.Amount (amountsRaw)
 import qualified Hledger.Data.Currency as HC
 import Hledger.Data.Journal (journalPostingsAddAccountTags)
@@ -90,6 +91,7 @@ import Options.Applicative
     help,
     helper,
     info,
+    infoOption,
     internal,
     long,
     many,
@@ -103,6 +105,7 @@ import Options.Applicative
     (<**>),
     (<|>),
   )
+import Paths_hledger_ukcgt (version)
 import System.Directory (doesFileExist, getHomeDirectory)
 import System.Environment (lookupEnv)
 import System.Exit (die)
@@ -476,9 +479,15 @@ rowToLine OutputGallowayCgtCalc rr@(RestructuringRow {..}) =
 rowToLine OutputGallowayCgtCalc SpinOffRow {} = [] -- Pre-converted via approximateSpinOffs
 rowToLine OutputDebug row = [T.pack $ show row]
 
+versionOpt :: Parser (a -> a)
+versionOpt =
+  infoOption
+    ("hledger-ukcgt " ++ showVersion version)
+    (long "version" <> short 'V' <> help "Show version information")
+
 -- 3. Main Execution
 main :: IO ()
-main = execParser (info (opts <**> helper) fullDesc) >>= runApp TIO.putStrLn
+main = execParser (info (opts <**> versionOpt <**> helper) fullDesc) >>= runApp TIO.putStrLn
 
 runApp :: (Text -> IO ()) -> Options -> IO ()
 runApp outputFn opts@Options {..} = do

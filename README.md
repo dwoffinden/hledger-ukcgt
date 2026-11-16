@@ -65,6 +65,8 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
 - `--stamp-duty STAMP_DUTY_REGEX`
   - A regular expression to identify stamp duty (tax) accounts.
   - Default: `^expenses:taxes`
+- `-V, --version`
+  - Show version information.
 - `-o, --output FORMAT`
   - Output format. Options: `text`, `cgtcalculator.com`, `cgt-calc`, `cgtcalc`,
     `debug`.

@@ -579,7 +579,10 @@ fi
 # -> 2024-04-02 spin-off 2.5 GEV (20% = £120; GE = £480)
 # -> 2024/25 disposals: GEHC gain £50, GEV gain £230, GE gain £328 (total £608, costs £512)
 
-echo "=== Spin-offs (GE -> GEHC & GEV) ==="
+echo "=== Spin-offs (GE -> GEHC & GEV) & Version ==="
+ver_out=$("${HLEDGER_UKCGT[@]}" --version)
+assert_contains "CLI --version reports hledger-ukcgt 3" "hledger-ukcgt 3" "$ver_out"
+
 j_spin="$FIXTURES_DIR/spinoff-ge.journal"
 
 out=$("${HLEDGER_UKCGT[@]}" -f "$j_spin" -o text)
