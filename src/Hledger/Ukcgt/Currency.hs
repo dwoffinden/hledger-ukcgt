@@ -8,7 +8,6 @@ where
 
 import Data.Char (GeneralCategory (CurrencySymbol), generalCategory, isAsciiUpper)
 import qualified Data.Currency as DC
-import Data.Maybe (listToMaybe)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
@@ -59,22 +58,6 @@ isSterling curr =
 -- to a 3-letter ISO 4217 currency code for CSV export formats that require an ISO code.
 targetCurrencyIsoCode :: Text -> Text
 targetCurrencyIsoCode curr =
-  let stripped = T.strip curr
-      upper = T.toUpper stripped
-      fromHledgerSymbol =
-        listToMaybe
-          [ T.toUpper code
-          | (_, code, sym) <- HC.currencies,
-            not (T.null code),
-            sym == stripped
-          ]
-   in case stripped of
-        "" -> "GBP"
-        "£" -> "GBP"
-        "$" -> "USD"
-        "€" -> "EUR"
-        "¥" -> "JPY"
-        _
-          | T.length upper == 3 && T.all isAsciiUpper upper -> upper
-          | Just iso <- fromHledgerSymbol -> iso
-          | otherwise -> upper
+  case T.strip curr of
+    "" -> "GBP"
+    stripped -> maybe (T.toUpper stripped) T.toUpper (HC.currencySymbolToCode stripped)
