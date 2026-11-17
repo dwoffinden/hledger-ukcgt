@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name: hledger-ukcgt
-version: 3
+version: 4
 synopsis: Calculate UK Capital Gains Tax from hledger journals
 description:
   Calculate UK Capital Gains Tax across single or multiple investment assets
