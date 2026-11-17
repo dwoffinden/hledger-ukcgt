@@ -88,10 +88,11 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
   - `cgt-calc`: CSV output for `cgt-calc --raw-file <file>` RAW mode (including
     native `SPIN_OFF` rows). **Includes header.** Prices are documented in the
     target currency (e.g. GBP). Combine with `-x` / `--exec` (e.g.
-    `hledger-ukcgt -o cgt-calc -x -- --year 2024 --no-report`) to automatically
-    generate temporary `--raw-file`, `--spin-offs-file` (`dst,src`), and
-    `--prices-file` (`date,symbol,price` from your journal's `P` directives)
-    files and invoke `cgt-calc` directly. See
+    `hledger-ukcgt -o cgt-calc -x -- --year 2024 --no-report`) to pipe
+    `--raw-file -` directly into `cgt-calc` while automatically supplying
+    temporary `--spin-offs-file` (`dst,src`) and `--prices-file`
+    (`date,symbol,price` from your journal's `P` directives) files whenever
+    spin-offs are present. See
     https://github.com/cgt-calc/capital-gains-calculator.
   - `cgtcalc`: Space-separated output compatible with both
     [mattjgalloway/cgtcalc](https://github.com/mattjgalloway/cgtcalc) (supports
@@ -104,12 +105,12 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
   - Default: `text`
 - `-x, --exec [-- EXEC_ARGS...]`
   - Execute the external calculator selected via `-o` (`cgt-calc` or `cgtcalc`)
-    directly using temporary input files instead of printing to `stdout`,
-    forwarding any arguments after `--` (for example,
+    directly by streaming transaction rows over `stdin` instead of printing to
+    `stdout`, forwarding any arguments after `--` (for example,
     `hledger-ukcgt -o cgt-calc -x -- --year 2024 --no-report`).
-  - For `-o cgt-calc`, automatically supplies `--raw-file`, `--spin-offs-file`
-    (whenever spin-offs are present), and `--prices-file` (whenever spin-off
-    market prices exist in the journal), unless overridden in `EXEC_ARGS`.
+  - For `-o cgt-calc`, pipes `--raw-file -` and automatically writes temporary
+    `--spin-offs-file` and `--prices-file` CSVs only when spin-offs exist in the
+    journal, unless overridden in `EXEC_ARGS`.
 
 ### Debugging
 

@@ -83,6 +83,7 @@ executable hledger-ukcgt
   import: shared
   main-is: Main.hs
   hs-source-dirs: app
+  ghc-options: -threaded
   build-depends:
     base >=4.7 && <5,
     hledger-ukcgt-lib,
@@ -115,5 +116,6 @@ test-suite hledger-ukcgt-test
     time,
 
   ghc-options:
+    -threaded
     -main-is
     TestMain

@@ -613,15 +613,15 @@ testExecHelpers =
               ]
           )
           (formatKapjiSpinOffPricesCsv [spin1, spin2, unpricedSpin]),
-      testCase "buildKapjiExecArgs injects generated files unless overridden in extraArgs" $ do
+      testCase "buildKapjiExecArgs pipes --raw-file - and injects spin-off files unless overridden" $ do
         assertEqual
-          "Includes all generated files by default"
-          ["--raw-file", "raw.csv", "--spin-offs-file", "spin.csv", "--prices-file", "prices.csv", "--year", "2024"]
-          (buildKapjiExecArgs "raw.csv" (Just "spin.csv") (Just "prices.csv") ["--year", "2024"])
+          "Pipes --raw-file - and includes spin-off files by default"
+          ["--raw-file", "-", "--spin-offs-file", "spin.csv", "--prices-file", "prices.csv", "--year", "2024"]
+          (buildKapjiExecArgs (Just "spin.csv") (Just "prices.csv") ["--year", "2024"])
         assertEqual
           "Omits --prices-file and --spin-offs-file when explicitly passed by user"
-          ["--raw-file", "raw.csv", "--spin-offs-file", "custom.csv", "--prices-file=my.csv"]
-          (buildKapjiExecArgs "raw.csv" (Just "spin.csv") (Just "prices.csv") ["--spin-offs-file", "custom.csv", "--prices-file=my.csv"]),
+          ["--raw-file", "-", "--spin-offs-file", "custom.csv", "--prices-file=my.csv"]
+          (buildKapjiExecArgs (Just "spin.csv") (Just "prices.csv") ["--spin-offs-file", "custom.csv", "--prices-file=my.csv"]),
       testCase "CLI parser & validateExecOptions accept -o cgt-calc -x -- ... and reject invalid combinations" $ do
         case execParserPure defaultPrefs cliParserInfo ["-o", "cgt-calc", "-x", "--", "--year", "2024", "--no-report"] of
           Success opts -> do

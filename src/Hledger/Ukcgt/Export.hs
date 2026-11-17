@@ -13,17 +13,21 @@ module Hledger.Ukcgt.Export
   )
 where
 
+import Control.Concurrent (forkIO, newEmptyMVar, putMVar, rtsSupportsBoundThreads, takeMVar)
+import Control.Exception (catchJust, finally)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Decimal (roundTo)
 import Data.List (intercalate, isPrefixOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (isNothing)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
 import Data.Time (Day)
 import Data.Time.Format (defaultTimeLocale, formatTime)
+import GHC.IO.Exception (IOErrorType (ResourceVanished), ioe_type)
 import Hledger.Data.Types (CommoditySymbol, Quantity)
 import Hledger.Ukcgt.Calc (calculatePortfolioCgt)
 import Hledger.Ukcgt.Calc.Types
@@ -47,9 +51,9 @@ import Hledger.Ukcgt.Types
 import System.Directory (findExecutable)
 import System.Exit (ExitCode (..), die, exitWith)
 import System.FilePath ((</>))
-import System.IO (IOMode (WriteMode), hSetEncoding, utf8, withFile)
+import System.IO (Handle, IOMode (WriteMode), hClose, hFlush, hSetEncoding, utf8, withFile)
 import System.IO.Temp (withSystemTempDirectory)
-import System.Process (proc, waitForProcess, withCreateProcess)
+import System.Process (CreateProcess (..), StdStream (CreatePipe), proc, waitForProcess, withCreateProcess)
 import Text.Printf (printf)
 
 -- | Output format selected via @-o@ / @--output@.
@@ -451,15 +455,15 @@ hasFlag :: String -> [String] -> Bool
 hasFlag flagName =
   any (\arg -> arg == flagName || (flagName ++ "=") `isPrefixOf` arg)
 
--- | Build the command-line argument list for @cgt-calc@, omitting any auto-generated
--- file flag that the user explicitly supplied in @extraArgs@.
-buildKapjiExecArgs :: FilePath -> Maybe FilePath -> Maybe FilePath -> [String] -> [String]
-buildKapjiExecArgs rawPath mSpinPath mPricesPath extraArgs =
+-- | Build the command-line argument list for @cgt-calc@, piping @--raw-file -@ on @stdin@
+-- and omitting any auto-generated flag that the user explicitly supplied in @extraArgs@.
+buildKapjiExecArgs :: Maybe FilePath -> Maybe FilePath -> [String] -> [String]
+buildKapjiExecArgs mSpinPath mPricesPath extraArgs =
   rawArgs ++ spinArgs ++ pricesArgs ++ extraArgs
   where
     rawArgs
       | hasFlag "--raw-file" extraArgs = []
-      | otherwise = ["--raw-file", rawPath]
+      | otherwise = ["--raw-file", "-"]
     spinArgs = case mSpinPath of
       Just p | not (hasFlag "--spin-offs-file" extraArgs) -> ["--spin-offs-file", p]
       _ -> []
@@ -473,37 +477,86 @@ writeUtf8Lines path ls =
     hSetEncoding h utf8
     TIO.hPutStr h (T.unlines ls)
 
-runExternalCommand :: String -> [String] -> IO ()
-runExternalCommand cmd args = do
+ignoreBrokenPipe :: IO () -> IO ()
+ignoreBrokenPipe act =
+  catchJust
+    (\e -> if ioe_type e == ResourceVanished then Just () else Nothing)
+    act
+    (const (pure ()))
+
+writeAndCloseStdin :: Handle -> [Text] -> IO ()
+writeAndCloseStdin hin stdinLines =
+  ignoreBrokenPipe
+    ( do
+        hSetEncoding hin utf8
+        TIO.hPutStr hin (T.unlines stdinLines)
+        hFlush hin
+    )
+    `finally` ignoreBrokenPipe (hClose hin)
+
+runExternalCommand :: String -> [String] -> Maybe [Text] -> IO ()
+runExternalCommand cmd args mStdinLines = do
   mExe <- findExecutable cmd
   case mExe of
     Nothing -> die $ "'" ++ cmd ++ "' executable not found on PATH."
     Just exePath -> do
-      code <- withCreateProcess (proc exePath args) $ \_ _ _ ph -> waitForProcess ph
+      let cp = case mStdinLines of
+            Nothing -> proc exePath args
+            Just _ -> (proc exePath args) {std_in = CreatePipe}
+      code <- withCreateProcess cp $ \mHin _ _ ph ->
+        case (mStdinLines, mHin) of
+          (Just stdinLines, Just hin)
+            | rtsSupportsBoundThreads -> do
+                done <- newEmptyMVar
+                _ <- forkIO (writeAndCloseStdin hin stdinLines `finally` putMVar done ())
+                c <- waitForProcess ph
+                takeMVar done
+                pure c
+            | otherwise -> do
+                writeAndCloseStdin hin stdinLines
+                waitForProcess ph
+          _ -> waitForProcess ph
       case code of
         ExitSuccess -> pure ()
         ExitFailure _ -> exitWith code
 
--- | Write temporary input file(s) and execute the selected external calculator
--- (@cgt-calc@ or @cgtcalc@), forwarding @extraArgs@.
-execExternalCalculator :: OutputFormat -> [Text] -> [CgtRow] -> [String] -> IO ()
-execExternalCalculator fmt outputRows chronologicalRows extraArgs =
-  withSystemTempDirectory "hledger-ukcgt" $ \tmpDir ->
-    case fmt of
-      OutputKapjiCgtCalc -> do
-        let rawPath = tmpDir </> "raw.csv"
-        writeUtf8Lines rawPath outputRows
+withOptionalSpinOffFiles ::
+  Maybe [Text] ->
+  Maybe [Text] ->
+  (Maybe FilePath -> Maybe FilePath -> IO a) ->
+  IO a
+withOptionalSpinOffFiles mSpinLines mPricesLines action
+  | isNothing mSpinLines && isNothing mPricesLines = action Nothing Nothing
+  | otherwise =
+      withSystemTempDirectory "hledger-ukcgt" $ \tmpDir -> do
         mSpinPath <-
           traverse
             (\ls -> let p = tmpDir </> "spin_offs.csv" in writeUtf8Lines p ls >> pure p)
-            (formatKapjiSpinOffsCsv chronologicalRows)
+            mSpinLines
         mPricesPath <-
           traverse
             (\ls -> let p = tmpDir </> "prices.csv" in writeUtf8Lines p ls >> pure p)
-            (formatKapjiSpinOffPricesCsv chronologicalRows)
-        runExternalCommand "cgt-calc" (buildKapjiExecArgs rawPath mSpinPath mPricesPath extraArgs)
-      OutputGallowayCgtCalc -> do
-        let tradesPath = tmpDir </> "trades.cgt"
-        writeUtf8Lines tradesPath outputRows
-        runExternalCommand "cgtcalc" (tradesPath : extraArgs)
-      _ -> die "--exec (-x) is only supported with -o cgt-calc or -o cgtcalc."
+            mPricesLines
+        action mSpinPath mPricesPath
+
+-- | Stream formatted trade rows over @stdin@ (writing temporary auxiliary spin-off metadata
+-- files only when spin-offs are present) and execute the selected external calculator
+-- (@cgt-calc@ or @cgtcalc@), forwarding @extraArgs@.
+execExternalCalculator :: OutputFormat -> [Text] -> [CgtRow] -> [String] -> IO ()
+execExternalCalculator fmt outputRows chronologicalRows extraArgs =
+  case fmt of
+    OutputKapjiCgtCalc -> do
+      let mSpinLines
+            | hasFlag "--spin-offs-file" extraArgs = Nothing
+            | otherwise = formatKapjiSpinOffsCsv chronologicalRows
+          mPricesLines
+            | hasFlag "--prices-file" extraArgs = Nothing
+            | otherwise = formatKapjiSpinOffPricesCsv chronologicalRows
+          mStdin
+            | hasFlag "--raw-file" extraArgs = Nothing
+            | otherwise = Just outputRows
+      withOptionalSpinOffFiles mSpinLines mPricesLines $ \mSpinPath mPricesPath ->
+        runExternalCommand "cgt-calc" (buildKapjiExecArgs mSpinPath mPricesPath extraArgs) mStdin
+    OutputGallowayCgtCalc ->
+      runExternalCommand "cgtcalc" ("-" : extraArgs) (Just outputRows)
+    _ -> die "--exec (-x) is only supported with -o cgt-calc or -o cgtcalc."

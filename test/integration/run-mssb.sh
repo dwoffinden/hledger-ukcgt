@@ -116,7 +116,7 @@ fi
 # ── 4. cgtcalc verification across all 4 tax years ──────────────────
 
 echo "=== MSSB Step 4: hledger-ukcgt -> cgtcalc ==="
-cgtcalc_out="$("${HLEDGER_UKCGT[@]}" -f "$top_journal" -c GOOG -o cgtcalc | cgtcalc -)"
+cgtcalc_out="$("${HLEDGER_UKCGT[@]}" -f "$top_journal" -c GOOG -o cgtcalc -x)"
 assert_contains "MSSB cgtcalc: 20:1 split recorded" "18/07/2022 GOOG SPLIT by 20" "$cgtcalc_out"
 assert_contains "MSSB cgtcalc 2021/22: pre-split S104 gain £89" "SOLD 1 of GOOG on 29/03/2022 for GAIN of £89" "$cgtcalc_out"
 assert_contains "MSSB cgtcalc 2022/23: post-split S104 loss £20" "SOLD 30 of GOOG on 14/10/2022 for LOSS of £20" "$cgtcalc_out"

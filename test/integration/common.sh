@@ -97,8 +97,12 @@ run_cgt_calc() {
   local journal="$1"
   local commodity="$2"
   local year="$3"
-  "${HLEDGER_UKCGT[@]}" -f "$journal" -c "$commodity" -o cgt-calc \
-    | cgt-calc --raw-file - --exchange-rates-file "$DUMMY_FX" --no-report --year "$year" 2>&1
+  local cmd_args=(-f "$journal")
+  if [[ -n "$commodity" ]]; then
+    cmd_args+=(-c "$commodity")
+  fi
+  "${HLEDGER_UKCGT[@]}" "${cmd_args[@]}" -o cgt-calc -x \
+    -- --exchange-rates-file "$DUMMY_FX" --no-report --year "$year" 2>&1
 }
 
 finish_tests() {

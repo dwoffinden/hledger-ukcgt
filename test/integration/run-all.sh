@@ -64,7 +64,17 @@ assert_contains "CG51590 Ex1 text 2021/22: costs £6790 & gain £60" "Allowable 
 assert_contains "CG51590 Ex1 text 2022/23: costs £3256 & gain £4444" "Allowable cost: £3,256.00 | Gain: £4,444.00" "$out"
 assert_contains "CG51590 Ex1 text: final S104 pool 300 ACME (£444)" "Final Section 104 pool: 300 ACME (cost £444.00)" "$out"
 
-out=$("${HLEDGER_UKCGT[@]}" -f "$j1" -c ACME -o cgtcalc | cgtcalc -)
+# Also verify non--exec stdout piping explicitly alongside -x
+out_pipe=$("${HLEDGER_UKCGT[@]}" -f "$j1" -c ACME -o cgtcalc | cgtcalc -)
+assert_contains "CG51590 Ex1 cgtcalc (stdout pipe): B&B gain £60" "GAIN of £60" "$out_pipe"
+if out_pipe=$("${HLEDGER_UKCGT[@]}" -f "$j1" -c ACME -o cgt-calc | cgt-calc --raw-file - --exchange-rates-file "$DUMMY_FX" --no-report --year 2021 2>&1); then
+  assert_contains "CG51590 Ex1 cgt-calc (stdout pipe) 2021/22: gain £60" "Total gain: £60.00" "$out_pipe"
+else
+  echo "$out_pipe" >&2
+  fail "CG51590 Ex1 cgt-calc (stdout pipe) 2021/22: command failed"
+fi
+
+out=$("${HLEDGER_UKCGT[@]}" -f "$j1" -c ACME -o cgtcalc -x)
 assert_contains "CG51590 Ex1 cgtcalc: B&B gain £60" "GAIN of £60" "$out"
 assert_contains "CG51590 Ex1 cgtcalc: S104 gain £4444" "GAIN of £4444" "$out"
 
@@ -95,7 +105,7 @@ out=$("${HLEDGER_UKCGT[@]}" -f "$j2" -c BROWNE -o text)
 assert_contains "CG51590 Ex2 text: costs £1925" "Allowable costs: £1,925.00" "$out"
 assert_contains "CG51590 Ex2 text: gain £1075" "Net gain/loss: £1,075.00" "$out"
 
-out=$("${HLEDGER_UKCGT[@]}" -f "$j2" -c BROWNE -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j2" -c BROWNE -o cgtcalc -x)
 assert_contains "CG51590 Ex2 cgtcalc: S104 gain £1075" "GAIN of £1075" "$out"
 
 if out=$(run_cgt_calc "$j2" BROWNE 2022); then
@@ -119,7 +129,7 @@ assert_contains "CG51590 Ex3 text: costs £64081.40" "Allowable costs: £64,081.
 assert_contains "CG51590 Ex3 text: gain £50593.60" "Net gain/loss: £50,593.60" "$out"
 assert_contains "CG51590 Ex3 text: taxable gain £38293.60" "Taxable gain*: £38,293.60" "$out"
 
-out=$("${HLEDGER_UKCGT[@]}" -f "$j3" -c MOUNTAIN -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j3" -c MOUNTAIN -o cgtcalc -x)
 assert_contains "CG51590 Ex3 cgtcalc: S104 gain £50593" "GAIN of £50593" "$out"
 
 if out=$(run_cgt_calc "$j3" MOUNTAIN 2022); then
@@ -143,7 +153,7 @@ assert_contains "CG51590 Ex4 text: costs £14933.33" "Allowable costs: £14,933.
 assert_contains "CG51590 Ex4 text: gain £24066.67" "Net gain/loss: £24,066.67" "$out"
 assert_contains "CG51590 Ex4 text: taxable gain £11766.67" "Taxable gain*: £11,766.67" "$out"
 
-out=$("${HLEDGER_UKCGT[@]}" -f "$j4" -c PENINSULA -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j4" -c PENINSULA -o cgtcalc -x)
 assert_contains "CG51590 Ex4 cgtcalc: S104 gain £24066" "GAIN of £24066" "$out"
 
 if out=$(run_cgt_calc "$j4" PENINSULA 2021); then
@@ -171,7 +181,7 @@ assert_contains "HS284 Ex2 text: S104 piece" "Section 104 pool: 3500 MESO (cost 
 assert_contains "HS284 Ex2 text: costs £4350" "Allowable costs: £4,350.00" "$out"
 assert_contains "HS284 Ex2 text: net gain £1650" "Net gain/loss: £1,650.00" "$out"
 
-out=$("${HLEDGER_UKCGT[@]}" -f "$j_hs284_ex2" -c MESO -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_hs284_ex2" -c MESO -o cgtcalc -x)
 assert_contains "HS284 Ex2 cgtcalc: net gain £1650" "GAIN of £1650" "$out"
 
 if out=$(run_cgt_calc "$j_hs284_ex2" MESO 2021); then
@@ -198,7 +208,7 @@ assert_contains "HS284 Ex3 text: Disposal 1 cost £3030.67 & gain £329.33" "All
 assert_contains "HS284 Ex3 text: Disposal 2 fee £105" "Sold 400 LOBSTER for £2,080.00 (disposal costs: £105.00)" "$out"
 assert_contains "HS284 Ex3 text: Disposal 2 cost £1779.67 & gain £300.33" "Allowable cost: £1,779.67 | Gain: £300.33" "$out"
 
-out=$("${HLEDGER_UKCGT[@]}" -f "$j5" -c LOBSTER -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j5" -c LOBSTER -o cgtcalc -x)
 assert_contains "HS284 Ex3 cgtcalc: Disposal 1 gain £329" "GAIN of £329" "$out"
 assert_contains "HS284 Ex3 cgtcalc: Disposal 2 gain £300" "GAIN of £300" "$out"
 
@@ -230,7 +240,7 @@ assert_contains "CRYPTO22251 text: costs £42000" "Allowable costs: £42,000.00"
 assert_contains "CRYPTO22251 text: gain £258000" "Net gain/loss: £258,000.00" "$out"
 assert_contains "CRYPTO22251 text: taxable gain £245700" "Taxable gain*: £245,700.00" "$out"
 
-out=$("${HLEDGER_UKCGT[@]}" -f "$j_c1" -c TOKENA -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c1" -c TOKENA -o cgtcalc -x)
 assert_contains "CRYPTO22251 cgtcalc: S104 gain £258000" "GAIN of £258000" "$out"
 
 if out=$(run_cgt_calc "$j_c1" TOKENA 2021); then
@@ -253,7 +263,7 @@ assert_contains "CRYPTO22252 text: same-day piece" "Same-day (s.105): 1500 TOKEN
 assert_contains "CRYPTO22252 text: costs £937.50" "Allowable costs: £937.50" "$out"
 assert_contains "CRYPTO22252 text: gain £462.50" "Net gain/loss: £462.50" "$out"
 
-out=$("${HLEDGER_UKCGT[@]}" -f "$j_c2" -c TOKENB -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c2" -c TOKENB -o cgtcalc -x)
 assert_contains "CRYPTO22252 cgtcalc: same-day gain £462" "GAIN of £462" "$out"
 
 if out=$(run_cgt_calc "$j_c2" TOKENB 2021); then
@@ -279,7 +289,7 @@ assert_contains "CRYPTO22253 text 2020/21: cost £235 & gain £165" "Allowable c
 assert_contains "CRYPTO22253 text 2021/22: cost £130 & gain £20" "Allowable cost: £130.00 | Gain: £20.00" "$out"
 assert_contains "CRYPTO22253 text: final pool 2200 TOKENC (£1060)" "Final Section 104 pool: 2200 TOKENC (cost £1,060.00)" "$out"
 
-out=$("${HLEDGER_UKCGT[@]}" -f "$j_c3" -c TOKENC -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c3" -c TOKENC -o cgtcalc -x)
 assert_contains "CRYPTO22253 cgtcalc: Disposal 1 B&B gain £165" "GAIN of £165" "$out"
 assert_contains "CRYPTO22253 cgtcalc: Disposal 2 B&B gain £20" "GAIN of £20" "$out"
 
@@ -313,7 +323,7 @@ assert_contains "CRYPTO22254 text: S104 piece" "Section 104 pool: 500 TOKEND (co
 assert_contains "CRYPTO22254 text: costs £562.50" "Allowable costs: £562.50" "$out"
 assert_contains "CRYPTO22254 text: gain £79.50" "Net gain/loss: £79.50" "$out"
 
-out=$("${HLEDGER_UKCGT[@]}" -f "$j_c4" -c TOKEND -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c4" -c TOKEND -o cgtcalc -x)
 assert_contains "CRYPTO22254 cgtcalc: net gain £79" "GAIN of £79" "$out"
 
 if out=$(run_cgt_calc "$j_c4" TOKEND 2020); then
@@ -338,7 +348,7 @@ assert_contains "CRYPTO22255 text: costs £67500" "Allowable costs: £67,500.00"
 assert_contains "CRYPTO22255 text: exact gain £92500" "Net gain/loss: £92,500.00" "$out"
 assert_contains "CRYPTO22255 text: taxable gain £80200" "Taxable gain*: £80,200.00" "$out"
 
-out=$("${HLEDGER_UKCGT[@]}" -f "$j_c5" -c TOKENE -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c5" -c TOKENE -o cgtcalc -x)
 assert_contains "CRYPTO22255 cgtcalc: total gain £92499" "GAIN of £92499" "$out"
 assert_contains "CRYPTO22255 cgtcalc: allowable costs £67500" "allowable costs = 67500" "$out"
 
@@ -366,7 +376,7 @@ assert_contains "CRYPTO22256 text: total losses £163636.36" "Total losses: £16
 assert_contains "CRYPTO22256 text: net loss -£138636.36" "Net gain/loss: -£138,636.36" "$out"
 assert_contains "CRYPTO22256 text: costs £538636.36" "Allowable costs: £538,636.36" "$out"
 
-out=$("${HLEDGER_UKCGT[@]}" -f "$j_c6" -c TOKENF -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c6" -c TOKENF -o cgtcalc -x)
 assert_contains "CRYPTO22256 cgtcalc: 31 Jul gain £15000" "GAIN of £15000" "$out"
 assert_contains "CRYPTO22256 cgtcalc: 5 Aug gain £10000" "GAIN of £10000" "$out"
 assert_contains "CRYPTO22256 cgtcalc: 7 Aug loss £163637" "LOSS of £163637" "$out"
@@ -394,7 +404,7 @@ assert_contains "CRYPTO22257 TOKENG text: losses £120" "Total losses: £120.00"
 assert_contains "CRYPTO22257 TOKENG text: net gain £160" "Net gain/loss: £160.00" "$out"
 assert_contains "CRYPTO22257 TOKENG text: costs £5770" "Allowable costs: £5,770.00" "$out"
 
-out=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -c TOKENG -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -c TOKENG -o cgtcalc -x)
 assert_contains "CRYPTO22257 TOKENG cgtcalc: 31 Aug gain £280" "GAIN of £280" "$out"
 assert_contains "CRYPTO22257 TOKENG cgtcalc: 16 Sep loss £120" "LOSS of £120" "$out"
 
@@ -413,7 +423,7 @@ assert_contains "CRYPTO22257 TOKENH text: losses £1416.67" "Total losses: £1,4
 assert_contains "CRYPTO22257 TOKENH text: net loss -£1132" "Net gain/loss: -£1,132.00" "$out"
 assert_contains "CRYPTO22257 TOKENH text: costs £6040" "Allowable costs: £6,040.00" "$out"
 
-out=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -c TOKENH -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -c TOKENH -o cgtcalc -x)
 assert_contains "CRYPTO22257 TOKENH cgtcalc: 31 Aug gain £266" "GAIN of £266" "$out"
 assert_contains "CRYPTO22257 TOKENH cgtcalc: 4 Sep gain £18" "GAIN of £18" "$out"
 assert_contains "CRYPTO22257 TOKENH cgtcalc: 27 Oct loss £1417" "LOSS of £1417" "$out"
@@ -446,14 +456,14 @@ else
   fail "CRYPTO22257 multi text: repeatable -c TOKENG -c TOKENH differed from auto-discovery"
 fi
 
-out=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -o cgtcalc -x)
 assert_contains "CRYPTO22257 multi cgtcalc: TOKENG 31 Aug gain £280" "GAIN of £280" "$out"
 assert_contains "CRYPTO22257 multi cgtcalc: TOKENG 16 Sep loss £120" "LOSS of £120" "$out"
 assert_contains "CRYPTO22257 multi cgtcalc: TOKENH 31 Aug gain £266" "GAIN of £266" "$out"
 assert_contains "CRYPTO22257 multi cgtcalc: TOKENH 4 Sep gain £18" "GAIN of £18" "$out"
 assert_contains "CRYPTO22257 multi cgtcalc: TOKENH 27 Oct loss £1417" "LOSS of £1417" "$out"
 
-if out=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -o cgt-calc | cgt-calc --raw-file - --exchange-rates-file "$DUMMY_FX" --no-report --year 2021 2>&1); then
+if out=$(run_cgt_calc "$j_c7" "" 2021); then
   assert_contains "CRYPTO22257 multi cgt-calc 2021/22: combined gain £564.67" "Gain: £564.67" "$out"
   assert_contains "CRYPTO22257 multi cgt-calc 2021/22: combined loss £1536.67" "Loss: £1,536.67" "$out"
   assert_contains "CRYPTO22257 multi cgt-calc 2021/22: combined costs £11810" "Allowable costs: £11,810.00" "$out"
@@ -474,7 +484,7 @@ out=$("${HLEDGER_UKCGT[@]}" -f "$j_c8" -c TOKEN -o text)
 assert_contains "CRYPTO22280 text: costs £2007" "Allowable costs: £2,007.00" "$out"
 assert_contains "CRYPTO22280 text: gain £2998" "Net gain/loss: £2,998.00" "$out"
 
-out=$("${HLEDGER_UKCGT[@]}" -f "$j_c8" -c TOKEN -o cgtcalc | cgtcalc -)
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_c8" -c TOKEN -o cgtcalc -x)
 assert_contains "CRYPTO22280 cgtcalc: gain £2998" "GAIN of £2998" "$out"
 
 if out=$(run_cgt_calc "$j_c8" TOKEN 2021); then
@@ -512,7 +522,7 @@ assert_contains "Spin-off cgtcalc (-x): GEHC gain £50" "GAIN of £50" "$out"
 assert_contains "Spin-off cgtcalc (-x): GEV gain £230" "GAIN of £230" "$out"
 assert_contains "Spin-off cgtcalc (-x): GE gain £328" "GAIN of £328" "$out"
 
-if out=$("${HLEDGER_UKCGT[@]}" -f "$j_spin" -o cgt-calc -x -- --exchange-rates-file "$DUMMY_FX" --no-report --year 2024 2>&1); then
+if out=$(run_cgt_calc "$j_spin" "" 2024); then
   assert_contains "Spin-off cgt-calc (-x) 2024/25: total gain £608" "Total gain: £608.00" "$out"
   assert_contains "Spin-off cgt-calc (-x) 2024/25: allowable costs £512" "Allowable costs: £512.00" "$out"
 else
