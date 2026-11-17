@@ -87,19 +87,29 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
     acquisitions with apportioned parent cost basis where possible.
   - `cgt-calc`: CSV output for `cgt-calc --raw-file <file>` RAW mode (including
     native `SPIN_OFF` rows). **Includes header.** Prices are documented in the
-    target currency (e.g. GBP). Note: because `cgt-calc`'s RAW CSV schema has no
-    parent-symbol column on `SPIN_OFF`, pass `--spin-offs-file <csv>` (`dst,src`
-    pairs, e.g. `GEHC,GE`) when piping non-interactively via `--raw-file -` on a
-    journal with spin-offs. See
+    target currency (e.g. GBP). Combine with `-x` / `--exec` (e.g.
+    `hledger-ukcgt -o cgt-calc -x -- --year 2024 --no-report`) to automatically
+    generate temporary `--raw-file`, `--spin-offs-file` (`dst,src`), and
+    `--prices-file` (`date,symbol,price` from your journal's `P` directives)
+    files and invoke `cgt-calc` directly. See
     https://github.com/cgt-calc/capital-gains-calculator.
   - `cgtcalc`: Space-separated output compatible with both
-    [mattjgalloway/cgtcalc](https://github.com/mattjgalloway/cgtcalc) and
+    [mattjgalloway/cgtcalc](https://github.com/mattjgalloway/cgtcalc) (supports
+    `-x` / `--exec`, e.g. `hledger-ukcgt -o cgtcalc -x`) and
     [LateGenXer/finance](https://github.com/LateGenXer/finance) (`cgtcalc.py`
     and [lategenxer.streamlit.app/CGT_Calculator](https://lategenxer.streamlit.app/CGT_Calculator)),
     with spin-offs approximated via apportioned `BUY` costs where possible.
   - `debug`: Dumps the internal representation of the transaction rows,
     including running balance.
   - Default: `text`
+- `-x, --exec [-- EXEC_ARGS...]`
+  - Execute the external calculator selected via `-o` (`cgt-calc` or `cgtcalc`)
+    directly using temporary input files instead of printing to `stdout`,
+    forwarding any arguments after `--` (for example,
+    `hledger-ukcgt -o cgt-calc -x -- --year 2024 --no-report`).
+  - For `-o cgt-calc`, automatically supplies `--raw-file`, `--spin-offs-file`
+    (whenever spin-offs are present), and `--prices-file` (whenever spin-off
+    market prices exist in the journal), unless overridden in `EXEC_ARGS`.
 
 ### Debugging
 

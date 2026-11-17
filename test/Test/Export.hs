@@ -1,5 +1,6 @@
 module Test.Export (testExport) where
 
+import Control.Monad (void)
 import Data.IORef (readIORef)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
@@ -8,8 +9,15 @@ import Data.Time (fromGregorian)
 import Hledger.Data.Journal (addTransaction, nulljournal)
 import Hledger.Data.Types (Quantity)
 import Hledger.Data.Valuation (journalPriceOracle)
-import Hledger.Ukcgt (CgtRow (..), TradeRow (..))
+import Hledger.Ukcgt (CgtRow (..), SpinOffRow (..), TradeRow (..))
 import qualified Hledger.Ukcgt as Lib
+import Hledger.Ukcgt.Cli (cliParserInfo, validateExecOptions)
+import Hledger.Ukcgt.Export
+  ( buildKapjiExecArgs,
+    formatKapjiSpinOffPricesCsv,
+    formatKapjiSpinOffsCsv,
+  )
+import Options.Applicative (ParserResult (..), defaultPrefs, execParserPure)
 import Test.Helpers (defaultOptions, mkRestructuringRow, mkTradeRow, p, t, withMockedOutput)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
@@ -542,6 +550,93 @@ testHmrcFixtureOutput =
         ]
     ]
 
+testExecHelpers :: TestTree
+testExecHelpers =
+  testGroup
+    "External calculator --exec (-x) helpers & CLI parsing"
+    [ testCase "formatKapjiSpinOffsCsv and formatKapjiSpinOffPricesCsv emit CSVs iff spin-off data exists" $ do
+        let buyOnly = [mkTradeRow (fromGregorian 2023 1 1) Lib.Buy "GE" 10 800 0]
+            spin1 =
+              SpinOff
+                SpinOffRow
+                  { date = fromGregorian 2023 1 4,
+                    commodity = "GEHC",
+                    parentCommodity = "GE",
+                    qty = 5,
+                    balance = 5,
+                    childPrice = 40,
+                    parentPrice = 60,
+                    expenses = 0,
+                    notes = "GEHC spin-off"
+                  }
+            spin2 =
+              SpinOff
+                SpinOffRow
+                  { date = fromGregorian 2024 4 2,
+                    commodity = "GEV",
+                    parentCommodity = "GE",
+                    qty = 2.5,
+                    balance = 2.5,
+                    childPrice = 120,
+                    parentPrice = 120,
+                    expenses = 0,
+                    notes = "GEV spin-off"
+                  }
+            unpricedSpin =
+              SpinOff
+                SpinOffRow
+                  { date = fromGregorian 2025 1 10,
+                    commodity = "SUB",
+                    parentCommodity = "GE",
+                    qty = 1,
+                    balance = 1,
+                    childPrice = 0,
+                    parentPrice = 100,
+                    expenses = 0,
+                    notes = "Missing child price"
+                  }
+        assertEqual "No spin-offs -> Nothing" Nothing (formatKapjiSpinOffsCsv buyOnly)
+        assertEqual "No spin-offs -> Nothing prices" Nothing (formatKapjiSpinOffPricesCsv buyOnly)
+        assertEqual "Unpriced spin-off -> Nothing prices" Nothing (formatKapjiSpinOffPricesCsv [unpricedSpin])
+        assertEqual
+          "Deduplicated dst,src spin-offs CSV"
+          (Just ["dst,src", "GEHC,GE", "GEV,GE"])
+          (formatKapjiSpinOffsCsv [spin1, spin1, spin2])
+        assertEqual
+          "Quoted %b %d, %Y spin-off prices CSV"
+          ( Just
+              [ "date,symbol,price",
+                "\"Jan 04, 2023\",GE,60",
+                "\"Jan 04, 2023\",GEHC,40",
+                "\"Apr 02, 2024\",GE,120",
+                "\"Apr 02, 2024\",GEV,120"
+              ]
+          )
+          (formatKapjiSpinOffPricesCsv [spin1, spin2, unpricedSpin]),
+      testCase "buildKapjiExecArgs injects generated files unless overridden in extraArgs" $ do
+        assertEqual
+          "Includes all generated files by default"
+          ["--raw-file", "raw.csv", "--spin-offs-file", "spin.csv", "--prices-file", "prices.csv", "--year", "2024"]
+          (buildKapjiExecArgs "raw.csv" (Just "spin.csv") (Just "prices.csv") ["--year", "2024"])
+        assertEqual
+          "Omits --prices-file and --spin-offs-file when explicitly passed by user"
+          ["--raw-file", "raw.csv", "--spin-offs-file", "custom.csv", "--prices-file=my.csv"]
+          (buildKapjiExecArgs "raw.csv" (Just "spin.csv") (Just "prices.csv") ["--spin-offs-file", "custom.csv", "--prices-file=my.csv"]),
+      testCase "CLI parser & validateExecOptions accept -o cgt-calc -x -- ... and reject invalid combinations" $ do
+        case execParserPure defaultPrefs cliParserInfo ["-o", "cgt-calc", "-x", "--", "--year", "2024", "--no-report"] of
+          Success opts -> do
+            assertEqual "execExternal enabled" True opts.execExternal
+            assertEqual "execArgs captured verbatim" ["--year", "2024", "--no-report"] opts.execArgs
+            assertEqual "validateExecOptions succeeds" (Right ()) (validateExecOptions opts)
+          other -> assertFailure $ "Expected CLI parse success, got: " ++ show (void other)
+        assertBool
+          "Rejects -x with -o text"
+          (either (const True) (const False) (validateExecOptions defaultOptions {Lib.execExternal = True}))
+        assertBool
+          "Rejects extra positional args without -x"
+          (either (const True) (const False) (validateExecOptions defaultOptions {Lib.execArgs = ["--year", "2024"]}))
+    ]
+
 testExport :: TestTree
 testExport =
   testGroup
@@ -559,5 +654,6 @@ testExport =
       testDebugOutput,
       testQuantityFormatting,
       testQuantityModifiers,
+      testExecHelpers,
       testHmrcFixtureOutput
     ]

@@ -4,6 +4,7 @@ module Hledger.Ukcgt.Cli
     defaultOptions,
     optionsParser,
     cliParserInfo,
+    validateExecOptions,
     resolveJournalPath,
     defaultAccountQueryText,
     defaultAccountQuery,
@@ -48,7 +49,9 @@ import Options.Applicative
     optional,
     short,
     showDefaultWith,
+    strArgument,
     strOption,
+    switch,
     value,
     (<**>),
     (<|>),
@@ -105,7 +108,9 @@ data Options = Options
     accountQuery :: Query,
     feesAcctRegex :: Regexp,
     stampDutyAcctRegex :: Regexp,
-    outputFormat :: OutputFormat
+    outputFormat :: OutputFormat,
+    execExternal :: Bool,
+    execArgs :: [String]
   }
 
 -- | Default 'Options' equivalent to invoking @hledger-ukcgt@ with no flags.
@@ -118,8 +123,23 @@ defaultOptions =
       accountQuery = defaultAccountQuery,
       feesAcctRegex = defaultFeesRegex,
       stampDutyAcctRegex = defaultStampDutyRegex,
-      outputFormat = OutputText
+      outputFormat = OutputText,
+      execExternal = False,
+      execArgs = []
     }
+
+-- | Validate @--exec@ / extra positional arguments against the selected 'OutputFormat'.
+validateExecOptions :: Options -> Either String ()
+validateExecOptions opts
+  | not opts.execExternal && not (null opts.execArgs) =
+      Left $
+        "Unexpected positional arguments: "
+          ++ unwords opts.execArgs
+          ++ " (pass -x/--exec -- ... to forward extra flags to -o cgt-calc or -o cgtcalc)."
+  | opts.execExternal
+      && opts.outputFormat `notElem` [OutputKapjiCgtCalc, OutputGallowayCgtCalc] =
+      Left "--exec (-x) is only supported with -o cgt-calc or -o cgtcalc."
+  | otherwise = Right ()
 
 regexpReader :: ReadM Regexp
 regexpReader = eitherReader $ toRegexCI . T.pack
@@ -207,6 +227,17 @@ optionsParser =
             <> help "Output format: text, cgtcalculator.com, cgt-calc, cgtcalc, debug (default: text)"
             <> value OutputText
             <> metavar "FORMAT"
+        )
+      <*> switch
+        ( long "exec"
+            <> short 'x'
+            <> help "Execute the external calculator selected via -o (cgt-calc or cgtcalc) directly with generated input files"
+        )
+      <*> many
+        ( strArgument
+            ( metavar "EXEC_ARGS..."
+                <> help "Extra arguments forwarded to the external calculator when --exec is set (pass after --)"
+            )
         )
   )
     <* hledgerDebugParser

@@ -6,15 +6,22 @@ module Hledger.Ukcgt.Export
     approximateSpinOffs,
     rowToLine,
     rowToLineWithCurrency,
+    formatKapjiSpinOffsCsv,
+    formatKapjiSpinOffPricesCsv,
+    buildKapjiExecArgs,
+    execExternalCalculator,
   )
 where
 
+import Data.Containers.ListUtils (nubOrd)
 import Data.Decimal (roundTo)
-import Data.List (intercalate)
+import Data.List (intercalate, isPrefixOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
+import qualified Data.Text.IO as TIO
 import Data.Time (Day)
 import Data.Time.Format (defaultTimeLocale, formatTime)
 import Hledger.Data.Types (CommoditySymbol, Quantity)
@@ -37,6 +44,12 @@ import Hledger.Ukcgt.Types
     isSpinOffRow,
     restructuringFactor,
   )
+import System.Directory (findExecutable)
+import System.Exit (ExitCode (..), die, exitWith)
+import System.FilePath ((</>))
+import System.IO (IOMode (WriteMode), hSetEncoding, utf8, withFile)
+import System.IO.Temp (withSystemTempDirectory)
+import System.Process (proc, waitForProcess, withCreateProcess)
 import Text.Printf (printf)
 
 -- | Output format selected via @-o@ / @--output@.
@@ -379,3 +392,118 @@ rowToLineWithCurrency _ OutputDebug row = [T.pack (show row)]
 -- | Format a 'CgtRow' into line(s) for an external calculator (defaulting CSV currency codes to @GBP@).
 rowToLine :: OutputFormat -> CgtRow -> [Text]
 rowToLine = rowToLineWithCurrency "£"
+
+csvField :: String -> String
+csvField s
+  | any (`elem` [',', '"', '\n', '\r']) s =
+      "\"" ++ concatMap (\c -> if c == '"' then "\"\"" else [c]) s ++ "\""
+  | otherwise = s
+
+-- | Build @cgt-calc@'s @--spin-offs-file@ CSV (@dst,src@) when any 'SpinOff' rows are present.
+formatKapjiSpinOffsCsv :: [CgtRow] -> Maybe [Text]
+formatKapjiSpinOffsCsv rows =
+  case nubOrd [(sr.commodity, sr.parentCommodity) | SpinOff sr <- rows] of
+    [] -> Nothing
+    pairs ->
+      Just $
+        "dst,src"
+          : [ T.pack $ intercalate "," [csvField (T.unpack dst), csvField (T.unpack src)]
+            | (dst, src) <- pairs
+            ]
+
+-- | Build @cgt-calc@'s @--prices-file@ CSV (@date,symbol,price@) from extracted journal market
+-- prices for every spin-off date where both child and parent prices are present (@> 0@).
+formatKapjiSpinOffPricesCsv :: [CgtRow] -> Maybe [Text]
+formatKapjiSpinOffPricesCsv rows
+  | Map.null priceMap = Nothing
+  | otherwise =
+      Just $
+        "date,symbol,price"
+          : [ T.pack $
+                intercalate
+                  ","
+                  [ csvField (formatTime defaultTimeLocale "%b %d, %Y" d),
+                    csvField (T.unpack sym),
+                    printf "%f" p
+                  ]
+            | ((d, sym), p) <- Map.toAscList priceMap
+            ]
+  where
+    unpricedSpinDates =
+      Set.fromList
+        [ sr.date
+        | SpinOff sr <- rows,
+          sr.childPrice <= 0 || sr.parentPrice <= 0
+        ]
+    priceMap =
+      Map.fromListWith
+        (\_ firstPrice -> firstPrice)
+        ( concat
+            [ [ ((sr.date, sr.commodity), sr.childPrice),
+                ((sr.date, sr.parentCommodity), sr.parentPrice)
+              ]
+            | SpinOff sr <- rows,
+              not (Set.member sr.date unpricedSpinDates)
+            ]
+        )
+
+hasFlag :: String -> [String] -> Bool
+hasFlag flagName =
+  any (\arg -> arg == flagName || (flagName ++ "=") `isPrefixOf` arg)
+
+-- | Build the command-line argument list for @cgt-calc@, omitting any auto-generated
+-- file flag that the user explicitly supplied in @extraArgs@.
+buildKapjiExecArgs :: FilePath -> Maybe FilePath -> Maybe FilePath -> [String] -> [String]
+buildKapjiExecArgs rawPath mSpinPath mPricesPath extraArgs =
+  rawArgs ++ spinArgs ++ pricesArgs ++ extraArgs
+  where
+    rawArgs
+      | hasFlag "--raw-file" extraArgs = []
+      | otherwise = ["--raw-file", rawPath]
+    spinArgs = case mSpinPath of
+      Just p | not (hasFlag "--spin-offs-file" extraArgs) -> ["--spin-offs-file", p]
+      _ -> []
+    pricesArgs = case mPricesPath of
+      Just p | not (hasFlag "--prices-file" extraArgs) -> ["--prices-file", p]
+      _ -> []
+
+writeUtf8Lines :: FilePath -> [Text] -> IO ()
+writeUtf8Lines path ls =
+  withFile path WriteMode $ \h -> do
+    hSetEncoding h utf8
+    TIO.hPutStr h (T.unlines ls)
+
+runExternalCommand :: String -> [String] -> IO ()
+runExternalCommand cmd args = do
+  mExe <- findExecutable cmd
+  case mExe of
+    Nothing -> die $ "'" ++ cmd ++ "' executable not found on PATH."
+    Just exePath -> do
+      code <- withCreateProcess (proc exePath args) $ \_ _ _ ph -> waitForProcess ph
+      case code of
+        ExitSuccess -> pure ()
+        ExitFailure _ -> exitWith code
+
+-- | Write temporary input file(s) and execute the selected external calculator
+-- (@cgt-calc@ or @cgtcalc@), forwarding @extraArgs@.
+execExternalCalculator :: OutputFormat -> [Text] -> [CgtRow] -> [String] -> IO ()
+execExternalCalculator fmt outputRows chronologicalRows extraArgs =
+  withSystemTempDirectory "hledger-ukcgt" $ \tmpDir ->
+    case fmt of
+      OutputKapjiCgtCalc -> do
+        let rawPath = tmpDir </> "raw.csv"
+        writeUtf8Lines rawPath outputRows
+        mSpinPath <-
+          traverse
+            (\ls -> let p = tmpDir </> "spin_offs.csv" in writeUtf8Lines p ls >> pure p)
+            (formatKapjiSpinOffsCsv chronologicalRows)
+        mPricesPath <-
+          traverse
+            (\ls -> let p = tmpDir </> "prices.csv" in writeUtf8Lines p ls >> pure p)
+            (formatKapjiSpinOffPricesCsv chronologicalRows)
+        runExternalCommand "cgt-calc" (buildKapjiExecArgs rawPath mSpinPath mPricesPath extraArgs)
+      OutputGallowayCgtCalc -> do
+        let tradesPath = tmpDir </> "trades.cgt"
+        writeUtf8Lines tradesPath outputRows
+        runExternalCommand "cgtcalc" (tradesPath : extraArgs)
+      _ -> die "--exec (-x) is only supported with -o cgt-calc or -o cgtcalc."

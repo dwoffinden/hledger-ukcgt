@@ -507,32 +507,17 @@ assert_contains "Spin-off text: GEHC spin-off action" "2023-01-04: Spin-off 5 GE
 assert_contains "Spin-off text: GEV spin-off action" "2024-04-02: Spin-off 2.5 GEV from 10 GE (cost £600.00 -> £480.00 GE + £120.00 GEV, 80.00% / 20.00%)" "$out"
 assert_contains "Spin-off text: final pool 6 GE (£288)" "6 GE (cost £288.00)" "$out"
 
-out=$("${HLEDGER_UKCGT[@]}" -f "$j_spin" -o cgtcalc | cgtcalc -)
-assert_contains "Spin-off cgtcalc: GEHC gain £50" "GAIN of £50" "$out"
-assert_contains "Spin-off cgtcalc: GEV gain £230" "GAIN of £230" "$out"
-assert_contains "Spin-off cgtcalc: GE gain £328" "GAIN of £328" "$out"
+out=$("${HLEDGER_UKCGT[@]}" -f "$j_spin" -o cgtcalc -x)
+assert_contains "Spin-off cgtcalc (-x): GEHC gain £50" "GAIN of £50" "$out"
+assert_contains "Spin-off cgtcalc (-x): GEV gain £230" "GAIN of £230" "$out"
+assert_contains "Spin-off cgtcalc (-x): GE gain £328" "GAIN of £328" "$out"
 
-spin_map="$WORK_DIR/spinoffs.csv"
-spin_prices="$WORK_DIR/spinoff-prices.csv"
-cat << "EOF" > "$spin_map"
-dst,src
-GEHC,GE
-GEV,GE
-EOF
-cat << "EOF" > "$spin_prices"
-date,symbol,price
-"Jan 04, 2023",GE,60
-"Jan 04, 2023",GEHC,40
-"Apr 02, 2024",GE,120
-"Apr 02, 2024",GEV,120
-EOF
-
-if out=$("${HLEDGER_UKCGT[@]}" -f "$j_spin" -o cgt-calc | cgt-calc --raw-file - --exchange-rates-file "$DUMMY_FX" --spin-offs-file "$spin_map" --prices-file "$spin_prices" --no-report --year 2024 2>&1); then
-  assert_contains "Spin-off cgt-calc 2024/25: total gain £608" "Total gain: £608.00" "$out"
-  assert_contains "Spin-off cgt-calc 2024/25: allowable costs £512" "Allowable costs: £512.00" "$out"
+if out=$("${HLEDGER_UKCGT[@]}" -f "$j_spin" -o cgt-calc -x -- --exchange-rates-file "$DUMMY_FX" --no-report --year 2024 2>&1); then
+  assert_contains "Spin-off cgt-calc (-x) 2024/25: total gain £608" "Total gain: £608.00" "$out"
+  assert_contains "Spin-off cgt-calc (-x) 2024/25: allowable costs £512" "Allowable costs: £512.00" "$out"
 else
   echo "$out" >&2
-  fail "Spin-off cgt-calc 2024/25: command failed"
+  fail "Spin-off cgt-calc (-x) 2024/25: command failed"
 fi
 
 # ── Result ───────────────────────────────────────────────────────────

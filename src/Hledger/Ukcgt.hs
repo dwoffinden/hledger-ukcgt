@@ -51,11 +51,13 @@ import Hledger.Ukcgt.Cli
     defaultStampDutyRegex,
     parseAccountQuery,
     resolveJournalPath,
+    validateExecOptions,
   )
 import Hledger.Ukcgt.Currency (isCurrencyCommodity)
 import Hledger.Ukcgt.Export
   ( OutputFormat (..),
     approximateSpinOffs,
+    execExternalCalculator,
     rebaseSplits,
     rowToLine,
     rowToLineWithCurrency,
@@ -88,6 +90,7 @@ main = execParser cliParserInfo >>= runApp TIO.putStrLn
 -- | Execute @hledger-ukcgt@ with the given line-output callback and 'Options'.
 runApp :: (Text -> IO ()) -> Options -> IO ()
 runApp outputFn opts = do
+  either die pure (validateExecOptions opts)
   journalPath <- resolveJournalPath opts.journalFile >>= either die pure
   (resolvedComms, chronologicalRows) <-
     readJournalPortfolio journalPath opts >>= either die pure
@@ -116,4 +119,6 @@ runApp outputFn opts = do
           : concatMap formatRow chronologicalRows
     OutputDebug ->
       pure $ concatMap formatRow (filter keepResolved chronologicalRows)
-  mapM_ outputFn outputRows
+  if opts.execExternal
+    then execExternalCalculator opts.outputFormat outputRows chronologicalRows opts.execArgs
+    else mapM_ outputFn outputRows
