@@ -56,10 +56,10 @@ testSpinOffs =
         let cgtCalcLines = concatMap (Lib.rowToLine Lib.OutputKapjiCgtCalc) rows
         assertBool
           "Emits SPIN_OFF for GEHC"
-          (any (T.isPrefixOf "2023-01-04,SPIN_OFF,GEHC,5.0000,,0.0000,GBP") cgtCalcLines)
+          (any (T.isPrefixOf "2023-01-04,SPIN_OFF,GEHC,5,,0.0000,GBP") cgtCalcLines)
         assertBool
           "Emits SPIN_OFF for GEV"
-          (any (T.isPrefixOf "2024-04-02,SPIN_OFF,GEV,2.5000,,0.0000,GBP") cgtCalcLines)
+          (any (T.isPrefixOf "2024-04-02,SPIN_OFF,GEV,2.5,,0.0000,GBP") cgtCalcLines)
         case Export.approximateSpinOffs rows of
           Left err -> assertFailure (Calc.formatCalcError err)
           Right (warns, approxRows) -> do

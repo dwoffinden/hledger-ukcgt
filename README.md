@@ -91,8 +91,8 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
     `hledger-ukcgt -o cgt-calc -x -- --year 2024 --no-report`) to pipe
     `--raw-file -` directly into `cgt-calc` while automatically supplying
     temporary `--spin-offs-file` (`dst,src`) and `--prices-file`
-    (`date,symbol,price` from your journal's `P` directives) files whenever
-    spin-offs are present. See
+    (`date,symbol,price` from your journal's `P` directives on spin-off dates,
+    only when spin-offs and their prices exist). See
     https://github.com/cgt-calc/capital-gains-calculator.
   - `cgtcalc`: Space-separated output compatible with both
     [mattjgalloway/cgtcalc](https://github.com/mattjgalloway/cgtcalc) (supports

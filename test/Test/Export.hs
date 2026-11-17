@@ -59,18 +59,18 @@ testSplitTransactionOutput = testCase "Pre-rebases pre-split fractional trades a
   let rebased = Lib.rebaseSplits [preSplitBuy, split20, postSplitSell]
       formatted = concatMap (Lib.rowToLine Lib.OutputWebCgtCalculator) rebased
       expected =
-        [ "BUY\t25/06/2022\tGOOG\t31.0600\t92.16250000\t0.0000\t0.0000",
-          "SELL\t14/10/2022\tGOOG\t31.0600\t90.00000000\t0.0000\t0.0000"
+        [ "BUY\t25/06/2022\tGOOG\t31.06000000\t92.16250000\t0.0000\t0.0000",
+          "SELL\t14/10/2022\tGOOG\t31.06\t90.00000000\t0.0000\t0.0000"
         ]
-  assertEqual "Pre-split fractional buy is rebased to 31.0600 post-split shares" expected formatted
+  assertEqual "Pre-split fractional buy is rebased to 31.06 post-split shares" expected formatted
   let fineBuy = Trade (preSplitTr {qty = 1.11111, grossAmount = 222.222})
       seqFormatted =
         concatMap
           (Lib.rowToLine Lib.OutputWebCgtCalculator)
           (Lib.rebaseSplits [fineBuy, split20, consolidation])
   assertEqual
-    "Sequential split + consolidation rebases with >4dp precision without trailing zeros"
-    ["BUY\t25/06/2022\tGOOG\t2.22222\t100.00000000\t0.0000\t0.0000"]
+    "Sequential split + consolidation rebases with 8dp precision"
+    ["BUY\t25/06/2022\tGOOG\t2.22222000\t100.00000000\t0.0000\t0.0000"]
     seqFormatted
 
 testRebaseSplitsMultiCommodity :: TestTree
@@ -110,7 +110,7 @@ testCgtCalcBuyAsTransfer = testCase "Correctly formats a Buy as TRANSFER for cgt
   let expectedOutput =
         T.unlines
           [ "2023-01-10,TRANSFER,,1,100,0.00,GBP",
-            "2023-01-10,BUY,GOOG,10.000,10.00000000,0.0000,GBP"
+            "2023-01-10,BUY,GOOG,10,10.00000000,0.0000,GBP"
           ]
   assertEqual "cgt-calc Buy with cash transfer output format is correct" expectedOutput output
 
@@ -133,7 +133,7 @@ testCgtCalcTransferFullPrecision = testCase "Preserves 11-dp product in cgt-calc
   let expectedOutput =
         T.unlines
           [ "2017-03-25,TRANSFER,,1,1045.0726100808,0.00,GBP",
-            "2017-03-25,BUY,GOOG,1.590,657.27837112,0.0000,GBP"
+            "2017-03-25,BUY,GOOG,1.59,657.27837112,0.0000,GBP"
           ]
   assertEqual "cgt-calc TRANSFER preserves full 11-dp product" expectedOutput output
 
@@ -176,7 +176,7 @@ testCgtCalcSellAsProceeds = testCase "Correctly formats a Sell with cash transfe
     _ -> assertFailure $ "expected one row, but got " ++ show (length rows)
   let expectedOutput =
         T.unlines
-          [ "2023-02-15,SELL,GOOG,5.000,15.00000000,0.0000,GBP",
+          [ "2023-02-15,SELL,GOOG,5,15.00000000,0.0000,GBP",
             "2023-02-15,TRANSFER,,1,-75,0.00,GBP"
           ]
   assertEqual "cgt-calc Sell with cash transfer output format is correct" expectedOutput output
@@ -234,7 +234,7 @@ testGallowayCgtCalcBuy = testCase "Correctly formats a Buy for mattjgalloway cgt
   output <- case rows of
     [row] -> pure $ T.unlines $ Lib.rowToLine Lib.OutputGallowayCgtCalc row
     _ -> assertFailure $ "expected one row, but got " ++ show (length rows)
-  assertEqual "cgtcalc Buy output format is correct" (T.unlines ["BUY 10/01/2023 GOOG 10.0000 10.00000000 5.0000"]) output
+  assertEqual "cgtcalc Buy output format is correct" (T.unlines ["BUY 10/01/2023 GOOG 10 10.00000000 5.0000"]) output
 
 testGallowayCgtCalcSell :: TestTree
 testGallowayCgtCalcSell = testCase "Correctly formats a Sell for mattjgalloway cgtcalc" $ do
@@ -252,7 +252,7 @@ testGallowayCgtCalcSell = testCase "Correctly formats a Sell for mattjgalloway c
   output <- case rows of
     [row] -> pure $ T.unlines $ Lib.rowToLine Lib.OutputGallowayCgtCalc row
     _ -> assertFailure $ "expected one row, but got " ++ show (length rows)
-  assertEqual "cgtcalc Sell output format is correct" (T.unlines ["SELL 15/02/2023 GOOG 5.0000 15.00000000 0.0000"]) output
+  assertEqual "cgtcalc Sell output format is correct" (T.unlines ["SELL 15/02/2023 GOOG 5 15.00000000 0.0000"]) output
 
 testGallowayCgtCalcSub4DpQty :: TestTree
 testGallowayCgtCalcSub4DpQty = testCase "Preserves sub-4dp crypto quantities in cgtcalc so small fees never round to 0.0000" $ do
@@ -369,12 +369,12 @@ testHmrcFixtureOutput =
             "test/fixtures/hmrc-cg51590-example1.journal"
             "ACME"
             Lib.OutputGallowayCgtCalc
-            [ "BUY 15/04/2020 ACME 1000.0000 1.30000000 0.0000",
-              "BUY 04/08/2020 ACME 1000.0000 1.45000000 0.0000",
-              "BUY 19/01/2021 ACME 500.0000 1.90000000 0.0000",
-              "SELL 16/03/2022 ACME 2000.0000 3.42500000 0.0000",
-              "BUY 07/04/2022 ACME 2000.0000 3.39500000 0.0000",
-              "SELL 10/12/2022 ACME 2200.0000 3.50000000 0.0000"
+            [ "BUY 15/04/2020 ACME 1000 1.30000000 0.0000",
+              "BUY 04/08/2020 ACME 1000 1.45000000 0.0000",
+              "BUY 19/01/2021 ACME 500 1.90000000 0.0000",
+              "SELL 16/03/2022 ACME 2000 3.42500000 0.0000",
+              "BUY 07/04/2022 ACME 2000 3.39500000 0.0000",
+              "SELL 10/12/2022 ACME 2200 3.50000000 0.0000"
             ],
           assertFixtureFormat
             "cgt-calc format"
@@ -383,16 +383,16 @@ testHmrcFixtureOutput =
             Lib.OutputKapjiCgtCalc
             [ "Date,Action,Symbol,Quantity,Price,Fees,Currency",
               "2020-04-15,TRANSFER,,1,1300,0.00,GBP",
-              "2020-04-15,BUY,ACME,1000.000,1.30000000,0.0000,GBP",
+              "2020-04-15,BUY,ACME,1000,1.30000000,0.0000,GBP",
               "2020-08-04,TRANSFER,,1,1450,0.00,GBP",
-              "2020-08-04,BUY,ACME,1000.000,1.45000000,0.0000,GBP",
+              "2020-08-04,BUY,ACME,1000,1.45000000,0.0000,GBP",
               "2021-01-19,TRANSFER,,1,950,0.00,GBP",
-              "2021-01-19,BUY,ACME,500.000,1.90000000,0.0000,GBP",
-              "2022-03-16,SELL,ACME,2000.000,3.42500000,0.0000,GBP",
+              "2021-01-19,BUY,ACME,500,1.90000000,0.0000,GBP",
+              "2022-03-16,SELL,ACME,2000,3.42500000,0.0000,GBP",
               "2022-03-16,TRANSFER,,1,-6850,0.00,GBP",
               "2022-04-07,TRANSFER,,1,6790,0.00,GBP",
-              "2022-04-07,BUY,ACME,2000.000,3.39500000,0.0000,GBP",
-              "2022-12-10,SELL,ACME,2200.000,3.50000000,0.0000,GBP",
+              "2022-04-07,BUY,ACME,2000,3.39500000,0.0000,GBP",
+              "2022-12-10,SELL,ACME,2200,3.50000000,0.0000,GBP",
               "2022-12-10,TRANSFER,,1,-7700,0.00,GBP"
             ]
         ],
@@ -401,116 +401,116 @@ testHmrcFixtureOutput =
         "test/fixtures/hmrc-cg51590-example2.journal"
         "BROWNE"
         Lib.OutputGallowayCgtCalc
-        [ "BUY 17/08/2020 BROWNE 10000.0000 0.25000000 0.0000",
-          "BUY 01/04/2021 BROWNE 10000.0000 0.26000000 0.0000",
-          "BUY 08/10/2021 BROWNE 4000.0000 0.26500000 0.0000",
-          "SELL 10/12/2022 BROWNE 7500.0000 0.40000000 0.0000"
+        [ "BUY 17/08/2020 BROWNE 10000 0.25000000 0.0000",
+          "BUY 01/04/2021 BROWNE 10000 0.26000000 0.0000",
+          "BUY 08/10/2021 BROWNE 4000 0.26500000 0.0000",
+          "SELL 10/12/2022 BROWNE 7500 0.40000000 0.0000"
         ],
       assertFixtureFormat
         "CG51590 Example 3 (Mrs Mountain) - cgtcalc format"
         "test/fixtures/hmrc-cg51590-example3.journal"
         "MOUNTAIN"
         Lib.OutputGallowayCgtCalc
-        [ "BUY 27/05/2019 MOUNTAIN 7500.0000 2.80000000 0.0000",
-          "BUY 06/02/2020 MOUNTAIN 4000.0000 4.12500000 0.0000",
-          "BUY 28/07/2020 MOUNTAIN 4000.0000 4.25000000 0.0000",
-          "BUY 31/03/2021 MOUNTAIN 6000.0000 4.83333333 0.0000",
-          "SELL 13/06/2022 MOUNTAIN 16500.0000 6.95000000 0.0000"
+        [ "BUY 27/05/2019 MOUNTAIN 7500 2.80000000 0.0000",
+          "BUY 06/02/2020 MOUNTAIN 4000 4.12500000 0.0000",
+          "BUY 28/07/2020 MOUNTAIN 4000 4.25000000 0.0000",
+          "BUY 31/03/2021 MOUNTAIN 6000 4.83333333 0.0000",
+          "SELL 13/06/2022 MOUNTAIN 16500 6.95000000 0.0000"
         ],
       assertFixtureFormat
         "CG51590 Example 4 (The Peninsula Trust) - cgtcalc format"
         "test/fixtures/hmrc-cg51590-example4.journal"
         "PENINSULA"
         Lib.OutputGallowayCgtCalc
-        [ "BUY 24/09/2019 PENINSULA 15000.0000 0.45000000 0.0000",
-          "BUY 30/01/2020 PENINSULA 9000.0000 0.40000000 0.0000",
-          "BUY 14/06/2020 PENINSULA 12000.0000 1.15000000 0.0000",
-          "BUY 26/11/2021 PENINSULA 9000.0000 1.05000000 0.0000",
-          "SELL 23/02/2022 PENINSULA 20000.0000 1.95000000 0.0000"
+        [ "BUY 24/09/2019 PENINSULA 15000 0.45000000 0.0000",
+          "BUY 30/01/2020 PENINSULA 9000 0.40000000 0.0000",
+          "BUY 14/06/2020 PENINSULA 12000 1.15000000 0.0000",
+          "BUY 26/11/2021 PENINSULA 9000 1.05000000 0.0000",
+          "SELL 23/02/2022 PENINSULA 20000 1.95000000 0.0000"
         ],
       assertFixtureFormat
         "HS284 Example 2 (Mr Schneider / Mesopotamia plc) - cgtcalc format"
         "test/fixtures/hmrc-hs284-example2.journal"
         "MESO"
         Lib.OutputGallowayCgtCalc
-        [ "BUY 01/01/2020 MESO 9500.0000 1.00000000 0.0000",
-          "SELL 30/08/2021 MESO 4000.0000 1.50000000 0.0000",
-          "BUY 11/09/2021 MESO 500.0000 1.70000000 0.0000"
+        [ "BUY 01/01/2020 MESO 9500 1.00000000 0.0000",
+          "SELL 30/08/2021 MESO 4000 1.50000000 0.0000",
+          "BUY 11/09/2021 MESO 500 1.70000000 0.0000"
         ],
       assertFixtureFormat
         "HS284 Example 3 (Ms Pierson / Lobster plc) - cgtcalc format"
         "test/fixtures/hmrc-hs284-example3.journal"
         "LOBSTER"
         Lib.OutputGallowayCgtCalc
-        [ "BUY 15/04/2018 LOBSTER 1000.0000 4.00000000 150.0000",
-          "BUY 10/09/2019 LOBSTER 500.0000 4.10000000 80.0000",
-          "SELL 20/05/2021 LOBSTER 700.0000 4.80000000 100.0000",
-          "SELL 15/02/2023 LOBSTER 400.0000 5.20000000 105.0000"
+        [ "BUY 15/04/2018 LOBSTER 1000 4.00000000 150.0000",
+          "BUY 10/09/2019 LOBSTER 500 4.10000000 80.0000",
+          "SELL 20/05/2021 LOBSTER 700 4.80000000 100.0000",
+          "SELL 15/02/2023 LOBSTER 400 5.20000000 105.0000"
         ],
       assertFixtureFormat
         "CRYPTO22251 (Victoria) - cgtcalc format"
         "test/fixtures/hmrc-crypto22251.journal"
         "TOKENA"
         Lib.OutputGallowayCgtCalc
-        [ "BUY 01/01/2021 TOKENA 100.0000 10.00000000 0.0000",
-          "BUY 18/09/2021 TOKENA 50.0000 2500.00000000 0.0000",
-          "SELL 01/12/2021 TOKENA 50.0000 6000.00000000 0.0000"
+        [ "BUY 01/01/2021 TOKENA 100 10.00000000 0.0000",
+          "BUY 18/09/2021 TOKENA 50 2500.00000000 0.0000",
+          "SELL 01/12/2021 TOKENA 50 6000.00000000 0.0000"
         ],
       assertFixtureFormat
         "CRYPTO22252 (Martyn) - cgtcalc format"
         "test/fixtures/hmrc-crypto22252.journal"
         "TOKENB"
         Lib.OutputGallowayCgtCalc
-        [ "BUY 01/01/2021 TOKENB 5000.0000 0.10000000 0.0000",
-          "SELL 23/06/2021 TOKENB 1000.0000 0.80000000 0.0000",
-          "BUY 23/06/2021 TOKENB 1600.0000 0.62500000 0.0000",
-          "SELL 23/06/2021 TOKENB 500.0000 1.20000000 0.0000"
+        [ "BUY 01/01/2021 TOKENB 5000 0.10000000 0.0000",
+          "SELL 23/06/2021 TOKENB 1000 0.80000000 0.0000",
+          "BUY 23/06/2021 TOKENB 1600 0.62500000 0.0000",
+          "SELL 23/06/2021 TOKENB 500 1.20000000 0.0000"
         ],
       assertFixtureFormat
         "CRYPTO22253 (Rachel) - cgtcalc format"
         "test/fixtures/hmrc-crypto22253.journal"
         "TOKENC"
         Lib.OutputGallowayCgtCalc
-        [ "BUY 01/01/2021 TOKENC 2000.0000 0.50000000 0.0000",
-          "SELL 31/03/2021 TOKENC 1000.0000 0.40000000 0.0000",
-          "SELL 20/04/2021 TOKENC 500.0000 0.30000000 0.0000",
-          "BUY 21/04/2021 TOKENC 700.0000 0.25000000 0.0000",
-          "BUY 28/04/2021 TOKENC 500.0000 0.20000000 0.0000",
-          "BUY 01/05/2021 TOKENC 500.0000 0.30000000 0.0000"
+        [ "BUY 01/01/2021 TOKENC 2000 0.50000000 0.0000",
+          "SELL 31/03/2021 TOKENC 1000 0.40000000 0.0000",
+          "SELL 20/04/2021 TOKENC 500 0.30000000 0.0000",
+          "BUY 21/04/2021 TOKENC 700 0.25000000 0.0000",
+          "BUY 28/04/2021 TOKENC 500 0.20000000 0.0000",
+          "BUY 01/05/2021 TOKENC 500 0.30000000 0.0000"
         ],
       assertFixtureFormat
         "CRYPTO22254 (Daniel) - cgtcalc format"
         "test/fixtures/hmrc-crypto22254.journal"
         "TOKEND"
         Lib.OutputGallowayCgtCalc
-        [ "BUY 01/01/2021 TOKEND 8000.0000 0.12500000 0.0000",
-          "SELL 31/01/2021 TOKEND 5000.0000 0.10000000 0.0000",
-          "BUY 31/01/2021 TOKEND 4000.0000 0.08000000 0.0000",
-          "BUY 31/01/2021 TOKEND 1000.0000 0.07500000 0.0000",
-          "BUY 31/01/2021 TOKEND 1000.0000 0.07000000 0.0000",
-          "SELL 31/01/2021 TOKEND 2000.0000 0.07100000 0.0000",
-          "BUY 31/01/2021 TOKEND 500.0000 0.07000000 0.0000"
+        [ "BUY 01/01/2021 TOKEND 8000 0.12500000 0.0000",
+          "SELL 31/01/2021 TOKEND 5000 0.10000000 0.0000",
+          "BUY 31/01/2021 TOKEND 4000 0.08000000 0.0000",
+          "BUY 31/01/2021 TOKEND 1000 0.07500000 0.0000",
+          "BUY 31/01/2021 TOKEND 1000 0.07000000 0.0000",
+          "SELL 31/01/2021 TOKEND 2000 0.07100000 0.0000",
+          "BUY 31/01/2021 TOKEND 500 0.07000000 0.0000"
         ],
       assertFixtureFormat
         "CRYPTO22255 (Melanie) - cgtcalc format"
         "test/fixtures/hmrc-crypto22255.journal"
         "TOKENE"
         Lib.OutputGallowayCgtCalc
-        [ "BUY 01/01/2021 TOKENE 14000.0000 14.28571429 0.0000",
-          "SELL 30/08/2021 TOKENE 4000.0000 40.00000000 0.0000",
-          "BUY 11/09/2021 TOKENE 500.0000 35.00000000 0.0000"
+        [ "BUY 01/01/2021 TOKENE 14000 14.28571429 0.0000",
+          "SELL 30/08/2021 TOKENE 4000 40.00000000 0.0000",
+          "BUY 11/09/2021 TOKENE 500 35.00000000 0.0000"
         ],
       assertFixtureFormat
         "CRYPTO22256 (Gulferaz) - cgtcalc format"
         "test/fixtures/hmrc-crypto22256.journal"
         "TOKENF"
         Lib.OutputGallowayCgtCalc
-        [ "BUY 01/01/2021 TOKENF 100000.0000 3.00000000 0.0000",
-          "BUY 31/07/2021 TOKENF 10000.0000 4.50000000 0.0000",
-          "SELL 31/07/2021 TOKENF 30000.0000 5.00000000 0.0000",
-          "SELL 05/08/2021 TOKENF 20000.0000 5.00000000 0.0000",
-          "BUY 06/08/2021 TOKENF 50000.0000 4.50000000 0.0000",
-          "SELL 07/08/2021 TOKENF 100000.0000 1.50000000 0.0000"
+        [ "BUY 01/01/2021 TOKENF 100000 3.00000000 0.0000",
+          "BUY 31/07/2021 TOKENF 10000 4.50000000 0.0000",
+          "SELL 31/07/2021 TOKENF 30000 5.00000000 0.0000",
+          "SELL 05/08/2021 TOKENF 20000 5.00000000 0.0000",
+          "BUY 06/08/2021 TOKENF 50000 4.50000000 0.0000",
+          "SELL 07/08/2021 TOKENF 100000 1.50000000 0.0000"
         ],
       testGroup
         "CRYPTO22257 (Elina)"
@@ -519,25 +519,25 @@ testHmrcFixtureOutput =
             "test/fixtures/hmrc-crypto22257.journal"
             "TOKENG"
             Lib.OutputGallowayCgtCalc
-            [ "BUY 01/01/2021 TOKENG 100000.0000 3.00000000 0.0000",
-              "SELL 31/08/2021 TOKENG 1000.0000 3.20000000 0.0000",
-              "BUY 31/08/2021 TOKENG 600.0000 2.83333333 0.0000",
-              "SELL 31/08/2021 TOKENG 550.0000 3.00000000 0.0000",
-              "BUY 04/09/2021 TOKENG 180.0000 3.11111111 0.0000",
-              "SELL 16/09/2021 TOKENG 400.0000 2.70000000 0.0000",
-              "BUY 27/10/2021 TOKENG 900.0000 2.66666667 0.0000"
+            [ "BUY 01/01/2021 TOKENG 100000 3.00000000 0.0000",
+              "SELL 31/08/2021 TOKENG 1000 3.20000000 0.0000",
+              "BUY 31/08/2021 TOKENG 600 2.83333333 0.0000",
+              "SELL 31/08/2021 TOKENG 550 3.00000000 0.0000",
+              "BUY 04/09/2021 TOKENG 180 3.11111111 0.0000",
+              "SELL 16/09/2021 TOKENG 400 2.70000000 0.0000",
+              "BUY 27/10/2021 TOKENG 900 2.66666667 0.0000"
             ],
           assertFixtureFormat
             "TOKENH cgtcalc format"
             "test/fixtures/hmrc-crypto22257.journal"
             "TOKENH"
             Lib.OutputGallowayCgtCalc
-            [ "BUY 31/08/2021 TOKENH 10000.0000 0.32000000 0.0000",
-              "SELL 31/08/2021 TOKENH 5000.0000 0.38400000 0.0000",
-              "BUY 31/08/2021 TOKENH 5000.0000 0.35200000 0.0000",
-              "SELL 04/09/2021 TOKENH 2000.0000 0.27900000 0.0000",
-              "BUY 16/09/2021 TOKENH 4000.0000 0.27000000 0.0000",
-              "SELL 27/10/2021 TOKENH 12000.0000 0.20250000 0.0000"
+            [ "BUY 31/08/2021 TOKENH 10000 0.32000000 0.0000",
+              "SELL 31/08/2021 TOKENH 5000 0.38400000 0.0000",
+              "BUY 31/08/2021 TOKENH 5000 0.35200000 0.0000",
+              "SELL 04/09/2021 TOKENH 2000 0.27900000 0.0000",
+              "BUY 16/09/2021 TOKENH 4000 0.27000000 0.0000",
+              "SELL 27/10/2021 TOKENH 12000 0.20250000 0.0000"
             ]
         ],
       assertFixtureFormat
@@ -545,8 +545,8 @@ testHmrcFixtureOutput =
         "test/fixtures/hmrc-crypto22280.journal"
         "TOKEN"
         Lib.OutputGallowayCgtCalc
-        [ "BUY 01/01/2021 TOKEN 10000.0000 2.00000000 0.0000",
-          "SELL 01/08/2021 TOKEN 1001.0000 5.00000000 5.0000"
+        [ "BUY 01/01/2021 TOKEN 10000 2.00000000 0.0000",
+          "SELL 01/08/2021 TOKEN 1001 5.00000000 5.0000"
         ]
     ]
 

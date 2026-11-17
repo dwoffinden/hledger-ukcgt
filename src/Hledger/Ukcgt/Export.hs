@@ -28,7 +28,7 @@ import qualified Data.Text.IO as TIO
 import Data.Time (Day)
 import Data.Time.Format (defaultTimeLocale, formatTime)
 import GHC.IO.Exception (IOErrorType (ResourceVanished), ioe_type)
-import Hledger.Data.Types (CommoditySymbol, Quantity)
+import Hledger.Data.Types (CommoditySymbol)
 import Hledger.Ukcgt.Calc (calculatePortfolioCgt)
 import Hledger.Ukcgt.Calc.Types
   ( CalcError,
@@ -87,16 +87,6 @@ formatIsoDate = formatTime defaultTimeLocale "%Y-%m-%d"
 
 formatUkDate :: Day -> String
 formatUkDate = formatTime defaultTimeLocale "%d/%m/%Y"
-
--- | Format a quantity with at least @minDp@ decimal places and up to 8 decimal places
--- (trimming trailing zeros past @minDp@ when finer fractional precision is present, and
--- falling back to full 'Quantity' precision if @0 < abs q < 0.5e-8@ so positive quantities
--- never round to zero).
-formatTrimmedQty :: Int -> Quantity -> String
-formatTrimmedQty minDp q
-  | roundTo (fromIntegral minDp) q == q = printf ("%." ++ show minDp ++ "f") q
-  | roundTo 8 q /= 0 || q == 0 = T.unpack . T.dropWhileEnd (== '0') . T.pack $ printf "%.8f" q
-  | otherwise = printf "%f" q
 
 -- | Pre-rebase all 'Trade' and 'SpinOff' quantities and unit prices into
 -- post-restructuring units, removing 'Restructuring' rows.
@@ -286,11 +276,11 @@ formatWebCgtCalculatorRow :: CgtRow -> [Text]
 formatWebCgtCalculatorRow (Trade tr) =
   [ T.pack $
       printf
-        (intercalate "\t" ["%s", "%s", "%s", "%s", "%.8f", "%.4f", "%.4f"])
+        (intercalate "\t" ["%s", "%s", "%s", "%f", "%.8f", "%.4f", "%.4f"])
         (formatTradeDirection tr.tradeType)
         (formatUkDate tr.date)
         (T.unpack tr.commodity)
-        (formatTrimmedQty 4 tr.qty)
+        tr.qty
         tr.price
         tr.expenses
         tr.tax
@@ -302,28 +292,27 @@ formatKapjiCgtCalcRow :: Text -> CgtRow -> [Text]
 formatKapjiCgtCalcRow isoCurr (Trade tr) =
   let currStr = T.unpack isoCurr
       dateStr = formatIsoDate tr.date
-      -- Pre-round quantity (up to 8 dp), price (8 dp), and fees (4 dp) to match the exact
-      -- decimal precisions formatted on the BUY/SELL line below. cgt-calc computes the broker
-      -- cash balance change from those formatted CSV fields and errors if a BUY leaves a
-      -- negative balance (even by sub-penny amounts like -8.0E-10). %f via PrintfArg Quantity
-      -- prints the exact Decimal product without binary floating-point loss.
-      roundedQty = if roundTo 8 tr.qty /= 0 || tr.qty == 0 then roundTo 8 tr.qty else tr.qty
+      -- Pre-round price (8 dp) and fees (4 dp) to match the exact decimal precisions formatted
+      -- on the BUY/SELL line below (quantity is printed at full Decimal precision via %f).
+      -- cgt-calc computes the broker cash balance change from those formatted CSV fields and
+      -- errors if a BUY leaves a negative balance (even by sub-penny amounts like -8.0E-10).
+      -- %f via PrintfArg Quantity prints the exact Decimal product without floating-point loss.
       roundedPrice = roundTo 8 tr.price
       roundedFees = roundTo 4 (tr.expenses + tr.tax)
       cashAmount = case tr.tradeType of
-        Buy -> (roundedQty * roundedPrice) + roundedFees
-        Sell -> -((roundedQty * roundedPrice) - roundedFees)
+        Buy -> (tr.qty * roundedPrice) + roundedFees
+        Sell -> -((tr.qty * roundedPrice) - roundedFees)
       cashRow =
         T.pack $
           printf "%s,TRANSFER,,1,%f,0.00,%s" dateStr cashAmount currStr
       tradeRow =
         T.pack $
           printf
-            "%s,%s,%s,%s,%.8f,%.4f,%s"
+            "%s,%s,%s,%f,%.8f,%.4f,%s"
             dateStr
             (formatTradeDirection tr.tradeType)
             (T.unpack tr.commodity)
-            (formatTrimmedQty 3 tr.qty)
+            tr.qty
             tr.price
             (tr.expenses + tr.tax)
             currStr
@@ -346,10 +335,10 @@ formatKapjiCgtCalcRow isoCurr (SpinOff sr) =
       spinLine =
         T.pack $
           printf
-            "%s,SPIN_OFF,%s,%s,,%.4f,%s"
+            "%s,SPIN_OFF,%s,%f,,%.4f,%s"
             dateStr
             (T.unpack sr.commodity)
-            (formatTrimmedQty 4 sr.qty)
+            sr.qty
             sr.expenses
             currStr
    in if roundedFees > 0
@@ -363,11 +352,11 @@ formatGallowayCgtCalcRow :: CgtRow -> [Text]
 formatGallowayCgtCalcRow (Trade tr) =
   [ T.pack $
       printf
-        "%s %s %s %s %.8f %.4f"
+        "%s %s %s %f %.8f %.4f"
         (formatTradeDirection tr.tradeType)
         (formatUkDate tr.date)
         (T.unpack tr.commodity)
-        (formatTrimmedQty 4 tr.qty)
+        tr.qty
         tr.price
         (tr.expenses + tr.tax)
   ]

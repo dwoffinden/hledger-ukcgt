@@ -186,7 +186,7 @@ testLedgerFileEnvVar = testCase "Finds journal file from LEDGER_FILE env var and
     output <- readIORef outputRef
     let expectedOutput =
           T.unlines
-            [ "BUY\t15/01/2025\tGOOG\t1.0000\t10.00000000\t0.5000\t0.0000"
+            [ "BUY\t15/01/2025\tGOOG\t1\t10.00000000\t0.5000\t0.0000"
             ]
     assertEqual "Output should match expected cgtcalculator CSV format for a Buy" expectedOutput (T.unlines output)
     unsetEnv "LEDGER_FILE"
@@ -215,7 +215,7 @@ testDefaultJournalFile = testCase "Finds journal file from ~/.hledger.journal an
       output <- readIORef outputRef
       assertEqual
         "Output should match expected cgtcalculator CSV format for a Sell"
-        (T.unlines ["SELL\t20/02/2025\tMSFT\t10.0000\t200.00000000\t2.0000\t0.0000"])
+        (T.unlines ["SELL\t20/02/2025\tMSFT\t10\t200.00000000\t2.0000\t0.0000"])
         (T.unlines output)
 
 testFxTransaction :: TestTree
