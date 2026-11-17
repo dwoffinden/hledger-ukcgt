@@ -38,6 +38,12 @@
                 url = "https://github.com/NixOS/nixpkgs/pull/582379.patch";
                 hash = "sha256-jbN6dxW96JJZt0d3aJAPeoM8IannwGJplFX1WS0/DHs=";
               })
+              # Patch in cgt-calc v4 (https://github.com/NixOS/nixpkgs/pull/589433)
+              (unpatchedPkgs.fetchpatch {
+                name = "cgt-calc-4.0.0.patch";
+                url = "https://github.com/NixOS/nixpkgs/pull/589433.patch";
+                hash = "sha256-Kf+OeM6Rf5O9XkdYl5OcvrZ0qL+X+yRHs/UDXogR2Ac=";
+              })
             ];
           };
         in
