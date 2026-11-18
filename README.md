@@ -90,10 +90,10 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
     native `SPIN_OFF` rows). **Includes header.** Prices are documented in the
     target currency (e.g. GBP). Combine with `-x` / `--exec` (e.g.
     `hledger-ukcgt -o cgt-calc -x -- --year 2024 --no-report`) to pipe
-    `--raw-file -` directly into `cgt-calc` while automatically supplying
-    temporary `--spin-offs-file` (`dst,src`) and `--prices-file`
+    `--raw-file -` directly into `cgt-calc` while automatically supplying a
+    temporary `--spin-offs-file` (`dst,src`) and streaming `--prices-file`
     (`date,symbol,price` from your journal's `P` directives on spin-off dates,
-    only when spin-offs and their prices exist). See
+    only when spin-offs and their prices exist) over a FIFO pipe. See
     https://github.com/cgt-calc/capital-gains-calculator.
   - `cgtcalc`: Space-separated output compatible with both
     [mattjgalloway/cgtcalc](https://github.com/mattjgalloway/cgtcalc) (supports
@@ -109,9 +109,9 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
     directly by streaming transaction rows over `stdin` instead of printing to
     `stdout`, forwarding any arguments after `--` (for example,
     `hledger-ukcgt -o cgt-calc -x -- --year 2024 --no-report`).
-  - For `-o cgt-calc`, pipes `--raw-file -` and automatically writes temporary
-    `--spin-offs-file` and `--prices-file` CSVs only when spin-offs exist in the
-    journal, unless overridden in `EXEC_ARGS`.
+  - For `-o cgt-calc`, pipes `--raw-file -` and (only when spin-offs exist in
+    the journal) automatically writes a temporary `--spin-offs-file` and streams
+    `--prices-file` over a FIFO pipe, unless overridden in `EXEC_ARGS`.
 
 ### Debugging
 

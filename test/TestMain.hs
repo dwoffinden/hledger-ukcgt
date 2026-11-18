@@ -5,10 +5,11 @@ import Test.Export (testExport)
 import Test.Extract (testExtract)
 import Test.ReportText (testReportText)
 import Test.SpinOff (testSpinOffs)
-import Test.Tasty (TestTree, defaultMain, testGroup)
+import Test.Tasty (TestTree, defaultMain, localOption, testGroup)
+import Test.Tasty.Runners (NumThreads (..))
 
 main :: IO ()
-main = defaultMain tests
+main = defaultMain (localOption (NumThreads 1) tests)
 
 tests :: TestTree
 tests =

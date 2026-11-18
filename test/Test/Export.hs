@@ -1,8 +1,10 @@
 module Test.Export (testExport) where
 
+import Control.Concurrent (threadDelay)
 import Control.Monad (void)
 import Data.IORef (readIORef)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Time (fromGregorian)
@@ -16,8 +18,11 @@ import Hledger.Ukcgt.Export
   ( buildKapjiExecArgs,
     formatKapjiSpinOffPricesCsv,
     formatKapjiSpinOffsCsv,
+    withPricesInput,
   )
 import Options.Applicative (ParserResult (..), defaultPrefs, execParserPure)
+import System.IO.Temp (withSystemTempDirectory)
+import System.Process (readProcess)
 import Test.Helpers (defaultOptions, mkRestructuringRow, mkTradeRow, p, t, withMockedOutput)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
@@ -634,7 +639,23 @@ testExecHelpers =
           (either (const True) (const False) (validateExecOptions defaultOptions {Lib.execExternal = True}))
         assertBool
           "Rejects extra positional args without -x"
-          (either (const True) (const False) (validateExecOptions defaultOptions {Lib.execArgs = ["--year", "2024"]}))
+          (either (const True) (const False) (validateExecOptions defaultOptions {Lib.execArgs = ["--year", "2024"]})),
+      testCase "withPricesInput streams CSV over FIFO and drains cleanly on early exit" $
+        withSystemTempDirectory "test-prices-fifo" $ \tmpDir -> do
+          let sampleLines = ["date,symbol,price", "\"Jan 04, 2023\",GE,60"]
+          -- 1. Normal subprocess read from FIFO (delay reader so writer polls ENXIO first,
+          -- matching real cgt-calc startup order)
+          withPricesInput tmpDir (Just sampleLines) $
+            maybe
+              (assertFailure "Expected Just fifoPath")
+              ( \fifoPath -> do
+                  threadDelay 20000
+                  content <- T.pack <$> readProcess "cat" [fifoPath] ""
+                  assertEqual "Streams exact CSV lines through FIFO" (T.unlines sampleLines) content
+              )
+          -- 2. Early exit without ever opening the FIFO must not hang
+          withPricesInput tmpDir (Just sampleLines) $ \mPath ->
+            assertBool "Provides FIFO path and cleans up without hanging" (isJust mPath)
     ]
 
 testExport :: TestTree

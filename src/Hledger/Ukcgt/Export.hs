@@ -8,13 +8,14 @@ module Hledger.Ukcgt.Export
     rowToLineWithCurrency,
     formatKapjiSpinOffsCsv,
     formatKapjiSpinOffPricesCsv,
+    withPricesInput,
     buildKapjiExecArgs,
     execExternalCalculator,
   )
 where
 
-import Control.Concurrent (forkIO, newEmptyMVar, putMVar, rtsSupportsBoundThreads, takeMVar)
-import Control.Exception (catchJust, finally)
+import Control.Concurrent (MVar, forkIO, newEmptyMVar, putMVar, readMVar, rtsSupportsBoundThreads, takeMVar, tryPutMVar)
+import Control.Exception (bracket, catchJust, finally, tryJust)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Decimal (roundTo)
 import Data.List (intercalate, isPrefixOf)
@@ -27,7 +28,7 @@ import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
 import Data.Time (Day)
 import Data.Time.Format (defaultTimeLocale, formatTime)
-import GHC.IO.Exception (IOErrorType (ResourceVanished), ioe_type)
+import GHC.IO.Exception (IOErrorType (NoSuchThing, ResourceVanished), ioe_type)
 import Hledger.Data.Types (CommoditySymbol)
 import Hledger.Ukcgt.Calc (calculatePortfolioCgt)
 import Hledger.Ukcgt.Calc.Types
@@ -52,8 +53,12 @@ import System.Directory (findExecutable)
 import System.Exit (ExitCode (..), die, exitWith)
 import System.FilePath ((</>))
 import System.IO (Handle, IOMode (WriteMode), hClose, hFlush, hSetEncoding, utf8, withFile)
+import System.IO.Error (catchIOError)
 import System.IO.Temp (withSystemTempDirectory)
+import System.Posix.Files (createNamedPipe, ownerReadMode, ownerWriteMode, removeLink, unionFileModes)
+import System.Posix.IO (OpenFileFlags (..), OpenMode (WriteOnly), defaultFileFlags, fdToHandle, openFd)
 import System.Process (CreateProcess (..), StdStream (CreatePipe), proc, waitForProcess, withCreateProcess)
+import System.Timeout (timeout)
 import Text.Printf (printf)
 
 -- | Output format selected via @-o@ / @--output@.
@@ -466,6 +471,34 @@ writeUtf8Lines path ls =
     hSetEncoding h utf8
     TIO.hPutStr h (T.unlines ls)
 
+-- | Poll non-blocking @O_WRONLY | O_NONBLOCK@ until a reader attaches to @fifoPath@
+-- (avoiding blocking GHC's capability inside @unsafe c_open@) or @abortVar@ is signalled,
+-- then stream UTF-8 lines through the pipe.
+writeFifoUtf8Lines :: MVar () -> FilePath -> [Text] -> IO ()
+writeFifoUtf8Lines abortVar fifoPath ls = go
+  where
+    tryOpen =
+      tryJust
+        (\e -> if ioe_type e == NoSuchThing then Just () else Nothing)
+        (openFd fifoPath WriteOnly defaultFileFlags {nonBlock = True})
+    go = do
+      res <- tryOpen
+      case res of
+        Right fd ->
+          bracket
+            (fdToHandle fd)
+            (ignoreBrokenPipe . hClose)
+            ( \h -> do
+                hSetEncoding h utf8
+                TIO.hPutStr h (T.unlines ls)
+                hFlush h
+            )
+        Left () -> do
+          mAborted <- timeout 2000 (readMVar abortVar)
+          case mAborted of
+            Just () -> pure ()
+            Nothing -> go
+
 ignoreBrokenPipe :: IO () -> IO ()
 ignoreBrokenPipe act =
   catchJust
@@ -509,6 +542,31 @@ runExternalCommand cmd args mStdinLines = do
         ExitSuccess -> pure ()
         ExitFailure _ -> exitWith code
 
+-- | Stream @--prices-file@ lines through a named FIFO pipe inside @tmpDir@ (falling back
+-- to a regular file only when linked into a non-@threaded@ runtime), draining the FIFO
+-- cleanly if the child process exits early without opening it.
+withPricesInput :: FilePath -> Maybe [Text] -> (Maybe FilePath -> IO a) -> IO a
+withPricesInput _ Nothing action = action Nothing
+withPricesInput tmpDir (Just pricesLines) action
+  | rtsSupportsBoundThreads = do
+      let fifoPath = tmpDir </> "prices.fifo"
+      createNamedPipe fifoPath (unionFileModes ownerReadMode ownerWriteMode)
+      abortVar <- newEmptyMVar
+      done <- newEmptyMVar
+      let cleanupFifo = do
+            _ <- tryPutMVar abortVar ()
+            takeMVar done
+            catchIOError (removeLink fifoPath) (const (pure ()))
+      _ <-
+        forkIO $
+          ignoreBrokenPipe (writeFifoUtf8Lines abortVar fifoPath pricesLines)
+            `finally` putMVar done ()
+      action (Just fifoPath) `finally` cleanupFifo
+  | otherwise = do
+      let pricesPath = tmpDir </> "prices.csv"
+      writeUtf8Lines pricesPath pricesLines
+      action (Just pricesPath)
+
 withOptionalSpinOffFiles ::
   Maybe [Text] ->
   Maybe [Text] ->
@@ -522,15 +580,12 @@ withOptionalSpinOffFiles mSpinLines mPricesLines action
           traverse
             (\ls -> let p = tmpDir </> "spin_offs.csv" in writeUtf8Lines p ls >> pure p)
             mSpinLines
-        mPricesPath <-
-          traverse
-            (\ls -> let p = tmpDir </> "prices.csv" in writeUtf8Lines p ls >> pure p)
-            mPricesLines
-        action mSpinPath mPricesPath
+        withPricesInput tmpDir mPricesLines $ \mPricesPath ->
+          action mSpinPath mPricesPath
 
--- | Stream formatted trade rows over @stdin@ (writing temporary auxiliary spin-off metadata
--- files only when spin-offs are present) and execute the selected external calculator
--- (@cgt-calc@ or @cgtcalc@), forwarding @extraArgs@.
+-- | Stream formatted trade rows over @stdin@ (creating a temporary @spin_offs.csv@ file
+-- and @prices.fifo@ named pipe only when spin-offs are present) and execute the selected
+-- external calculator (@cgt-calc@ or @cgtcalc@), forwarding @extraArgs@.
 execExternalCalculator :: OutputFormat -> [Text] -> [CgtRow] -> [String] -> IO ()
 execExternalCalculator fmt outputRows chronologicalRows extraArgs =
   case fmt of

@@ -78,6 +78,7 @@ library hledger-ukcgt-lib
     text,
     time,
     transformers,
+    unix,
 
 executable hledger-ukcgt
   import: shared
@@ -109,6 +110,7 @@ test-suite hledger-ukcgt-test
     hledger-lib,
     hledger-ukcgt-lib,
     optparse-applicative,
+    process,
     tasty,
     tasty-hunit,
     temporary,
