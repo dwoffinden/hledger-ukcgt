@@ -3,6 +3,7 @@ module Hledger.Ukcgt.Calc.Types
   ( -- * Section 104 Pool & Corporate Actions
     S104Pool (..),
     emptyPool,
+    MarketValuation (..),
     RestructuringDetails (..),
     SpinOffDetails (..),
     CorporateAction (..),
@@ -69,6 +70,13 @@ data S104Pool = S104Pool
 -- | Empty Section 104 pool (@0@ shares, @0@ cost).
 emptyPool :: S104Pool
 emptyPool = S104Pool {qty = 0, cost = 0}
+
+-- | Latest known market price (in target currency) for a commodity from journal @P@ directives.
+data MarketValuation = MarketValuation
+  { priceDate :: Day,
+    unitPrice :: Rational
+  }
+  deriving (Eq, Show)
 
 -- | Share split or consolidation applied to a Section 104 pool (TCGA 1992 s.127).
 data RestructuringDetails = RestructuringDetails

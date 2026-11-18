@@ -3,8 +3,11 @@
 module Hledger.Ukcgt.Extract
   ( resolveCommodities,
     expandSpinOffFamilies,
+    extractLatestPrices,
+    extractJournalPortfolioWithPrices,
     extractJournalPortfolio,
     extractJournalRows,
+    readJournalPortfolioWithPrices,
     readJournalPortfolio,
     readJournalRows,
     processTxn,
@@ -39,9 +42,13 @@ import Hledger.Data.Types
     acommodity,
     acost,
     aquantity,
+    jpricedirectives,
     jtxns,
     paccount,
     pamount,
+    pdamount,
+    pdcommodity,
+    pddate,
     ptags,
     tdate,
     tdescription,
@@ -52,6 +59,7 @@ import Hledger.Data.Valuation (PriceOracle, journalPriceOracle)
 import Hledger.Query (Query (Acct), matchesAccount, matchesPosting)
 import Hledger.Read (readJournalFile)
 import Hledger.Read.InputOptions (definputopts)
+import Hledger.Ukcgt.Calc.Types (MarketValuation (..))
 import Hledger.Ukcgt.Cli
   ( Options (..),
     defaultIncomeOrEquityRegex,
@@ -177,12 +185,56 @@ expandSpinOffFamilies opts journal startComms
 
 -- | Extract resolved target commodities and chronological 'CgtRow's from a parsed 'Journal'.
 --
+-- | Look up the latest @P@ market price (converted to @opts.targetCurrency@) for each
+-- commodity in @comms@, omitting commodities without @P@ directives or whose latest @P@
+-- directive predates a subsequent stock split or consolidation.
+extractLatestPrices ::
+  PriceOracle ->
+  Options ->
+  Journal ->
+  [CommoditySymbol] ->
+  [CgtRow] ->
+  Map CommoditySymbol MarketValuation
+extractLatestPrices oracle opts journal comms rows =
+  Map.fromList
+    [ (comm, val)
+    | comm <- comms,
+      Just val <- [lookupComm comm]
+    ]
+  where
+    pds = jpricedirectives journal
+    allPriceDays = map pddate pds
+    lookupComm comm = do
+      let commDays =
+            [ pddate pd
+            | pd <- pds,
+              pdcommodity pd == comm || acommodity (pdamount pd) == comm
+            ]
+      guard (not (null commDays))
+      let latestCommDay = maximum commDays
+          restructDays = [rr.date | Restructuring rr <- rows, rr.commodity == comm]
+      guard (all (<= latestCommDay) restructDays)
+      let queryDay = maximum (latestCommDay : allPriceDays)
+      (_, rate) <- oracle (queryDay, comm, Just opts.targetCurrency)
+      guard (rate > 0)
+      pure
+        MarketValuation
+          { priceDate = latestCommDay,
+            unitPrice = toRational rate
+          }
+
+-- | Extract resolved target commodities, chronological 'CgtRow's, and latest @P@-directive
+-- 'MarketValuation's from a parsed @hledger@ 'Journal'.
+--
 -- Note: we pass @False@ to 'journalPriceOracle' so @hledger@ uses only explicit @P@
 -- market-price directives rather than inferring market prices from historical @\@@ / @\@\@@
 -- trade costs (whose shorter 1-hop graph path would otherwise shadow newer 2-hop USD @P@
 -- directives across currency conversions or pre-consolidation trades).
-extractJournalPortfolio :: Options -> Journal -> ([CommoditySymbol], [CgtRow])
-extractJournalPortfolio opts rawJournal =
+extractJournalPortfolioWithPrices ::
+  Options ->
+  Journal ->
+  ([CommoditySymbol], [CgtRow], Map CommoditySymbol MarketValuation)
+extractJournalPortfolioWithPrices opts rawJournal =
   let journal = journalPostingsAddAccountTags rawJournal
       resolvedComms = resolveCommodities opts journal
       extractionComms = expandSpinOffFamilies opts journal resolvedComms
@@ -196,7 +248,15 @@ extractJournalPortfolio opts rawJournal =
         if null resolvedComms
           then (Map.empty, [])
           else foldl' step (Map.empty, []) relevantTxns
-   in (resolvedComms, reverse revRows)
+      rows = reverse revRows
+      valuations = extractLatestPrices oracle opts journal resolvedComms rows
+   in (resolvedComms, rows, valuations)
+
+-- | Extract resolved target commodities and chronological 'CgtRow's from a parsed @hledger@ 'Journal'.
+extractJournalPortfolio :: Options -> Journal -> ([CommoditySymbol], [CgtRow])
+extractJournalPortfolio opts rawJournal =
+  let (comms, rows, _) = extractJournalPortfolioWithPrices opts rawJournal
+   in (comms, rows)
 
 -- | Extract chronological 'CgtRow's from a parsed @hledger@ 'Journal'.
 --
@@ -207,11 +267,20 @@ extractJournalPortfolio opts rawJournal =
 extractJournalRows :: Options -> Journal -> [CgtRow]
 extractJournalRows opts rawJournal = snd (extractJournalPortfolio opts rawJournal)
 
+-- | Read a journal file from disk and extract resolved commodities, chronological 'CgtRow's,
+-- and latest @P@-directive 'MarketValuation's.
+readJournalPortfolioWithPrices ::
+  FilePath ->
+  Options ->
+  IO (Either String ([CommoditySymbol], [CgtRow], Map CommoditySymbol MarketValuation))
+readJournalPortfolioWithPrices journalPath opts = do
+  jRes <- runExceptT $ readJournalFile definputopts journalPath
+  pure $ fmap (extractJournalPortfolioWithPrices opts) jRes
+
 -- | Read a journal file from disk and extract resolved commodities + chronological 'CgtRow's.
 readJournalPortfolio :: FilePath -> Options -> IO (Either String ([CommoditySymbol], [CgtRow]))
-readJournalPortfolio journalPath opts = do
-  jRes <- runExceptT $ readJournalFile definputopts journalPath
-  pure $ fmap (extractJournalPortfolio opts) jRes
+readJournalPortfolio journalPath opts =
+  fmap (\(comms, rows, _) -> (comms, rows)) <$> readJournalPortfolioWithPrices journalPath opts
 
 -- | Read a journal file from disk and extract chronological 'CgtRow's.
 -- See 'extractJournalRows' regarding spin-off ancestor expansion.

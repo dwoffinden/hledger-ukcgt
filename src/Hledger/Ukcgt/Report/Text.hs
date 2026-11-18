@@ -1,11 +1,15 @@
 -- | Plain-text UK Capital Gains Tax report rendering (@-o text@).
 module Hledger.Ukcgt.Report.Text
-  ( renderPortfolioTextReport,
+  ( renderPortfolioTextReportWithPrices,
+    renderPortfolioTextReport,
     renderTextReport,
   )
 where
 
 import Data.List (transpose)
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
+import Data.Maybe (maybeToList)
 import Data.Ratio (denominator, numerator)
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -13,6 +17,7 @@ import Hledger.Ukcgt.Calc (calculatePortfolioCgt)
 import Hledger.Ukcgt.Calc.Types
   ( CommodityYearPool (..),
     CorporateAction (..),
+    MarketValuation (..),
     MatchPiece (..),
     MatchRule (..),
     MatchedDisposal (..),
@@ -46,6 +51,11 @@ formatUnitRate :: Text -> Rational -> Rational -> Text
 formatUnitRate targetCurrency totalAmount qty
   | qty <= 0 = ""
   | otherwise = " [@ " <> formatMoney targetCurrency (totalAmount / qty) <> "/share]"
+
+formatSignedMoney :: Text -> Rational -> Text
+formatSignedMoney targetCurrency amount
+  | roundToPence amount > 0 = "+" <> formatMoney targetCurrency amount
+  | otherwise = formatMoney targetCurrency amount
 
 formatPool :: Text -> Text -> S104Pool -> Text
 formatPool commodity targetCurrency pool =
@@ -122,6 +132,22 @@ formatMatchRule SameDay = "Same-day (s.105)"
 formatMatchRule (BedAndBreakfast acqDate) = "30-day B&B (" <> T.pack (show acqDate) <> ")"
 formatMatchRule Section104 = "Section 104 pool"
 
+renderAlignedTable :: [Bool] -> [Text] -> [[Text]] -> Maybe [Text] -> [Text]
+renderAlignedTable aligns headers rows mFooterRow =
+  let allRows = headers : rows ++ maybeToList mFooterRow
+      colWidths = map (foldl' max 0 . map T.length) (transpose allRows)
+      padCell isRight w txt =
+        let pad = T.replicate (max 0 (w - T.length txt)) " "
+         in if isRight then pad <> txt else txt <> pad
+      formatRow cells =
+        T.stripEnd $ "  " <> T.intercalate "   " (zipWith3 padCell aligns colWidths cells)
+      sepRow =
+        "  " <> T.intercalate "   " [T.replicate w "-" | w <- colWidths]
+      footerLines = case mFooterRow of
+        Nothing -> []
+        Just fRow -> [sepRow, formatRow fRow]
+   in [formatRow headers, sepRow] ++ map formatRow rows ++ footerLines
+
 renderPortfolioOverviewTable :: Text -> [PortfolioTaxYearSummary] -> [Text]
 renderPortfolioOverviewTable targetCurrency summaries =
   let aligns = [False, True, True, True, True, True, True, True]
@@ -149,18 +175,7 @@ renderPortfolioOverviewTable targetCurrency summaries =
               formatMoney targetCurrency ptys.netGain,
               taxableCell
             ]
-      rows = map mkRow summaries
-      allRows = headers : rows
-      colWidths = map (foldl' max 0 . map T.length) (transpose allRows)
-      padCell isRight w txt =
-        let pad = T.replicate (max 0 (w - T.length txt)) " "
-         in if isRight then pad <> txt else txt <> pad
-      formatRow cells =
-        "  " <> T.intercalate "   " (zipWith3 padCell aligns colWidths cells)
-      sepRow =
-        "  " <> T.intercalate "   " [T.replicate w "-" | w <- colWidths]
-   in ["Overview Across Tax Years:", formatRow headers, sepRow]
-        ++ map formatRow rows
+   in ("Overview Across Tax Years:" : renderAlignedTable aligns headers (map mkRow summaries) Nothing)
         ++ [""]
 
 renderDisposal :: Text -> (Int, MatchedDisposal) -> [Text]
@@ -359,9 +374,111 @@ wrapCommodityHeader comms =
         [] -> []
         t0 : rest -> stepLines rest (prefix <> t0)
 
--- | Render a plain-text UK CGT report across a portfolio of one or more commodities.
-renderPortfolioTextReport :: [Text] -> Text -> [CgtRow] -> Either String [Text]
-renderPortfolioTextReport requestedComms targetCurrency rows =
+renderFinalPoolsSection :: Text -> Map Text MarketValuation -> [(Text, S104Pool)] -> [Text]
+renderFinalPoolsSection targetCurrency valuations finalPools =
+  case finalPools of
+    [(comm, pool)] ->
+      let baseLine = "Final Section 104 pool: " <> formatPool comm targetCurrency pool
+          mktLines = case Map.lookup comm valuations of
+            Just val
+              | pool.qty > 0 ->
+                  let mktValue = pool.qty * val.unitPrice
+                      unrealised = mktValue - pool.cost
+                   in [ "  Market value: "
+                          <> formatMoney targetCurrency mktValue
+                          <> " [@ "
+                          <> formatMoney targetCurrency val.unitPrice
+                          <> "/share on "
+                          <> T.pack (show val.priceDate)
+                          <> "] | Unrealised gain/loss: "
+                          <> formatSignedMoney targetCurrency unrealised
+                      ]
+            _ -> []
+       in baseLine : mktLines
+    manyPools ->
+      let nonZeroPools = [(c, p) | (c, p) <- manyPools, p.qty > 0]
+          hasAnyValuation = any (\(c, _) -> Map.member c valuations) nonZeroPools
+       in if null nonZeroPools
+            then ["Final Section 104 pools: none (all holdings disposed)"]
+            else
+              if not hasAnyValuation
+                then
+                  "Final Section 104 pools:"
+                    : [ "  - " <> formatPool comm targetCurrency pool
+                      | (comm, pool) <- nonZeroPools
+                      ]
+                else renderValuedPoolsTable targetCurrency valuations nonZeroPools
+
+renderValuedPoolsTable :: Text -> Map Text MarketValuation -> [(Text, S104Pool)] -> [Text]
+renderValuedPoolsTable targetCurrency valuations nonZeroPools =
+  let aligns = [False, True, True, True, True, True, True]
+      headers = ["Asset", "Units", "Cost", "Avg Cost", "Value", "Price (Date)", "Unrealised"]
+      mkRow (comm, pool) =
+        let avgCost = formatMoney targetCurrency (pool.cost / pool.qty)
+         in case Map.lookup comm valuations of
+              Nothing ->
+                [ comm,
+                  formatShareQty pool.qty,
+                  formatMoney targetCurrency pool.cost,
+                  avgCost,
+                  "n/a",
+                  "n/a",
+                  "n/a"
+                ]
+              Just val ->
+                let mktVal = pool.qty * val.unitPrice
+                    unreal = mktVal - pool.cost
+                    priceWithDate =
+                      formatMoney targetCurrency val.unitPrice
+                        <> " ("
+                        <> T.pack (show val.priceDate)
+                        <> ")"
+                 in [ comm,
+                      formatShareQty pool.qty,
+                      formatMoney targetCurrency pool.cost,
+                      avgCost,
+                      formatMoney targetCurrency mktVal,
+                      priceWithDate,
+                      formatSignedMoney targetCurrency unreal
+                    ]
+      totalCost = sum [p.cost | (_, p) <- nonZeroPools]
+      pricedFigures =
+        [ (p.qty * val.unitPrice, p.qty * val.unitPrice - p.cost)
+        | (c, p) <- nonZeroPools,
+          Just val <- [Map.lookup c valuations]
+        ]
+      unpricedComms = [c | (c, _) <- nonZeroPools, not (Map.member c valuations)]
+      star = if null unpricedComms then "" else "*"
+      mTotalRow
+        | length nonZeroPools > 1 =
+            Just
+              [ "Total",
+                "",
+                formatMoney targetCurrency totalCost,
+                "",
+                formatMoney targetCurrency (sum (map fst pricedFigures)) <> star,
+                "",
+                formatSignedMoney targetCurrency (sum (map snd pricedFigures)) <> star
+              ]
+        | otherwise = Nothing
+      footnoteLines
+        | length nonZeroPools > 1 && not (null unpricedComms) =
+            ["  (* excludes unpriced holdings: " <> T.intercalate ", " unpricedComms <> ")"]
+        | otherwise = []
+   in "Final Section 104 pools:"
+        : renderAlignedTable aligns headers (map mkRow nonZeroPools) mTotalRow
+        ++ footnoteLines
+
+-- | Render a plain-text UK CGT report across a portfolio of one or more commodities,
+-- displaying current market values and unrealised gains/losses on non-empty final
+-- Section 104 pools when @valuations@ are available.
+renderPortfolioTextReportWithPrices ::
+  [Text] ->
+  Text ->
+  Map Text MarketValuation ->
+  [CgtRow] ->
+  Either String [Text]
+renderPortfolioTextReportWithPrices requestedComms targetCurrency valuations rows =
   case calculatePortfolioCgt requestedComms rows of
     Left err -> Left (formatCalcError err)
     Right report
@@ -404,20 +521,13 @@ renderPortfolioTextReport requestedComms targetCurrency rows =
                     overviewSection
                       ++ concatMap (renderPortfolioTaxYear targetCurrency report.corporateActions) report.taxYears
                       ++ orphanActionsSection
-              footerLines =
-                case report.finalPools of
-                  [(comm, pool)] ->
-                    ["Final Section 104 pool: " <> formatPool comm targetCurrency pool]
-                  manyPools ->
-                    let nonZeroPools = [(c, p) | (c, p) <- manyPools, p.qty > 0]
-                     in if null nonZeroPools
-                          then ["Final Section 104 pools: none (all holdings disposed)"]
-                          else
-                            "Final Section 104 pools:"
-                              : [ "  - " <> formatPool comm targetCurrency pool
-                                | (comm, pool) <- nonZeroPools
-                                ]
+              footerLines = renderFinalPoolsSection targetCurrency valuations report.finalPools
            in Right (headerLines ++ [""] ++ body ++ footerLines)
+
+-- | Render a plain-text UK CGT report across a portfolio of one or more commodities.
+renderPortfolioTextReport :: [Text] -> Text -> [CgtRow] -> Either String [Text]
+renderPortfolioTextReport requestedComms targetCurrency =
+  renderPortfolioTextReportWithPrices requestedComms targetCurrency Map.empty
 
 -- | Render a plain-text UK CGT report for a single commodity from chronological 'CgtRow's.
 renderTextReport :: Text -> Text -> [CgtRow] -> Either String [Text]

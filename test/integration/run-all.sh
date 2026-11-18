@@ -515,7 +515,7 @@ assert_contains "Spin-off text: costs £512" "Allowable costs: £512.00" "$out"
 assert_contains "Spin-off text: gains £608" "Total gains: £608.00" "$out"
 assert_contains "Spin-off text: GEHC spin-off action" "2023-01-04: Spin-off 5 GEHC from 10 GE (cost £800.00 -> £600.00 GE + £200.00 GEHC, 75.00% / 25.00%)" "$out"
 assert_contains "Spin-off text: GEV spin-off action" "2024-04-02: Spin-off 2.5 GEV from 10 GE (cost £600.00 -> £480.00 GE + £120.00 GEV, 80.00% / 20.00%)" "$out"
-assert_contains "Spin-off text: final pool 6 GE (£288)" "6 GE (cost £288.00)" "$out"
+assert_contains "Spin-off text: final pool 6 GE (£288 cost, £720 value, +£432 unrealised)" "GE 6 £288.00 £48.00 £720.00 £120.00 (2024-04-02) +£432.00" "$out"
 
 out=$("${HLEDGER_UKCGT[@]}" -f "$j_spin" -o cgtcalc -x)
 assert_contains "Spin-off cgtcalc (-x): GEHC gain £50" "GAIN of £50" "$out"

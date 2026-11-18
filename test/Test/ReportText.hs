@@ -153,5 +153,62 @@ testReportText =
             assertBool "Wraps onto indented continuation line" (any (T.isPrefixOf "  TICKER") ls)
             let txt = T.unlines ls
             assertBool "Final pools shows remaining TICKER02" (T.isInfixOf "Final Section 104 pools:\n  - 5 TICKER02" txt)
-            assertBool "Final pools omits depleted TICKER01" (not (T.isInfixOf "  - 0 TICKER01" (snd (T.breakOn "Final Section 104 pools:" txt))))
+            assertBool "Final pools omits depleted TICKER01" (not (T.isInfixOf "  - 0 TICKER01" (snd (T.breakOn "Final Section 104 pools:" txt)))),
+      testCase "Displays market value and unrealised gain/loss from P directives (and guards pre-split stale P)" $ do
+        -- 1. Single-commodity with 2-hop USD -> GBP P directives
+        singleJournal <-
+          readJournal'' $
+            T.unlines
+              [ "2024-06-01 Buy GOOG",
+                "  assets:broker  10 GOOG @ £100",
+                "  assets:cash    -£1000",
+                "P 2025-11-14 GOOG $200",
+                "P 2025-11-16 $ £0.75"
+              ]
+        let (sComms, sRows, sVals) = Lib.extractJournalPortfolioWithPrices defaultOptions singleJournal
+        case ReportText.renderPortfolioTextReportWithPrices sComms "£" sVals sRows of
+          Left err -> assertFailure err
+          Right ls -> do
+            let txt = T.unlines ls
+            assertBool
+              "Single-commodity shows market value (£1,500) and unrealised gain (+£500)"
+              (T.isInfixOf "Market value: £1,500.00 [@ £150.00/share on 2025-11-14] | Unrealised gain/loss: +£500.00" txt)
+
+        -- 2. Stale pre-split P directive before a subsequent stock split is ignored
+        staleSplitJournal <-
+          readJournal'' $
+            T.unlines
+              [ "2022-06-01 Buy GOOG",
+                "  assets:broker  1 GOOG @ £2000",
+                "  assets:cash    -£2000",
+                "P 2022-06-15 GOOG £2100",
+                "2022-07-18 20-for-1 split",
+                "  assets:broker  19 GOOG =* 20 GOOG",
+                "  equity:splits"
+              ]
+        let (_, _, staleVals) = Lib.extractJournalPortfolioWithPrices defaultOptions staleSplitJournal
+        assertBool "Pre-split P directive omitted after unpriced split" (null staleVals)
+
+        -- 3. Multi-commodity portfolio mixing priced gain, priced loss, and unpriced holding
+        multiJournal <-
+          readJournal'' $
+            T.unlines
+              [ "2024-06-01 Buy portfolio",
+                "  assets:broker  10 GOOG @ £100",
+                "  assets:broker  100 LLOY @ £1.00",
+                "  assets:broker  50 MONZO @ £8.00",
+                "  assets:cash    -£1500",
+                "P 2025-11-15 GOOG £140",
+                "P 2025-11-15 LLOY £0.85"
+              ]
+        let (mComms, mRows, mVals) = Lib.extractJournalPortfolioWithPrices defaultOptions multiJournal
+        case ReportText.renderPortfolioTextReportWithPrices mComms "£" mVals mRows of
+          Left err -> assertFailure err
+          Right ls -> do
+            let norm = T.unwords (T.words (T.unlines ls))
+            assertBool "GOOG row shows +£400.00 unrealised" (T.isInfixOf "GOOG 10 £1,000.00 £100.00 £1,400.00 £140.00 (2025-11-15) +£400.00" norm)
+            assertBool "LLOY row shows -£15.00 unrealised" (T.isInfixOf "LLOY 100 £100.00 £1.00 £85.00 £0.85 (2025-11-15) -£15.00" norm)
+            assertBool "MONZO row shows n/a for unpriced holding" (T.isInfixOf "MONZO 50 £400.00 £8.00 n/a n/a n/a" norm)
+            assertBool "Total row sums total cost (£1,500) and priced value (£1,485*) / unrealised (+£385*)" (T.isInfixOf "Total £1,500.00 £1,485.00* +£385.00*" norm)
+            assertBool "Footnote lists unpriced MONZO" (T.isInfixOf "(* excludes unpriced holdings: MONZO)" norm)
     ]

@@ -5,8 +5,10 @@ module Hledger.Ukcgt
     runApp,
 
     -- * Journal Extraction
+    extractJournalPortfolioWithPrices,
     extractJournalPortfolio,
     extractJournalRows,
+    readJournalPortfolioWithPrices,
     readJournalPortfolio,
     readJournalRows,
     resolveCommodities,
@@ -64,13 +66,15 @@ import Hledger.Ukcgt.Export
   )
 import Hledger.Ukcgt.Extract
   ( extractJournalPortfolio,
+    extractJournalPortfolioWithPrices,
     extractJournalRows,
     processTxn,
     readJournalPortfolio,
+    readJournalPortfolioWithPrices,
     readJournalRows,
     resolveCommodities,
   )
-import Hledger.Ukcgt.Report.Text (renderPortfolioTextReport)
+import Hledger.Ukcgt.Report.Text (renderPortfolioTextReportWithPrices)
 import Hledger.Ukcgt.Types
   ( CgtRow (..),
     RestructuringRow (..),
@@ -92,14 +96,17 @@ runApp :: (Text -> IO ()) -> Options -> IO ()
 runApp outputFn opts = do
   either die pure (validateExecOptions opts)
   journalPath <- resolveJournalPath opts.journalFile >>= either die pure
-  (resolvedComms, chronologicalRows) <-
-    readJournalPortfolio journalPath opts >>= either die pure
+  (resolvedComms, chronologicalRows, valuations) <-
+    readJournalPortfolioWithPrices journalPath opts >>= either die pure
   let resolvedSet = Set.fromList resolvedComms
       keepResolved row = null resolvedComms || Set.member (cgtRowCommodity row) resolvedSet
       formatRow = rowToLineWithCurrency opts.targetCurrency opts.outputFormat
   outputRows <- case opts.outputFormat of
     OutputText ->
-      either die pure (renderPortfolioTextReport resolvedComms opts.targetCurrency chronologicalRows)
+      either
+        die
+        pure
+        (renderPortfolioTextReportWithPrices resolvedComms opts.targetCurrency valuations chronologicalRows)
     OutputWebCgtCalculator -> do
       (warns, approxRows) <- either (die . formatCalcError) pure (approximateSpinOffs chronologicalRows)
       mapM_ (TIO.hPutStrLn stderr) warns

@@ -77,8 +77,9 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
     summary totals (proceeds, allowable costs, gains/losses including the
     `2024/25` pre-/post-30 October 2024 rate-period split, Annual Exempt Amount,
     and closing Section 104 pools), corporate actions (splits, consolidations,
-    and spin-offs), and a disposal-by-disposal matching breakdown with per-share
-    unit rates.
+    and spin-offs), a disposal-by-disposal matching breakdown with per-share
+    unit rates, and current market values / unrealised gains and losses on
+    remaining Section 104 holdings when `P` market-price directives are present.
   - `cgtcalculator.com`: Tab-separated output (compatible with
     https://cgtcalculator.com). **No header.** Stock splits and consolidations
     are pre-rebased into post-split share quantities and unit prices (avoiding
