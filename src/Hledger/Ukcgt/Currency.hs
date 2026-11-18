@@ -7,7 +7,6 @@ module Hledger.Ukcgt.Currency
 where
 
 import Data.Char (GeneralCategory (CurrencySymbol), generalCategory, isAsciiUpper)
-import qualified Data.Currency as DC
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
@@ -15,12 +14,11 @@ import qualified Data.Text as T
 import qualified Hledger.Data.Currency as HC
 import Hledger.Data.Types (CommoditySymbol)
 
-isoAndHledgerCurrencyCodes :: Set Text
-isoAndHledgerCurrencyCodes =
+hledgerCurrencyCodes :: Set Text
+hledgerCurrencyCodes =
   Set.fromList $
     "GBX"
-      : [T.pack (show (DC.alpha c)) | c <- DC.currencies]
-      ++ [T.toUpper code | (_, code, _) <- HC.currencies, not (T.null code)]
+      : [T.toUpper code | (_, code, _) <- HC.currencies, not (T.null code)]
 
 nonTickerCurrencySymbols :: Set Text
 nonTickerCurrencySymbols =
@@ -35,8 +33,9 @@ nonTickerCurrencySymbols =
 -- chargeable investment asset) for automatic commodity discovery.
 --
 -- Checks the configured target currency, Unicode currency symbols (@£@, @$@, @€@, ...),
--- all ISO 4217 codes from @currency-codes@, @hledger@ currency codes and non-uppercase
--- currency symbols (@kr@, @zł@, ...), and UK pence (@GBX@ / @GBp@).
+-- @hledger@'s built-in world currency codes and non-uppercase currency symbols
+-- (@kr@, @zł@, ...), and UK pence (@GBX@ / @GBp@). Precious metals (@XAU@, @XAG@, ...)
+-- are intentionally not excluded.
 isCurrencyCommodity :: Text -> CommoditySymbol -> Bool
 isCurrencyCommodity targetCurr comm =
   let stripped = T.strip comm
@@ -45,7 +44,7 @@ isCurrencyCommodity targetCurr comm =
         || stripped == targetCurr
         || upper == T.toUpper targetCurr
         || T.any (\ch -> generalCategory ch == CurrencySymbol) stripped
-        || Set.member upper isoAndHledgerCurrencyCodes
+        || Set.member upper hledgerCurrencyCodes
         || Set.member stripped nonTickerCurrencySymbols
 
 -- | Whether a target currency string denotes Pounds Sterling (@£@ or @GBP@, case-insensitive).

@@ -449,13 +449,13 @@ testMultiCommodityDiscovery :: TestTree
 testMultiCommodityDiscovery =
   testGroup
     "Multi-commodity discovery & fee apportionment"
-    [ testCase "isCurrencyCommodity excludes ISO-4217/symbols/pence while keeping equity & crypto tickers" $ do
+    [ testCase "isCurrencyCommodity excludes hledger currencies/symbols/pence while keeping equity, bullion & crypto tickers" $ do
         mapM_
           (\curr -> assertBool ("Expected currency: " ++ T.unpack curr) (Lib.isCurrencyCommodity "£" curr))
           ["£", "$", "€", "¥", "US$", "HK$", "₹", "GBP", "gbp", "GBp", "GBX", "USD", "EUR", "CHF", "JPY", "PLN", "COP", "ALL", "GGP", "JEP", "IMP", "kr", "zł", "Kč", "lei", "Ft"]
         mapM_
           (\ticker -> assertBool ("Expected non-currency ticker: " ++ T.unpack ticker) (not (Lib.isCurrencyCommodity "£" ticker)))
-          ["GOOG", "MSFT", "AAPL", "TOKENG", "TOKENH", "V", "L", "P", "Q", "R", "S", "MT", "RM", "KM"],
+          ["GOOG", "MSFT", "AAPL", "TOKENG", "TOKENH", "XAU", "XAG", "V", "L", "P", "Q", "R", "S", "MT", "RM", "KM"],
       testCase "Auto-discovers non-currency commodities in matched accounts and respects explicit -c overrides" $ do
         journal <-
           readJournal'' $

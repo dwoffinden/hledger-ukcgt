@@ -46,9 +46,10 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
   - Commodity symbol to calculate gains for (e.g. `-c GOOG`).
   - Optional and repeatable (e.g. `-c GOOG -c MSFT`).
   - When omitted, auto-discovers all non-currency commodities appearing in
-    postings matched by `--account` (excluding ISO 4217 currency codes, currency
-    symbols, and pence codes `GBX`/`GBp`). If you hold a security whose ticker
-    collides with an ISO 4217 currency code (e.g. `COP` or `ALL`), pass `-c`
+    postings matched by `--account` (excluding `hledger`'s built-in world
+    currency codes, currency symbols, and pence codes `GBX`/`GBp`, while still
+    including bullion codes such as `XAU`/`XAG`). If you hold a security whose
+    ticker collides with a currency code (e.g. `COP` or `ALL`), pass `-c`
     explicitly to include it.
 - `--target-currency SYMBOL`
   - Target currency for all calculations.
