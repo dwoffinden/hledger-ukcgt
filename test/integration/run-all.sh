@@ -503,7 +503,7 @@ fi
 
 echo "=== Spin-offs (GE -> GEHC & GEV) & Version ==="
 ver_out=$("${HLEDGER_UKCGT[@]}" --version)
-assert_contains "CLI --version reports hledger-ukcgt 4" "hledger-ukcgt 4" "$ver_out"
+assert_contains "CLI --version reports hledger-ukcgt 0.5.0" "hledger-ukcgt 0.5.0" "$ver_out"
 
 j_spin="$FIXTURES_DIR/spinoff-ge.journal"
 
