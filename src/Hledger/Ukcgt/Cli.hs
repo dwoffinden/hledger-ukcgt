@@ -26,6 +26,7 @@ import Hledger.Query
     parseQuery,
     queryIsDateOrDate2,
   )
+import Hledger.Ukcgt.Eri (defaultEriDir, resolveEriFiles)
 import Hledger.Ukcgt.Export (OutputFormat (..))
 import Hledger.Utils.Regex (Regexp, reString, toRegexCI, toRegexCI')
 import Options.Applicative
@@ -171,85 +172,94 @@ hledgerDebugParser =
 -- | Command-line 'Options' parser.
 optionsParser :: Parser Options
 optionsParser =
-  ( Options
-      <$> optional
-        ( strOption
-            ( long "file"
-                <> short 'f'
-                <> help "Path to hledger journal (optional, defaults to LEDGER_FILE or ~/.hledger.journal)"
-                <> metavar "FILE"
-            )
-        )
-      <*> many
-        ( T.pack
-            <$> strOption
-              ( long "commodity"
-                  <> short 'c'
-                  <> help "Commodity symbol to include (repeatable; defaults to all non-currency commodities in matched accounts)"
-                  <> metavar "SYMBOL"
-              )
-        )
-      <*> ( T.pack
-              <$> strOption
-                ( long "target-currency"
-                    <> help "Target currency for all calculations (e.g. GBP, default: £)"
-                    <> value "£"
-                    <> metavar "SYMBOL"
+  let eriFileHelp =
+        "Path to Excess Reported Income (ERI) CSV file or directory (cgt-calc format; repeatable)"
+          ++ maybe "" (\p -> " (default: " ++ p ++ ")") defaultEriDir
+   in ( Options
+          <$> optional
+            ( strOption
+                ( long "file"
+                    <> short 'f'
+                    <> help "Path to hledger journal (optional, defaults to LEDGER_FILE or ~/.hledger.journal)"
+                    <> metavar "FILE"
                 )
-          )
-      <*> option
-        accountQueryReader
-        ( long "account"
-            <> short 'a'
-            <> help "Account regex or hledger query for taxable assets"
-            <> value defaultAccountQuery
-            <> showDefaultWith (const (T.unpack defaultAccountQueryText))
-            <> metavar "ACCOUNT_QUERY"
-        )
-      <*> option
-        regexpReader
-        ( long "fees"
-            <> help "Regex for fees accounts"
-            <> value defaultFeesRegex
-            <> showRegexDefault
-            <> metavar "FEES_REGEX"
-        )
-      <*> option
-        regexpReader
-        ( long "stamp-duty"
-            <> help "Regex for stamp duty accounts"
-            <> value defaultStampDutyRegex
-            <> showRegexDefault
-            <> metavar "STAMP_DUTY_REGEX"
-        )
-      <*> many
-        ( strOption
-            ( long "eri-file"
-                <> help "Path to Excess Reported Income (ERI) CSV file or directory (cgt-calc format; repeatable)"
-                <> metavar "PATH"
             )
-        )
-      <*> option
-        outputFormatReader
-        ( long "output"
-            <> short 'o'
-            <> help "Output format: text, cgtcalculator.com, cgt-calc, cgtcalc, debug (default: text)"
-            <> value OutputText
-            <> metavar "FORMAT"
-        )
-      <*> switch
-        ( long "exec"
-            <> short 'x'
-            <> help "Execute the external calculator selected via -o (cgt-calc or cgtcalc) directly with generated input files"
-        )
-      <*> many
-        ( strArgument
-            ( metavar "EXEC_ARGS..."
-                <> help "Extra arguments forwarded to the external calculator when --exec is set (pass after --)"
+          <*> many
+            ( T.pack
+                <$> strOption
+                  ( long "commodity"
+                      <> short 'c'
+                      <> help "Commodity symbol to include (repeatable; defaults to all non-currency commodities in matched accounts)"
+                      <> metavar "SYMBOL"
+                  )
             )
-        )
-  )
-    <* hledgerDebugParser
+          <*> ( T.pack
+                  <$> strOption
+                    ( long "target-currency"
+                        <> help "Target currency for all calculations (e.g. GBP, default: £)"
+                        <> value "£"
+                        <> metavar "SYMBOL"
+                    )
+              )
+          <*> option
+            accountQueryReader
+            ( long "account"
+                <> short 'a'
+                <> help "Account regex or hledger query for taxable assets"
+                <> value defaultAccountQuery
+                <> showDefaultWith (const (T.unpack defaultAccountQueryText))
+                <> metavar "ACCOUNT_QUERY"
+            )
+          <*> option
+            regexpReader
+            ( long "fees"
+                <> help "Regex for fees accounts"
+                <> value defaultFeesRegex
+                <> showRegexDefault
+                <> metavar "FEES_REGEX"
+            )
+          <*> option
+            regexpReader
+            ( long "stamp-duty"
+                <> help "Regex for stamp duty accounts"
+                <> value defaultStampDutyRegex
+                <> showRegexDefault
+                <> metavar "STAMP_DUTY_REGEX"
+            )
+          <*> ( flip (resolveEriFiles defaultEriDir)
+                  <$> many
+                    ( strOption
+                        ( long "eri-file"
+                            <> help eriFileHelp
+                            <> metavar "PATH"
+                        )
+                    )
+                  <*> switch
+                    ( long "no-eri"
+                        <> help "Disable built-in default Excess Reported Income (ERI) data"
+                    )
+              )
+          <*> option
+            outputFormatReader
+            ( long "output"
+                <> short 'o'
+                <> help "Output format: text, cgtcalculator.com, cgt-calc, cgtcalc, debug (default: text)"
+                <> value OutputText
+                <> metavar "FORMAT"
+            )
+          <*> switch
+            ( long "exec"
+                <> short 'x'
+                <> help "Execute the external calculator selected via -o (cgt-calc or cgtcalc) directly with generated input files"
+            )
+          <*> many
+            ( strArgument
+                ( metavar "EXEC_ARGS..."
+                    <> help "Extra arguments forwarded to the external calculator when --exec is set (pass after --)"
+                )
+            )
+      )
+        <* hledgerDebugParser
 
 versionOption :: Parser (a -> a)
 versionOption =

@@ -73,14 +73,20 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
   - Path to an Excess Reported Income (ERI) CSV file or directory of `*.csv`
     files in `cgt-calc`'s 4-column format (`ISIN`,
     `Fund Reporting Period End Date`, `Currency`,
-    `Excess of reporting income over distribution`). Repeatable (later files
-    override earlier rows for the same `(ISIN, date)`).
+    `Excess of reporting income over distribution`). Repeatable; later files
+    augment and override earlier rows for the same `(ISIN, date)`.
   - Applies offshore reporting fund ERI cost-basis uplifts to Section 104 pools
     in native `-o text` reports (Offshore Funds (Tax) Regulations 2009, regs 94
     & 99) for commodities tagged with `; isin:`, converting foreign-currency ERI
     via your journal's `P` FX directives on the 6-month fund distribution date.
-  - Inside `nix develop`, `$CGT_CALC_ERI_DIR` points directly to `cgt-calc`'s
-    bundled ERI CSV directory (`hledger-ukcgt --eri-file "$CGT_CALC_ERI_DIR"`).
+  - When built with Nix (`flake.nix`), `cgt-calc`'s ERI CSV tables are bundled
+    as the default automatically; inside `nix develop`, `$CGT_CALC_ERI_DIR`
+    points to the same CSV directory for `cabal run`. Outside Nix, you can
+    download the ERI CSVs from
+    [`cgt-calc`'s `resources/eri` directory](https://github.com/cgt-calc/capital-gains-calculator/tree/v4.0.0/cgt_calc/resources/eri).
+- `--no-eri`
+  - Disable the compile-time default ERI directory (can still be combined with
+    explicit `--eri-file` flags to load only your own ERI CSVs).
 - `-V, --version`
   - Show version information.
 - `-o, --output FORMAT`

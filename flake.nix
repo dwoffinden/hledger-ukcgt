@@ -49,11 +49,26 @@
         in
         import patchedNixpkgs { inherit system; };
       packageName = "hledger-ukcgt";
+      eriDataFor =
+        pkgs:
+        pkgs.runCommand "cgt-calc-eri-data" { } ''
+          mkdir -p $out
+          cp ${pkgs.cgt-calc}/lib/python*/site-packages/cgt_calc/resources/eri/*.csv $out/
+        '';
     in
     {
-      packages = forEachSystem (system: {
-        default = (pkgsFor system).haskellPackages.callCabal2nix packageName ./. { };
-      });
+      packages = forEachSystem (
+        system:
+        let
+          pkgs = pkgsFor system;
+          eriData = eriDataFor pkgs;
+        in
+        {
+          default = (pkgs.haskellPackages.callCabal2nix packageName ./. { }).overrideAttrs {
+            DEFAULT_ERI_DIR = "${eriData}";
+          };
+        }
+      );
 
       checks = forEachSystem (
         system:
@@ -106,7 +121,7 @@
                 LANG = "en_US.UTF-8";
               }
               ''
-                export CGT_CALC_ERI_DIR="$(echo ${pkgs.cgt-calc}/lib/python*/site-packages/cgt_calc/resources/eri)"
+                export CGT_CALC_ERI_DIR="${eriDataFor pkgs}"
                 bash ${./test/integration}/run-all.sh \
                   ${./test/fixtures} \
                   hledger-ukcgt
@@ -160,7 +175,7 @@
           default = pkgs.mkShell {
             shellHook = ''
               ${checks.shellHook}
-              export CGT_CALC_ERI_DIR="$(echo ${pkgs.cgt-calc}/lib/python*/site-packages/cgt_calc/resources/eri)"
+              export CGT_CALC_ERI_DIR="${eriDataFor pkgs}"
             '';
 
             buildInputs =

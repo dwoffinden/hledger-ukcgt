@@ -547,11 +547,28 @@ if [[ -z "${CGT_CALC_ERI_DIR:-}" ]]; then
   CGT_CALC_ERI_DIR="$(echo "$cgt_calc_prefix"/lib/python*/site-packages/cgt_calc/resources/eri)"
 fi
 
-out_eri_native=$("${HLEDGER_UKCGT[@]}" -f "$j_eri" --eri-file "$CGT_CALC_ERI_DIR" -o text)
+out_eri_native=$("${HLEDGER_UKCGT[@]}" -f "$j_eri" --no-eri --eri-file "$CGT_CALC_ERI_DIR" -o text)
 assert_contains "ERI native text 2023/24: WLDS ERI £9.01" "Total ERI for 2023/24: £9.01" "$out_eri_native"
 assert_contains "ERI native text 2023/24: WLDS cost uplifted to £509.01" "Allowable cost: £509.01 | Gain: £90.99" "$out_eri_native"
 assert_contains "ERI native text 2024/25: VANGMSI ERI £5.22" "Total ERI for 2024/25: £5.22" "$out_eri_native"
 assert_contains "ERI native text 2024/25: VANGMSI cost uplifted to £20,005.22" "Allowable cost: £20,005.22 | Gain: £1,994.78" "$out_eri_native"
+
+# When built via flake.nix, DEFAULT_ERI_DIR is baked in at compile time (no --eri-file needed)
+if "${HLEDGER_UKCGT[@]}" --help | grep -qF "cgt-calc-eri-data"; then
+  out_eri_baked=$("${HLEDGER_UKCGT[@]}" -f "$j_eri" -o text)
+  assert_contains "ERI baked-in default 2023/24: WLDS ERI £9.01" "Total ERI for 2023/24: £9.01" "$out_eri_baked"
+  assert_contains "ERI baked-in default 2024/25: VANGMSI ERI £5.22" "Total ERI for 2024/25: £5.22" "$out_eri_baked"
+
+  out_no_eri=$("${HLEDGER_UKCGT[@]}" -f "$j_eri" --no-eri -o text)
+  assert_contains "ERI --no-eri 2023/24: unadjusted WLDS cost £500" "Allowable cost: £500.00 | Gain: £100.00" "$out_no_eri"
+  assert_contains "ERI --no-eri 2024/25: unadjusted VANGMSI cost £20,000" "Allowable cost: £20,000.00 | Gain: £2,000.00" "$out_no_eri"
+  if echo "$out_no_eri" | grep -qF "Excess Reported Income"; then
+    fail "ERI --no-eri: unexpectedly emitted Excess Reported Income section"
+    echo "$out_no_eri" >&2
+  else
+    pass "ERI --no-eri: omits Excess Reported Income section"
+  fi
+fi
 
 raw_eri=$("${HLEDGER_UKCGT[@]}" -f "$j_eri" -o cgt-calc)
 assert_contains "ERI RAW header includes Market column" "Date,Action,Symbol,Quantity,Price,Fees,Currency,Market" "$raw_eri"

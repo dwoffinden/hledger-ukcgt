@@ -22,6 +22,8 @@ module Hledger.Ukcgt
     -- * Excess Reported Income (ERI)
     EriRecord (..),
     ResolvedEri (..),
+    defaultEriDir,
+    resolveEriFiles,
     eriDistributionDate,
     parseEriCsv,
     loadEriFiles,
@@ -73,9 +75,11 @@ import Hledger.Ukcgt.Currency (isCurrencyCommodity)
 import Hledger.Ukcgt.Eri
   ( EriRecord (..),
     ResolvedEri (..),
+    defaultEriDir,
     eriDistributionDate,
     loadEriFiles,
     parseEriCsv,
+    resolveEriFiles,
     resolveEriRecords,
   )
 import Hledger.Ukcgt.Export

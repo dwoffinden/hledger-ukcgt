@@ -1,3 +1,5 @@
+{-# LANGUAGE TemplateHaskell #-}
+
 -- | Excess Reported Income (ERI) CSV loading and journal FX resolution for UK
 -- offshore reporting funds (Offshore Funds (Tax) Regulations 2009, regs 94 & 99).
 --
@@ -6,6 +8,8 @@
 module Hledger.Ukcgt.Eri
   ( EriRecord (..),
     ResolvedEri (..),
+    defaultEriDir,
+    resolveEriFiles,
     eriDistributionDate,
     parseEriCsv,
     loadEriFiles,
@@ -19,7 +23,7 @@ import Data.Char (toLower)
 import Data.List (elemIndex, sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Maybe (fromMaybe, listToMaybe, maybeToList)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
@@ -29,9 +33,31 @@ import Hledger.Data.Types (CommoditySymbol, Quantity)
 import Hledger.Data.Valuation (PriceOracle)
 import Hledger.Ukcgt.Currency (currencyCodeAliases, targetCurrencyIsoCode)
 import Hledger.Ukcgt.Types (CommodityMeta (..))
+import Language.Haskell.TH (runIO)
 import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
+import System.Environment (lookupEnv)
 import System.FilePath (takeExtension, (</>))
 import Text.Read (readMaybe)
+
+-- | Compile-time default ERI directory baked in via the @DEFAULT_ERI_DIR@ build-time
+-- environment variable (e.g. from @flake.nix@'s data-only @cgt-calc-eri-data@
+-- derivation). 'Nothing' on plain Hackage / Cabal builds without @DEFAULT_ERI_DIR@.
+defaultEriDir :: Maybe FilePath
+defaultEriDir =
+  $( do
+       mDir <- runIO (lookupEnv "DEFAULT_ERI_DIR")
+       case mDir of
+         Just p | not (null p) -> [|Just p|]
+         _ -> [|Nothing|]
+   )
+
+-- | Resolve the effective ordered list of ERI paths from an optional baked-in default
+-- directory, @--no-eri@, and explicit @--eri-file@ paths (explicit paths come last so
+-- they augment and override entries in the baked-in default).
+resolveEriFiles :: Maybe FilePath -> Bool -> [FilePath] -> [FilePath]
+resolveEriFiles mDefault disableDefault explicitPaths
+  | disableDefault = explicitPaths
+  | otherwise = maybeToList mDefault ++ explicitPaths
 
 -- | A raw Excess Reported Income (ERI) entry parsed from a @cgt-calc@-compatible CSV.
 data EriRecord = EriRecord

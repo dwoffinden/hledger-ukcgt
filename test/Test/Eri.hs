@@ -2,6 +2,7 @@ module Test.Eri (testEri) where
 
 import Control.Monad (void)
 import Data.Either (isLeft)
+import Data.Maybe (maybeToList)
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
 import Data.Time (fromGregorian)
@@ -261,9 +262,26 @@ testEriCalculation =
             assertBool "Shows orphan ERI header" (T.isInfixOf "Excess Reported Income (in tax years without disposals):" txt)
             assertBool "Groups under distribution tax year 2024/25" (T.isInfixOf "Tax Year 2024/25:" txt)
             assertBool "Shows uplifted final pool cost £20,005.22" (T.isInfixOf "100 VANGMSI (cost £20,005.22)" txt),
-      testCase "CLI parser accepts repeatable --eri-file flags" $
+      testCase "resolveEriFiles combines baked-in default, --no-eri, and explicit --eri-file flags" $ do
+        assertEqual "Nothing + no explicit -> []" [] (Lib.resolveEriFiles Nothing False [])
+        assertEqual "Nothing + explicit -> explicit" ["a.csv"] (Lib.resolveEriFiles Nothing False ["a.csv"])
+        assertEqual "Default + no explicit -> [default]" ["/baked"] (Lib.resolveEriFiles (Just "/baked") False [])
+        assertEqual "Default + explicit -> default then explicit" ["/baked", "a.csv"] (Lib.resolveEriFiles (Just "/baked") False ["a.csv"])
+        assertEqual "--no-eri drops baked-in default" [] (Lib.resolveEriFiles (Just "/baked") True [])
+        assertEqual "--no-eri keeps explicit --eri-file paths" ["a.csv"] (Lib.resolveEriFiles (Just "/baked") True ["a.csv"]),
+      testCase "CLI parser accepts repeatable --eri-file and --no-eri flags" $ do
         case execParserPure defaultPrefs cliParserInfo ["--eri-file", "a.csv", "--eri-file", "eri-dir"] of
-          Success opts -> assertEqual "Captures both ERI paths in order" ["a.csv", "eri-dir"] opts.eriFiles
+          Success opts ->
+            assertEqual
+              "Appends explicit ERI paths after any baked-in default"
+              (maybeToList Lib.defaultEriDir ++ ["a.csv", "eri-dir"])
+              opts.eriFiles
+          other -> assertFailure $ "Expected CLI parse success, got: " ++ show (void other)
+        case execParserPure defaultPrefs cliParserInfo ["--no-eri"] of
+          Success opts -> assertEqual "--no-eri clears default ERI directory" [] opts.eriFiles
+          other -> assertFailure $ "Expected CLI parse success, got: " ++ show (void other)
+        case execParserPure defaultPrefs cliParserInfo ["--no-eri", "--eri-file", "custom.csv"] of
+          Success opts -> assertEqual "--no-eri with --eri-file keeps only explicit file" ["custom.csv"] opts.eriFiles
           other -> assertFailure $ "Expected CLI parse success, got: " ++ show (void other)
     ]
 
