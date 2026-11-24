@@ -1,12 +1,16 @@
 -- | Extract normalized 'CgtRow' events (acquisitions, disposals, splits/consolidations,
 -- and corporate spin-offs) from a parsed @hledger@ 'Journal'.
 module Hledger.Ukcgt.Extract
-  ( resolveCommodities,
+  ( ExtractedPortfolio (..),
+    resolveCommodities,
     expandSpinOffFamilies,
+    extractCommodityMeta,
     extractLatestPrices,
+    extractJournalPortfolioData,
     extractJournalPortfolioWithPrices,
     extractJournalPortfolio,
     extractJournalRows,
+    readJournalPortfolioData,
     readJournalPortfolioWithPrices,
     readJournalPortfolio,
     readJournalRows,
@@ -23,7 +27,7 @@ import Data.Decimal (roundTo)
 import Data.List (sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
@@ -42,6 +46,7 @@ import Hledger.Data.Types
     acommodity,
     acost,
     aquantity,
+    jdeclaredcommoditytags,
     jpricedirectives,
     jtxns,
     paccount,
@@ -68,11 +73,23 @@ import Hledger.Ukcgt.Cli
 import Hledger.Ukcgt.Currency (isCurrencyCommodity)
 import Hledger.Ukcgt.Types
   ( CgtRow (..),
+    CommodityMeta (..),
     RestructuringRow (..),
     SpinOffRow (..),
     TradeRow (..),
     TradeType (..),
   )
+
+-- | Extracted portfolio data from a @hledger@ 'Journal': resolved target commodities,
+-- chronological CGT events, latest @P@-directive valuations, and declared @commodity@
+-- directive metadata (@isin:@, @market:@).
+data ExtractedPortfolio = ExtractedPortfolio
+  { resolvedCommodities :: [CommoditySymbol],
+    rows :: [CgtRow],
+    valuations :: Map CommoditySymbol MarketValuation,
+    commodityMeta :: Map CommoditySymbol CommodityMeta
+  }
+  deriving (Eq, Show)
 
 amountHasCommodity :: CommoditySymbol -> Amount -> Bool
 amountHasCommodity comm amt = acommodity amt == comm
@@ -223,18 +240,36 @@ extractLatestPrices oracle opts journal comms rows =
             unitPrice = toRational rate
           }
 
--- | Extract resolved target commodities, chronological 'CgtRow's, and latest @P@-directive
--- 'MarketValuation's from a parsed @hledger@ 'Journal'.
+-- | Extract @isin:@ and @market:@ metadata tags from declared @commodity@ directives
+-- in a parsed @hledger@ 'Journal' (case-insensitive tag names, uppercased values).
+extractCommodityMeta :: Journal -> Map CommoditySymbol CommodityMeta
+extractCommodityMeta journal =
+  Map.mapMaybe parseTags (jdeclaredcommoditytags journal)
+  where
+    findTag name tags =
+      listToMaybe
+        [ T.toUpper trimmed
+        | (k, v) <- tags,
+          T.toLower k == name,
+          let trimmed = T.strip v,
+          not (T.null trimmed)
+        ]
+    parseTags tags =
+      let mIsin = findTag "isin" tags
+          mMarket = findTag "market" tags
+       in if isJust mIsin || isJust mMarket
+            then Just CommodityMeta {isin = mIsin, market = mMarket}
+            else Nothing
+
+-- | Extract resolved target commodities, chronological 'CgtRow's, latest @P@-directive
+-- 'MarketValuation's, and declared @commodity@ directive metadata from a parsed @hledger@ 'Journal'.
 --
 -- Note: we pass @False@ to 'journalPriceOracle' so @hledger@ uses only explicit @P@
 -- market-price directives rather than inferring market prices from historical @\@@ / @\@\@@
 -- trade costs (whose shorter 1-hop graph path would otherwise shadow newer 2-hop USD @P@
 -- directives across currency conversions or pre-consolidation trades).
-extractJournalPortfolioWithPrices ::
-  Options ->
-  Journal ->
-  ([CommoditySymbol], [CgtRow], Map CommoditySymbol MarketValuation)
-extractJournalPortfolioWithPrices opts rawJournal =
+extractJournalPortfolioData :: Options -> Journal -> ExtractedPortfolio
+extractJournalPortfolioData opts rawJournal =
   let journal = journalPostingsAddAccountTags rawJournal
       resolvedComms = resolveCommodities opts journal
       extractionComms = expandSpinOffFamilies opts journal resolvedComms
@@ -250,7 +285,23 @@ extractJournalPortfolioWithPrices opts rawJournal =
           else foldl' step (Map.empty, []) relevantTxns
       rows = reverse revRows
       valuations = extractLatestPrices oracle opts journal resolvedComms rows
-   in (resolvedComms, rows, valuations)
+      commodityMeta = extractCommodityMeta journal
+   in ExtractedPortfolio
+        { resolvedCommodities = resolvedComms,
+          rows = rows,
+          valuations = valuations,
+          commodityMeta = commodityMeta
+        }
+
+-- | Extract resolved target commodities, chronological 'CgtRow's, and latest @P@-directive
+-- 'MarketValuation's from a parsed @hledger@ 'Journal'.
+extractJournalPortfolioWithPrices ::
+  Options ->
+  Journal ->
+  ([CommoditySymbol], [CgtRow], Map CommoditySymbol MarketValuation)
+extractJournalPortfolioWithPrices opts rawJournal =
+  let ep = extractJournalPortfolioData opts rawJournal
+   in (ep.resolvedCommodities, ep.rows, ep.valuations)
 
 -- | Extract resolved target commodities and chronological 'CgtRow's from a parsed @hledger@ 'Journal'.
 extractJournalPortfolio :: Options -> Journal -> ([CommoditySymbol], [CgtRow])
@@ -268,14 +319,20 @@ extractJournalRows :: Options -> Journal -> [CgtRow]
 extractJournalRows opts rawJournal = snd (extractJournalPortfolio opts rawJournal)
 
 -- | Read a journal file from disk and extract resolved commodities, chronological 'CgtRow's,
+-- latest @P@-directive 'MarketValuation's, and declared @commodity@ directive metadata.
+readJournalPortfolioData :: FilePath -> Options -> IO (Either String ExtractedPortfolio)
+readJournalPortfolioData journalPath opts = do
+  jRes <- runExceptT $ readJournalFile definputopts journalPath
+  pure $ fmap (extractJournalPortfolioData opts) jRes
+
+-- | Read a journal file from disk and extract resolved commodities, chronological 'CgtRow's,
 -- and latest @P@-directive 'MarketValuation's.
 readJournalPortfolioWithPrices ::
   FilePath ->
   Options ->
   IO (Either String ([CommoditySymbol], [CgtRow], Map CommoditySymbol MarketValuation))
-readJournalPortfolioWithPrices journalPath opts = do
-  jRes <- runExceptT $ readJournalFile definputopts journalPath
-  pure $ fmap (extractJournalPortfolioWithPrices opts) jRes
+readJournalPortfolioWithPrices journalPath opts =
+  fmap (\ep -> (ep.resolvedCommodities, ep.rows, ep.valuations)) <$> readJournalPortfolioData journalPath opts
 
 -- | Read a journal file from disk and extract resolved commodities + chronological 'CgtRow's.
 readJournalPortfolio :: FilePath -> Options -> IO (Either String ([CommoditySymbol], [CgtRow]))

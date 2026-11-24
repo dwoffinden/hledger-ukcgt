@@ -1,6 +1,7 @@
 -- | Core normalized transaction row types extracted from a @hledger@ journal.
 module Hledger.Ukcgt.Types
-  ( TradeType (..),
+  ( CommodityMeta (..),
+    TradeType (..),
     TradeRow (..),
     RestructuringRow (..),
     SpinOffRow (..),
@@ -18,6 +19,16 @@ import Data.Time (Day)
 import Hledger.Data.Types (Quantity)
 import Hledger.Ukcgt.Printf ()
 import Text.Printf (printf)
+
+-- | Optional security metadata extracted from @hledger@ @commodity@ directive tags
+-- (@; isin: ...@, @; market: ...@).
+data CommodityMeta = CommodityMeta
+  { -- | Uppercased ISIN identifier (e.g. @"IE00BF4RFH31"@), if declared via an @isin:@ tag.
+    isin :: Maybe Text,
+    -- | Uppercased exchange/market code (e.g. @"LSE"@ or @"US"@), if declared via a @market:@ tag.
+    market :: Maybe Text
+  }
+  deriving (Eq, Show)
 
 -- | Direction of a market acquisition or disposal.
 data TradeType = Buy | Sell

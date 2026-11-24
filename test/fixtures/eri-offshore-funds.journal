@@ -1,0 +1,33 @@
+; Synthetic test fixture for commodity directive ISIN & Market metadata
+; passed to cgt-calc (RAW Market column + --isin-translation-file), triggering
+; cgt-calc's bundled Excess Reported Income (ERI) calculation:
+;
+;   1. VANGMSI (IE00B3X1LS57): Irish-domiciled Vanguard Global Small-Cap Index
+;      Fund (GBP Dist). Not present in cgt-calc's bundled ISIN-to-ticker map,
+;      so ERI (31/12/2023: GBP 0.05217/unit, deemed distributed 2024-06-30) is
+;      only applied when hledger-ukcgt passes --isin-translation-file.
+;
+;   2. WLDS (IE00BF4RFH31, market: LSE): iShares MSCI World Small Cap UCITS ETF
+;      whose ticker collides with a US symbol. Emitting Market=LSE plus
+;      --isin-translation-file applies ERI (30/06/2023: USD 0.11290/unit,
+;      deemed distributed 2023-12-31) without cgt-calc's US-symbol warning.
+
+commodity £1,000.00
+
+commodity 1,000.00 VANGMSI
+  ; ISIN: IE00B3X1LS57
+
+commodity 1,000. WLDS  ; isin: IE00BF4RFH31, market: LSE
+
+2023-06-01 Buy Irish reporting funds
+  assets:broker      100 VANGMSI @ £200
+  assets:broker      100 WLDS @ £5
+  assets:cash       -£20,500
+
+2024-02-01 Sell WLDS after 2023-12-31 ERI distribution date (tax year 2023/24)
+  assets:broker     -100 WLDS @ £6
+  assets:cash        £600
+
+2024-08-01 Sell VANGMSI after 2024-06-30 ERI distribution date (tax year 2024/25)
+  assets:broker     -100 VANGMSI @ £220
+  assets:cash        £22,000

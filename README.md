@@ -88,13 +88,16 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
     and single-restructuring limit), and spin-offs are approximated as synthetic
     acquisitions with apportioned parent cost basis where possible.
   - `cgt-calc`: CSV output for `cgt-calc --raw-file <file>` RAW mode (including
-    native `SPIN_OFF` rows). **Includes header.** Prices are documented in the
-    target currency (e.g. GBP). Combine with `-x` / `--exec` (e.g.
-    `hledger-ukcgt -o cgt-calc -x -- --year 2024 --no-report`) to pipe
-    `--raw-file -` directly into `cgt-calc` while automatically supplying a
-    temporary `--spin-offs-file` (`dst,src`) and streaming `--prices-file`
+    native `SPIN_OFF` rows, and `cgt-calc`'s optional `Market` column when
+    commodities declare `; market: LSE` or `; market: US`). **Includes header.**
+    Prices are documented in the target currency (e.g. GBP). Combine with `-x` /
+    `--exec` (e.g. `hledger-ukcgt -o cgt-calc -x -- --year 2024 --no-report`) to
+    pipe `--raw-file -` directly into `cgt-calc` while automatically supplying a
+    temporary `--spin-offs-file` (`dst,src`), streaming `--prices-file`
     (`date,symbol,price` from your journal's `P` directives on spin-off dates,
-    only when spin-offs and their prices exist) over a FIFO pipe. See
+    only when spin-offs and their prices exist) over a FIFO pipe, and supplying
+    a temporary `--isin-translation-file` (`ISIN,symbol`) whenever active
+    commodities declare `; isin:` tags on their `commodity` directives. See
     https://github.com/cgt-calc/capital-gains-calculator.
   - `cgtcalc`: Space-separated output compatible with both
     [mattjgalloway/cgtcalc](https://github.com/mattjgalloway/cgtcalc) (supports
@@ -110,9 +113,11 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
     directly by streaming transaction rows over `stdin` instead of printing to
     `stdout`, forwarding any arguments after `--` (for example,
     `hledger-ukcgt -o cgt-calc -x -- --year 2024 --no-report`).
-  - For `-o cgt-calc`, pipes `--raw-file -` and (only when spin-offs exist in
-    the journal) automatically writes a temporary `--spin-offs-file` and streams
-    `--prices-file` over a FIFO pipe, unless overridden in `EXEC_ARGS`.
+  - For `-o cgt-calc`, pipes `--raw-file -` and automatically writes temporary
+    `--spin-offs-file` (when spin-offs exist), `--isin-translation-file` (when
+    exported commodities declare `; isin:` tags), and streams `--prices-file`
+    over a FIFO pipe (when priced spin-offs exist), unless overridden in
+    `EXEC_ARGS`.
 
 ### Debugging
 
@@ -238,6 +243,23 @@ P 2024-04-02 GEV £120
 2024-04-02 GEV spin-off
   assets:broker  2.5 GEV =* 2.5 GEV
   equity:splits:GE
+```
+
+#### Commodity Metadata (`isin:` & `market:`)
+
+You can annotate `commodity` directives with `; isin:` and `; market:` tags
+(case-insensitive, inline or on indented comment lines). When exporting to
+`cgt-calc` (`-o cgt-calc` / `-x`), `LSE` and `US` markets are emitted in the RAW
+`Market` column (disambiguating dual-listed/colliding symbols such as `WLDS`),
+and `ISIN` mappings are passed via `--isin-translation-file` so `cgt-calc` can
+match offshore reporting funds to its Excess Reported Income (ERI) tables:
+
+```journal
+commodity 1,000. WLDS  ; isin: IE00BF4RFH31, market: LSE
+
+commodity 1,000.00 VANGMSI
+  ; Global Small-Cap Index Fund - Income
+  ; isin: IE00B3X1LS57
 ```
 
 #### Foreign Currency Transactions

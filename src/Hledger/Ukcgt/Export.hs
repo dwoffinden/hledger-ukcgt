@@ -2,12 +2,15 @@
 -- (@cgt-calc@, @cgtcalc@, @LateGenXer/finance@, and @cgtcalculator.com@).
 module Hledger.Ukcgt.Export
   ( OutputFormat (..),
+    KapjiExecFiles (..),
     rebaseSplits,
     approximateSpinOffs,
     rowToLine,
     rowToLineWithCurrency,
+    formatKapjiCgtCalcLines,
     formatKapjiSpinOffsCsv,
     formatKapjiSpinOffPricesCsv,
+    formatKapjiIsinTranslationCsv,
     withPricesInput,
     buildKapjiExecArgs,
     execExternalCalculator,
@@ -18,10 +21,10 @@ import Control.Concurrent (MVar, forkIO, newEmptyMVar, putMVar, readMVar, rtsSup
 import Control.Exception (bracket, catchJust, finally, tryJust)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Decimal (roundTo)
-import Data.List (intercalate, isPrefixOf)
+import Data.List (intercalate, isPrefixOf, sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -42,12 +45,15 @@ import Hledger.Ukcgt.Currency (targetCurrencyIsoCode)
 import Hledger.Ukcgt.Printf ()
 import Hledger.Ukcgt.Types
   ( CgtRow (..),
+    CommodityMeta (..),
     RestructuringRow (..),
     SpinOffRow (..),
     TradeRow (..),
     TradeType (..),
+    cgtRowCommodity,
     isSpinOffRow,
     restructuringFactor,
+    rowInvolvedCommodities,
   )
 import System.Directory (findExecutable)
 import System.Exit (ExitCode (..), die, exitWith)
@@ -391,11 +397,85 @@ rowToLineWithCurrency _ OutputDebug row = [T.pack (show row)]
 rowToLine :: OutputFormat -> CgtRow -> [Text]
 rowToLine = rowToLineWithCurrency "£"
 
+-- | Extract the @cgt-calc@ RAW @Market@ value (@LSE@ or @US@) for a commodity, returning
+-- 'Nothing' for all other exchanges or undeclared commodities as required by @cgt-calc@.
+kapjiMarketCode :: Map CommoditySymbol CommodityMeta -> CommoditySymbol -> Maybe Text
+kapjiMarketCode metaMap sym =
+  case Map.lookup sym metaMap >>= (.market) of
+    Just "LSE" -> Just "LSE"
+    Just "US" -> Just "US"
+    _ -> Nothing
+
+-- | Format the full @cgt-calc@ RAW CSV (header + rows), appending the optional @Market@
+-- column whenever any involved commodity declares @; market: LSE@ or @; market: US@.
+formatKapjiCgtCalcLines ::
+  Text ->
+  Map CommoditySymbol CommodityMeta ->
+  [CgtRow] ->
+  [Text]
+formatKapjiCgtCalcLines targetCurr metaMap rows =
+  header : concatMap formatRow rows
+  where
+    isoCurr = targetCurrencyIsoCode targetCurr
+    includeMarket =
+      any (any (isJust . kapjiMarketCode metaMap) . rowInvolvedCommodities) rows
+    header
+      | includeMarket = "Date,Action,Symbol,Quantity,Price,Fees,Currency,Market"
+      | otherwise = "Date,Action,Symbol,Quantity,Price,Fees,Currency"
+    appendMarket line mkt
+      | includeMarket = line <> "," <> mkt
+      | otherwise = line
+    formatRow row =
+      let mkt = fromMaybe "" (kapjiMarketCode metaMap (cgtRowCommodity row))
+       in case row of
+            Trade tr ->
+              case formatKapjiCgtCalcRow isoCurr row of
+                [l1, l2] -> case tr.tradeType of
+                  Buy -> [appendMarket l1 "", appendMarket l2 mkt]
+                  Sell -> [appendMarket l1 mkt, appendMarket l2 ""]
+                other -> map (`appendMarket` mkt) other
+            Restructuring _ ->
+              map (`appendMarket` mkt) (formatKapjiCgtCalcRow isoCurr row)
+            SpinOff _ ->
+              case formatKapjiCgtCalcRow isoCurr row of
+                [cashLine, spinLine] -> [appendMarket cashLine "", appendMarket spinLine mkt]
+                other -> map (`appendMarket` mkt) other
+
 csvField :: String -> String
 csvField s
   | any (`elem` [',', '"', '\n', '\r']) s =
       "\"" ++ concatMap (\c -> if c == '"' then "\"\"" else [c]) s ++ "\""
   | otherwise = s
+
+-- | Build @cgt-calc@'s @--isin-translation-file@ CSV (@ISIN,symbol@) from declared
+-- @commodity@ directive @isin:@ tags for commodities present in @rows@.
+--
+-- Multiple symbols sharing the same ISIN are grouped onto a single row
+-- (@ISIN,SYM1,SYM2@), matching @cgt-calc@'s @IsinTranslationEntry@ parser.
+formatKapjiIsinTranslationCsv ::
+  Map CommoditySymbol CommodityMeta ->
+  [CgtRow] ->
+  Maybe [Text]
+formatKapjiIsinTranslationCsv metaMap rows
+  | Map.null byIsin = Nothing
+  | otherwise =
+      Just $
+        "ISIN,symbol"
+          : [ T.pack $
+                intercalate
+                  ","
+                  (csvField (T.unpack isinCode) : map (csvField . T.unpack) (nubOrd (sort syms)))
+            | (isinCode, syms) <- Map.toAscList byIsin
+            ]
+  where
+    activeSyms = Set.fromList (concatMap rowInvolvedCommodities rows)
+    byIsin =
+      Map.fromListWith
+        (++)
+        [ (isinCode, [sym])
+        | sym <- Set.toAscList activeSyms,
+          Just isinCode <- [Map.lookup sym metaMap >>= (.isin)]
+        ]
 
 -- | Build @cgt-calc@'s @--spin-offs-file@ CSV (@dst,src@) when any 'SpinOff' rows are present.
 formatKapjiSpinOffsCsv :: [CgtRow] -> Maybe [Text]
@@ -449,20 +529,31 @@ hasFlag :: String -> [String] -> Bool
 hasFlag flagName =
   any (\arg -> arg == flagName || (flagName ++ "=") `isPrefixOf` arg)
 
+-- | Optional auxiliary input file paths passed to @cgt-calc@ under @-x@ / @--exec@.
+data KapjiExecFiles = KapjiExecFiles
+  { spinOffsFile :: Maybe FilePath,
+    pricesFile :: Maybe FilePath,
+    isinTranslationFile :: Maybe FilePath
+  }
+  deriving (Eq, Show)
+
 -- | Build the command-line argument list for @cgt-calc@, piping @--raw-file -@ on @stdin@
 -- and omitting any auto-generated flag that the user explicitly supplied in @extraArgs@.
-buildKapjiExecArgs :: Maybe FilePath -> Maybe FilePath -> [String] -> [String]
-buildKapjiExecArgs mSpinPath mPricesPath extraArgs =
-  rawArgs ++ spinArgs ++ pricesArgs ++ extraArgs
+buildKapjiExecArgs :: KapjiExecFiles -> [String] -> [String]
+buildKapjiExecArgs files extraArgs =
+  rawArgs ++ spinArgs ++ pricesArgs ++ isinArgs ++ extraArgs
   where
     rawArgs
       | hasFlag "--raw-file" extraArgs = []
       | otherwise = ["--raw-file", "-"]
-    spinArgs = case mSpinPath of
+    spinArgs = case files.spinOffsFile of
       Just p | not (hasFlag "--spin-offs-file" extraArgs) -> ["--spin-offs-file", p]
       _ -> []
-    pricesArgs = case mPricesPath of
+    pricesArgs = case files.pricesFile of
       Just p | not (hasFlag "--prices-file" extraArgs) -> ["--prices-file", p]
+      _ -> []
+    isinArgs = case files.isinTranslationFile of
+      Just p | not (hasFlag "--isin-translation-file" extraArgs) -> ["--isin-translation-file", p]
       _ -> []
 
 writeUtf8Lines :: FilePath -> [Text] -> IO ()
@@ -567,27 +658,49 @@ withPricesInput tmpDir (Just pricesLines) action
       writeUtf8Lines pricesPath pricesLines
       action (Just pricesPath)
 
-withOptionalSpinOffFiles ::
+withOptionalKapjiFiles ::
   Maybe [Text] ->
   Maybe [Text] ->
-  (Maybe FilePath -> Maybe FilePath -> IO a) ->
+  Maybe [Text] ->
+  (KapjiExecFiles -> IO a) ->
   IO a
-withOptionalSpinOffFiles mSpinLines mPricesLines action
-  | isNothing mSpinLines && isNothing mPricesLines = action Nothing Nothing
+withOptionalKapjiFiles mSpinLines mPricesLines mIsinLines action
+  | isNothing mSpinLines && isNothing mPricesLines && isNothing mIsinLines =
+      action
+        KapjiExecFiles
+          { spinOffsFile = Nothing,
+            pricesFile = Nothing,
+            isinTranslationFile = Nothing
+          }
   | otherwise =
       withSystemTempDirectory "hledger-ukcgt" $ \tmpDir -> do
         mSpinPath <-
           traverse
             (\ls -> let p = tmpDir </> "spin_offs.csv" in writeUtf8Lines p ls >> pure p)
             mSpinLines
+        mIsinPath <-
+          traverse
+            (\ls -> let p = tmpDir </> "isin_translation.csv" in writeUtf8Lines p ls >> pure p)
+            mIsinLines
         withPricesInput tmpDir mPricesLines $ \mPricesPath ->
-          action mSpinPath mPricesPath
+          action
+            KapjiExecFiles
+              { spinOffsFile = mSpinPath,
+                pricesFile = mPricesPath,
+                isinTranslationFile = mIsinPath
+              }
 
--- | Stream formatted trade rows over @stdin@ (creating a temporary @spin_offs.csv@ file
--- and @prices.fifo@ named pipe only when spin-offs are present) and execute the selected
--- external calculator (@cgt-calc@ or @cgtcalc@), forwarding @extraArgs@.
-execExternalCalculator :: OutputFormat -> [Text] -> [CgtRow] -> [String] -> IO ()
-execExternalCalculator fmt outputRows chronologicalRows extraArgs =
+-- | Stream formatted trade rows over @stdin@ (creating temporary @spin_offs.csv@ /
+-- @isin_translation.csv@ files and a @prices.fifo@ named pipe only when needed) and
+-- execute the selected external calculator (@cgt-calc@ or @cgtcalc@), forwarding @extraArgs@.
+execExternalCalculator ::
+  OutputFormat ->
+  [Text] ->
+  [CgtRow] ->
+  Map CommoditySymbol CommodityMeta ->
+  [String] ->
+  IO ()
+execExternalCalculator fmt outputRows chronologicalRows commodityMeta extraArgs =
   case fmt of
     OutputKapjiCgtCalc -> do
       let mSpinLines
@@ -596,11 +709,14 @@ execExternalCalculator fmt outputRows chronologicalRows extraArgs =
           mPricesLines
             | hasFlag "--prices-file" extraArgs = Nothing
             | otherwise = formatKapjiSpinOffPricesCsv chronologicalRows
+          mIsinLines
+            | hasFlag "--isin-translation-file" extraArgs = Nothing
+            | otherwise = formatKapjiIsinTranslationCsv commodityMeta chronologicalRows
           mStdin
             | hasFlag "--raw-file" extraArgs = Nothing
             | otherwise = Just outputRows
-      withOptionalSpinOffFiles mSpinLines mPricesLines $ \mSpinPath mPricesPath ->
-        runExternalCommand "cgt-calc" (buildKapjiExecArgs mSpinPath mPricesPath extraArgs) mStdin
+      withOptionalKapjiFiles mSpinLines mPricesLines mIsinLines $ \files ->
+        runExternalCommand "cgt-calc" (buildKapjiExecArgs files extraArgs) mStdin
     OutputGallowayCgtCalc ->
       runExternalCommand "cgtcalc" ("-" : extraArgs) (Just outputRows)
     _ -> die "--exec (-x) is only supported with -o cgt-calc or -o cgtcalc."

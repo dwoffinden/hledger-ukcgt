@@ -15,7 +15,10 @@ import Hledger.Ukcgt (CgtRow (..), SpinOffRow (..), TradeRow (..))
 import qualified Hledger.Ukcgt as Lib
 import Hledger.Ukcgt.Cli (cliParserInfo, validateExecOptions)
 import Hledger.Ukcgt.Export
-  ( buildKapjiExecArgs,
+  ( KapjiExecFiles (..),
+    buildKapjiExecArgs,
+    formatKapjiCgtCalcLines,
+    formatKapjiIsinTranslationCsv,
     formatKapjiSpinOffPricesCsv,
     formatKapjiSpinOffsCsv,
     withPricesInput,
@@ -618,15 +621,72 @@ testExecHelpers =
               ]
           )
           (formatKapjiSpinOffPricesCsv [spin1, spin2, unpricedSpin]),
-      testCase "buildKapjiExecArgs pipes --raw-file - and injects spin-off files unless overridden" $ do
+      testCase "buildKapjiExecArgs pipes --raw-file - and injects spin-off/ISIN files unless overridden" $ do
+        let files =
+              KapjiExecFiles
+                { spinOffsFile = Just "spin.csv",
+                  pricesFile = Just "prices.csv",
+                  isinTranslationFile = Just "isin.csv"
+                }
         assertEqual
-          "Pipes --raw-file - and includes spin-off files by default"
-          ["--raw-file", "-", "--spin-offs-file", "spin.csv", "--prices-file", "prices.csv", "--year", "2024"]
-          (buildKapjiExecArgs (Just "spin.csv") (Just "prices.csv") ["--year", "2024"])
+          "Pipes --raw-file - and includes spin-off, prices, and ISIN files by default"
+          ["--raw-file", "-", "--spin-offs-file", "spin.csv", "--prices-file", "prices.csv", "--isin-translation-file", "isin.csv", "--year", "2024"]
+          (buildKapjiExecArgs files ["--year", "2024"])
         assertEqual
-          "Omits --prices-file and --spin-offs-file when explicitly passed by user"
-          ["--raw-file", "-", "--spin-offs-file", "custom.csv", "--prices-file=my.csv"]
-          (buildKapjiExecArgs (Just "spin.csv") (Just "prices.csv") ["--spin-offs-file", "custom.csv", "--prices-file=my.csv"]),
+          "Omits flags when explicitly passed by user"
+          ["--raw-file", "-", "--spin-offs-file", "custom.csv", "--prices-file=my.csv", "--isin-translation-file", "my-isin.csv"]
+          (buildKapjiExecArgs files ["--spin-offs-file", "custom.csv", "--prices-file=my.csv", "--isin-translation-file", "my-isin.csv"]),
+      testCase "formatKapjiCgtCalcLines and formatKapjiIsinTranslationCsv emit Market column and ISIN mappings" $ do
+        let buyWlds = mkTradeRow (fromGregorian 2023 1 10) Lib.Buy "WLDS" 10 500 0
+            buyVang = mkTradeRow (fromGregorian 2023 2 10) Lib.Buy "VANGMSI" 5 1000 0
+            buyAsml = mkTradeRow (fromGregorian 2023 3 10) Lib.Buy "ASML" 1 600 0
+            meta =
+              Map.fromList
+                [ ("WLDS", Lib.CommodityMeta {Lib.isin = Just "IE00BF4RFH31", Lib.market = Just "LSE"}),
+                  ("VANGMSI", Lib.CommodityMeta {Lib.isin = Just "IE00B3X1LS57", Lib.market = Nothing}),
+                  ("ASML", Lib.CommodityMeta {Lib.isin = Just "NL0010273215", Lib.market = Just "AMS"}),
+                  ("UNUSED", Lib.CommodityMeta {Lib.isin = Just "IE00BK5BQT80", Lib.market = Just "LSE"})
+                ]
+        assertEqual
+          "Omits Market column when no exported commodity has LSE or US market"
+          [ "Date,Action,Symbol,Quantity,Price,Fees,Currency",
+            "2023-02-10,TRANSFER,,1,1000,0.00,GBP",
+            "2023-02-10,BUY,VANGMSI,5,200.00000000,0.0000,GBP",
+            "2023-03-10,TRANSFER,,1,600,0.00,GBP",
+            "2023-03-10,BUY,ASML,1,600.00000000,0.0000,GBP"
+          ]
+          (formatKapjiCgtCalcLines "£" meta [buyVang, buyAsml])
+        assertEqual
+          "Includes Market column when an exported commodity declares LSE or US (leaving TRANSFER & other markets blank)"
+          [ "Date,Action,Symbol,Quantity,Price,Fees,Currency,Market",
+            "2023-01-10,TRANSFER,,1,500,0.00,GBP,",
+            "2023-01-10,BUY,WLDS,10,50.00000000,0.0000,GBP,LSE",
+            "2023-02-10,TRANSFER,,1,1000,0.00,GBP,",
+            "2023-02-10,BUY,VANGMSI,5,200.00000000,0.0000,GBP,"
+          ]
+          (formatKapjiCgtCalcLines "£" meta [buyWlds, buyVang])
+        assertEqual
+          "ISIN translation CSV includes only active commodities in rows"
+          ( Just
+              [ "ISIN,symbol",
+                "IE00B3X1LS57,VANGMSI",
+                "IE00BF4RFH31,WLDS"
+              ]
+          )
+          (formatKapjiIsinTranslationCsv meta [buyWlds, buyVang])
+        let dualMeta =
+              Map.fromList
+                [ ("VWRL", Lib.CommodityMeta {Lib.isin = Just "IE00B3RBWM25", Lib.market = Just "LSE"}),
+                  ("VWRD", Lib.CommodityMeta {Lib.isin = Just "IE00B3RBWM25", Lib.market = Just "LSE"})
+                ]
+            dualRows =
+              [ mkTradeRow (fromGregorian 2023 1 10) Lib.Buy "VWRL" 10 900 0,
+                mkTradeRow (fromGregorian 2023 2 10) Lib.Buy "VWRD" 5 450 0
+              ]
+        assertEqual
+          "Groups multiple symbols sharing one ISIN onto a single sorted CSV row"
+          (Just ["ISIN,symbol", "IE00B3RBWM25,VWRD,VWRL"])
+          (formatKapjiIsinTranslationCsv dualMeta dualRows),
       testCase "CLI parser & validateExecOptions accept -o cgt-calc -x -- ... and reject invalid combinations" $ do
         case execParserPure defaultPrefs cliParserInfo ["-o", "cgt-calc", "-x", "--", "--year", "2024", "--no-report"] of
           Success opts -> do

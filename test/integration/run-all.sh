@@ -530,6 +530,46 @@ else
   fail "Spin-off cgt-calc (-x) 2024/25: command failed"
 fi
 
+# ── 16. Offshore Reporting Fund ERI (ISIN & Market commodity tags) ──
+# VANGMSI (IE00B3X1LS57): not in cgt-calc's bundled ISIN table; linked via
+#   --isin-translation-file -> 2023-12-31 ERI (£0.05217 * 100 = £5.22 in 2024/25),
+#   raising allowable cost £20,000 -> £20,005.22 and lowering gain £2,000 -> £1,994.78.
+# WLDS (IE00BF4RFH31, market: LSE): disambiguated from US ticker WLDS via Market=LSE
+#   + --isin-translation-file -> 2023-06-30 ERI ($0.11290 * 100 / 1.2530 = £9.01 in
+#   2023/24) with no US-symbol warning, raising cost £500 -> £509.01 and gain £90.99.
+
+echo "=== Offshore Reporting Fund ERI (ISIN & Market tags -> cgt-calc) ==="
+j_eri="$FIXTURES_DIR/eri-offshore-funds.journal"
+
+raw_eri=$("${HLEDGER_UKCGT[@]}" -f "$j_eri" -o cgt-calc)
+assert_contains "ERI RAW header includes Market column" "Date,Action,Symbol,Quantity,Price,Fees,Currency,Market" "$raw_eri"
+assert_contains "ERI RAW row tags WLDS with LSE market" "2023-06-01,BUY,WLDS,100,5.00000000,0.0000,GBP,LSE" "$raw_eri"
+assert_contains "ERI RAW row leaves VANGMSI market blank" "2023-06-01,BUY,VANGMSI,100,200.00000000,0.0000,GBP," "$raw_eri"
+
+if out=$(run_cgt_calc "$j_eri" "" 2023); then
+  assert_contains "ERI cgt-calc (-x) 2023/24: WLDS ERI £9.01" "WLDS: £9.01 (included as dividend)" "$out"
+  assert_contains "ERI cgt-calc (-x) 2023/24: WLDS cost uplifted to £509.01" "Allowable costs: £509.01" "$out"
+  assert_contains "ERI cgt-calc (-x) 2023/24: WLDS gain reduced to £90.99" "Total gain: £90.99" "$out"
+  if echo "$out" | grep -qF "WARNING: Excess reported income"; then
+    fail "ERI cgt-calc (-x) 2023/24: unexpected US-symbol ERI warning for WLDS"
+    echo "$out" >&2
+  else
+    pass "ERI cgt-calc (-x) 2023/24: no US-symbol warning for WLDS"
+  fi
+else
+  echo "$out" >&2
+  fail "ERI cgt-calc (-x) 2023/24: command failed"
+fi
+
+if out=$(run_cgt_calc "$j_eri" "" 2024); then
+  assert_contains "ERI cgt-calc (-x) 2024/25: VANGMSI ERI £5.22" "VANGMSI: £5.22 (included as dividend)" "$out"
+  assert_contains "ERI cgt-calc (-x) 2024/25: VANGMSI cost uplifted to £20,005.22" "Allowable costs: £20,005.22" "$out"
+  assert_contains "ERI cgt-calc (-x) 2024/25: VANGMSI gain reduced to £1,994.78" "Total gain: £1,994.78" "$out"
+else
+  echo "$out" >&2
+  fail "ERI cgt-calc (-x) 2024/25: command failed"
+fi
+
 # ── Result ───────────────────────────────────────────────────────────
 
 finish_tests "All integration tests passed."
