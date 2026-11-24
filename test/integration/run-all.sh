@@ -570,6 +570,91 @@ else
   fail "ERI cgt-calc (-x) 2024/25: command failed"
 fi
 
+# ISIN-only (no Market column when exporting only VANGMSI)
+raw_isin_only=$("${HLEDGER_UKCGT[@]}" -f "$j_eri" -c VANGMSI -o cgt-calc)
+if echo "$raw_isin_only" | head -n 1 | grep -qFx "Date,Action,Symbol,Quantity,Price,Fees,Currency"; then
+  pass "ISIN-only RAW header omits Market column"
+else
+  fail "ISIN-only RAW header unexpectedly included Market column"
+  echo "$raw_isin_only" >&2
+fi
+if out=$(run_cgt_calc "$j_eri" VANGMSI 2024); then
+  assert_contains "ISIN-only cgt-calc (-x) 2024/25: VANGMSI ERI £5.22" "VANGMSI: £5.22 (included as dividend)" "$out"
+  assert_contains "ISIN-only cgt-calc (-x) 2024/25: VANGMSI cost uplifted to £20,005.22" "Allowable costs: £20,005.22" "$out"
+else
+  echo "$out" >&2
+  fail "ISIN-only cgt-calc (-x) 2024/25: command failed"
+fi
+
+# Market-only LSE (no isin: tag; Market=LSE alone confirms bundled ERI without warning)
+j_market_lse="$WORK_DIR/market-only-lse.journal"
+cat << "EOF" > "$j_market_lse"
+commodity £1,000.00
+commodity 1,000. WLDS  ; market: LSE
+
+2023-06-01 Buy LSE WLDS
+  assets:broker      100 WLDS @ £5
+  assets:cash       -£500
+
+2024-02-01 Sell LSE WLDS
+  assets:broker     -100 WLDS @ £6
+  assets:cash        £600
+EOF
+
+raw_market_lse=$("${HLEDGER_UKCGT[@]}" -f "$j_market_lse" -o cgt-calc)
+assert_contains "Market-only LSE RAW header includes Market column" "Date,Action,Symbol,Quantity,Price,Fees,Currency,Market" "$raw_market_lse"
+assert_contains "Market-only LSE RAW row emits LSE" "2023-06-01,BUY,WLDS,100,5.00000000,0.0000,GBP,LSE" "$raw_market_lse"
+if out=$(run_cgt_calc "$j_market_lse" "" 2023); then
+  assert_contains "Market-only LSE cgt-calc (-x) 2023/24: WLDS ERI £9.01" "WLDS: £9.01 (included as dividend)" "$out"
+  assert_contains "Market-only LSE cgt-calc (-x) 2023/24: cost uplifted to £509.01" "Allowable costs: £509.01" "$out"
+  if echo "$out" | grep -qF "WARNING: Excess reported income"; then
+    fail "Market-only LSE cgt-calc (-x) 2023/24: unexpected US-symbol ERI warning"
+    echo "$out" >&2
+  else
+    pass "Market-only LSE cgt-calc (-x) 2023/24: no US-symbol warning"
+  fi
+else
+  echo "$out" >&2
+  fail "Market-only LSE cgt-calc (-x) 2023/24: command failed"
+fi
+
+# Market-only US (no isin: tag; Market=US prevents LSE IE00BF4RFH31 ERI from applying)
+j_market_us="$WORK_DIR/market-only-us.journal"
+cat << "EOF" > "$j_market_us"
+commodity £1,000.00
+commodity 1,000. WLDS  ; market: US
+
+2023-06-01 Buy US WLDS
+  assets:broker      100 WLDS @ £5
+  assets:cash       -£500
+
+2024-02-01 Sell US WLDS
+  assets:broker     -100 WLDS @ £6
+  assets:cash        £600
+EOF
+
+raw_market_us=$("${HLEDGER_UKCGT[@]}" -f "$j_market_us" -o cgt-calc)
+assert_contains "Market-only US RAW row emits US" "2023-06-01,BUY,WLDS,100,5.00000000,0.0000,GBP,US" "$raw_market_us"
+if out=$(run_cgt_calc "$j_market_us" "" 2023); then
+  assert_contains "Market-only US cgt-calc (-x) 2023/24: unadjusted cost £500" "Allowable costs: £500.00" "$out"
+  assert_contains "Market-only US cgt-calc (-x) 2023/24: unadjusted gain £100" "Total gain: £100.00" "$out"
+  if echo "$out" | grep -qF "Excess Reported Income"; then
+    fail "Market-only US cgt-calc (-x) 2023/24: LSE ERI erroneously applied to US ticker"
+    echo "$out" >&2
+  else
+    pass "Market-only US cgt-calc (-x) 2023/24: no LSE ERI applied to US ticker"
+  fi
+  if echo "$out" | grep -qF "WARNING: Excess reported income"; then
+    fail "Market-only US cgt-calc (-x) 2023/24: unexpected ERI warning"
+    echo "$out" >&2
+  else
+    pass "Market-only US cgt-calc (-x) 2023/24: no ERI warning"
+  fi
+else
+  echo "$out" >&2
+  fail "Market-only US cgt-calc (-x) 2023/24: command failed"
+fi
+
 # ── Result ───────────────────────────────────────────────────────────
 
 finish_tests "All integration tests passed."

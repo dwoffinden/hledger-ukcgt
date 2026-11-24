@@ -507,6 +507,7 @@ testMultiCommodityDiscovery =
                 "commodity 1,000.000 \"BRK.B\"",
                 "  ; ISIN: US0846707026",
                 "  ; Market: US",
+                "commodity 1,000.000 GOOG  ; market: us",
                 "commodity 1,000.000 ASML  ; isin: NL0010273215, market: AMS",
                 "commodity 1,000. MONZO",
                 "  ; Unlisted private shares"
@@ -518,6 +519,7 @@ testMultiCommodityDiscovery =
               [ ("WLDS", Lib.CommodityMeta {Lib.isin = Just "IE00BF4RFH31", Lib.market = Just "LSE"}),
                 ("VANGMSI", Lib.CommodityMeta {Lib.isin = Just "IE00B3X1LS57", Lib.market = Nothing}),
                 ("BRK.B", Lib.CommodityMeta {Lib.isin = Just "US0846707026", Lib.market = Just "US"}),
+                ("GOOG", Lib.CommodityMeta {Lib.isin = Nothing, Lib.market = Just "US"}),
                 ("ASML", Lib.CommodityMeta {Lib.isin = Just "NL0010273215", Lib.market = Just "AMS"})
               ]
           )

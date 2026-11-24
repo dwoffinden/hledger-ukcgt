@@ -640,15 +640,17 @@ testExecHelpers =
         let buyWlds = mkTradeRow (fromGregorian 2023 1 10) Lib.Buy "WLDS" 10 500 0
             buyVang = mkTradeRow (fromGregorian 2023 2 10) Lib.Buy "VANGMSI" 5 1000 0
             buyAsml = mkTradeRow (fromGregorian 2023 3 10) Lib.Buy "ASML" 1 600 0
+            buyGoog = mkTradeRow (fromGregorian 2023 4 10) Lib.Buy "GOOG" 2 200 0
             meta =
               Map.fromList
                 [ ("WLDS", Lib.CommodityMeta {Lib.isin = Just "IE00BF4RFH31", Lib.market = Just "LSE"}),
                   ("VANGMSI", Lib.CommodityMeta {Lib.isin = Just "IE00B3X1LS57", Lib.market = Nothing}),
+                  ("GOOG", Lib.CommodityMeta {Lib.isin = Nothing, Lib.market = Just "US"}),
                   ("ASML", Lib.CommodityMeta {Lib.isin = Just "NL0010273215", Lib.market = Just "AMS"}),
                   ("UNUSED", Lib.CommodityMeta {Lib.isin = Just "IE00BK5BQT80", Lib.market = Just "LSE"})
                 ]
         assertEqual
-          "Omits Market column when no exported commodity has LSE or US market"
+          "ISIN-only (and non-LSE/US market) omits Market column while still producing ISIN CSV"
           [ "Date,Action,Symbol,Quantity,Price,Fees,Currency",
             "2023-02-10,TRANSFER,,1,1000,0.00,GBP",
             "2023-02-10,BUY,VANGMSI,5,200.00000000,0.0000,GBP",
@@ -656,6 +658,21 @@ testExecHelpers =
             "2023-03-10,BUY,ASML,1,600.00000000,0.0000,GBP"
           ]
           (formatKapjiCgtCalcLines "£" meta [buyVang, buyAsml])
+        assertEqual
+          "ISIN-only commodity produces ISIN translation CSV"
+          (Just ["ISIN,symbol", "IE00B3X1LS57,VANGMSI"])
+          (formatKapjiIsinTranslationCsv meta [buyVang])
+        assertEqual
+          "Market-only commodity emits 8-column Market CSV"
+          [ "Date,Action,Symbol,Quantity,Price,Fees,Currency,Market",
+            "2023-04-10,TRANSFER,,1,200,0.00,GBP,",
+            "2023-04-10,BUY,GOOG,2,100.00000000,0.0000,GBP,US"
+          ]
+          (formatKapjiCgtCalcLines "£" meta [buyGoog])
+        assertEqual
+          "Market-only commodity produces Nothing for ISIN translation CSV"
+          Nothing
+          (formatKapjiIsinTranslationCsv meta [buyGoog])
         assertEqual
           "Includes Market column when an exported commodity declares LSE or US (leaving TRANSFER & other markets blank)"
           [ "Date,Action,Symbol,Quantity,Price,Fees,Currency,Market",
