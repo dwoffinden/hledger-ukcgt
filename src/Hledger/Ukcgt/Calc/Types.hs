@@ -9,6 +9,7 @@ module Hledger.Ukcgt.Calc.Types
     CorporateAction (..),
     corporateActionDate,
     corporateActionCommodities,
+    EriDetails (..),
 
     -- * Disposal Matching
     MatchRule (..),
@@ -133,6 +134,35 @@ corporateActionDate (SpinOffAction s) = s.date
 corporateActionCommodities :: CorporateAction -> [Text]
 corporateActionCommodities (RestructuringAction r) = [r.commodity]
 corporateActionCommodities (SpinOffAction s) = [s.commodity, s.parentCommodity]
+
+-- | Excess Reported Income (ERI) applied to a Section 104 pool for an offshore
+-- reporting fund (Offshore Funds (Tax) Regulations 2009, regs 94 & 99).
+data EriDetails = EriDetails
+  { -- | End date of the fund's accounting / reporting period.
+    reportingPeriodEnd :: Day,
+    -- | Statutory fund distribution date (6 calendar months after 'reportingPeriodEnd';
+    -- determines the UK tax year in which the notional income is reportable).
+    distributionDate :: Day,
+    -- | Commodity symbol in the journal (e.g. @"VANGMSI"@ or @"WLDS"@).
+    commodity :: Text,
+    -- | Fund ISIN (e.g. @"IE00B3X1LS57"@).
+    isin :: Text,
+    -- | Units held in the Section 104 pool at the end of 'reportingPeriodEnd'.
+    unitsHeld :: Rational,
+    -- | Excess reported income per unit in 'originalCurrency'.
+    eriPerUnitOriginal :: Rational,
+    -- | ISO 4217 currency code of 'eriPerUnitOriginal' (e.g. @"GBP"@ or @"USD"@).
+    originalCurrency :: Text,
+    -- | Excess reported income per unit converted to the target currency.
+    eriPerUnitTarget :: Rational,
+    -- | Total ERI added to Section 104 allowable cost (@unitsHeld * eriPerUnitTarget@).
+    totalEri :: Rational,
+    -- | Section 104 pool cost immediately before applying this ERI uplift.
+    poolCostBefore :: Rational,
+    -- | Section 104 pool cost immediately after applying this ERI uplift.
+    poolCostAfter :: Rational
+  }
+  deriving (Eq, Show)
 
 -- | Statutory share-identification rule under TCGA 1992.
 data MatchRule
@@ -299,6 +329,7 @@ buildTaxYearSummary ty disposals closingPool =
 data CgtReport = CgtReport
   { taxYears :: [TaxYearSummary],
     corporateActions :: [CorporateAction],
+    eriEvents :: [EriDetails],
     finalPool :: S104Pool
   }
   deriving (Eq, Show)
@@ -333,6 +364,7 @@ data PortfolioCgtReport = PortfolioCgtReport
   { commodities :: [Text],
     taxYears :: [PortfolioTaxYearSummary],
     corporateActions :: [CorporateAction],
+    eriEvents :: [EriDetails],
     finalPools :: [(Text, S104Pool)]
   }
   deriving (Eq, Show)
@@ -357,6 +389,8 @@ data CalcError
     NonPositiveTradeQuantity Day Text Rational
   | -- | @InvalidSpinOff date childCommodity parentCommodity reason@
     InvalidSpinOff Day Text Text Text
+  | -- | @MissingEriFxRate reportingPeriodEnd distributionDate commodity isin reason@
+    MissingEriFxRate Day Day Text Text Text
   deriving (Eq, Show)
 
 -- | Render a human-readable error message for CLI output.
@@ -388,6 +422,14 @@ formatCalcError (InvalidSpinOff d comm parentComm reason) =
     (show d)
     (T.unpack comm)
     (T.unpack parentComm)
+    (T.unpack reason)
+formatCalcError (MissingEriFxRate endDate distDate comm isinCode reason) =
+  printf
+    "CGT calculation error for %s (%s) ERI (period end %s, distribution %s): %s."
+    (T.unpack comm)
+    (T.unpack isinCode)
+    (show endDate)
+    (show distDate)
     (T.unpack reason)
 
 -- | Convert a @hledger@ 'Quantity' ('Data.Decimal.Decimal') losslessly to an exact 'Rational'.

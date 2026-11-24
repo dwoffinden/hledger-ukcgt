@@ -108,6 +108,7 @@ data Options = Options
     accountQuery :: Query,
     feesAcctRegex :: Regexp,
     stampDutyAcctRegex :: Regexp,
+    eriFiles :: [FilePath],
     outputFormat :: OutputFormat,
     execExternal :: Bool,
     execArgs :: [String]
@@ -123,6 +124,7 @@ defaultOptions =
       accountQuery = defaultAccountQuery,
       feesAcctRegex = defaultFeesRegex,
       stampDutyAcctRegex = defaultStampDutyRegex,
+      eriFiles = [],
       outputFormat = OutputText,
       execExternal = False,
       execArgs = []
@@ -219,6 +221,13 @@ optionsParser =
             <> value defaultStampDutyRegex
             <> showRegexDefault
             <> metavar "STAMP_DUTY_REGEX"
+        )
+      <*> many
+        ( strOption
+            ( long "eri-file"
+                <> help "Path to Excess Reported Income (ERI) CSV file or directory (cgt-calc format; repeatable)"
+                <> metavar "PATH"
+            )
         )
       <*> option
         outputFormatReader

@@ -1,6 +1,7 @@
 module TestMain (main) where
 
 import Test.Calc (testCalc)
+import Test.Eri (testEri)
 import Test.Export (testExport)
 import Test.Extract (testExtract)
 import Test.ReportText (testReportText)
@@ -17,6 +18,7 @@ tests =
     "hledger-ukcgt Core Tests"
     [ testExtract,
       testSpinOffs,
+      testEri,
       testCalc,
       testReportText,
       testExport

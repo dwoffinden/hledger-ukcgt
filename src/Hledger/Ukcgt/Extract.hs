@@ -6,6 +6,7 @@ module Hledger.Ukcgt.Extract
     expandSpinOffFamilies,
     extractCommodityMeta,
     extractLatestPrices,
+    extractJournalPortfolioWithEri,
     extractJournalPortfolioData,
     extractJournalPortfolioWithPrices,
     extractJournalPortfolio,
@@ -71,6 +72,12 @@ import Hledger.Ukcgt.Cli
     defaultSplitsRegex,
   )
 import Hledger.Ukcgt.Currency (isCurrencyCommodity)
+import Hledger.Ukcgt.Eri
+  ( EriRecord,
+    ResolvedEri,
+    loadEriFiles,
+    resolveEriRecords,
+  )
 import Hledger.Ukcgt.Types
   ( CgtRow (..),
     CommodityMeta (..),
@@ -81,13 +88,14 @@ import Hledger.Ukcgt.Types
   )
 
 -- | Extracted portfolio data from a @hledger@ 'Journal': resolved target commodities,
--- chronological CGT events, latest @P@-directive valuations, and declared @commodity@
--- directive metadata (@isin:@, @market:@).
+-- chronological CGT events, latest @P@-directive valuations, declared @commodity@
+-- directive metadata (@isin:@, @market:@), and resolved offshore-fund ERI entries.
 data ExtractedPortfolio = ExtractedPortfolio
   { resolvedCommodities :: [CommoditySymbol],
     rows :: [CgtRow],
     valuations :: Map CommoditySymbol MarketValuation,
-    commodityMeta :: Map CommoditySymbol CommodityMeta
+    commodityMeta :: Map CommoditySymbol CommodityMeta,
+    resolvedEris :: [ResolvedEri]
   }
   deriving (Eq, Show)
 
@@ -262,14 +270,15 @@ extractCommodityMeta journal =
             else Nothing
 
 -- | Extract resolved target commodities, chronological 'CgtRow's, latest @P@-directive
--- 'MarketValuation's, and declared @commodity@ directive metadata from a parsed @hledger@ 'Journal'.
+-- 'MarketValuation's, declared @commodity@ directive metadata, and resolved ERI entries
+-- from a parsed @hledger@ 'Journal' and parsed 'EriRecord's.
 --
 -- Note: we pass @False@ to 'journalPriceOracle' so @hledger@ uses only explicit @P@
 -- market-price directives rather than inferring market prices from historical @\@@ / @\@\@@
 -- trade costs (whose shorter 1-hop graph path would otherwise shadow newer 2-hop USD @P@
 -- directives across currency conversions or pre-consolidation trades).
-extractJournalPortfolioData :: Options -> Journal -> ExtractedPortfolio
-extractJournalPortfolioData opts rawJournal =
+extractJournalPortfolioWithEri :: Options -> [EriRecord] -> Journal -> ExtractedPortfolio
+extractJournalPortfolioWithEri opts eriRecords rawJournal =
   let journal = journalPostingsAddAccountTags rawJournal
       resolvedComms = resolveCommodities opts journal
       extractionComms = expandSpinOffFamilies opts journal resolvedComms
@@ -286,12 +295,20 @@ extractJournalPortfolioData opts rawJournal =
       rows = reverse revRows
       valuations = extractLatestPrices oracle opts journal resolvedComms rows
       commodityMeta = extractCommodityMeta journal
+      resolvedEris =
+        resolveEriRecords oracle opts.targetCurrency commodityMeta extractionComms eriRecords
    in ExtractedPortfolio
         { resolvedCommodities = resolvedComms,
           rows = rows,
           valuations = valuations,
-          commodityMeta = commodityMeta
+          commodityMeta = commodityMeta,
+          resolvedEris = resolvedEris
         }
+
+-- | Extract resolved target commodities, chronological 'CgtRow's, latest @P@-directive
+-- 'MarketValuation's, and declared @commodity@ directive metadata (without ERI records).
+extractJournalPortfolioData :: Options -> Journal -> ExtractedPortfolio
+extractJournalPortfolioData opts = extractJournalPortfolioWithEri opts []
 
 -- | Extract resolved target commodities, chronological 'CgtRow's, and latest @P@-directive
 -- 'MarketValuation's from a parsed @hledger@ 'Journal'.
@@ -318,12 +335,16 @@ extractJournalPortfolio opts rawJournal =
 extractJournalRows :: Options -> Journal -> [CgtRow]
 extractJournalRows opts rawJournal = snd (extractJournalPortfolio opts rawJournal)
 
--- | Read a journal file from disk and extract resolved commodities, chronological 'CgtRow's,
--- latest @P@-directive 'MarketValuation's, and declared @commodity@ directive metadata.
+-- | Read a journal file from disk (and any configured @--eri-file@ CSVs) and extract
+-- resolved commodities, chronological 'CgtRow's, valuations, metadata, and ERI events.
 readJournalPortfolioData :: FilePath -> Options -> IO (Either String ExtractedPortfolio)
 readJournalPortfolioData journalPath opts = do
-  jRes <- runExceptT $ readJournalFile definputopts journalPath
-  pure $ fmap (extractJournalPortfolioData opts) jRes
+  eriRes <- loadEriFiles opts.eriFiles
+  case eriRes of
+    Left err -> pure (Left err)
+    Right eriRecords -> do
+      jRes <- runExceptT $ readJournalFile definputopts journalPath
+      pure $ fmap (extractJournalPortfolioWithEri opts eriRecords) jRes
 
 -- | Read a journal file from disk and extract resolved commodities, chronological 'CgtRow's,
 -- and latest @P@-directive 'MarketValuation's.

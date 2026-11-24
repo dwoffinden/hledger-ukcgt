@@ -19,6 +19,9 @@ commodity 1,000.00 VANGMSI
 
 commodity 1,000. WLDS  ; isin: IE00BF4RFH31, market: LSE
 
+; HMRC December 2023 USD/GBP rate (1 / 1.2530) for WLDS 2023-12-30 ERI distribution
+P 2023-12-30 $ £0.798084597
+
 2023-06-01 Buy Irish reporting funds
   assets:broker      100 VANGMSI @ £200
   assets:broker      100 WLDS @ £5

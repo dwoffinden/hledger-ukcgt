@@ -1,22 +1,26 @@
 -- | Plain-text UK Capital Gains Tax report rendering (@-o text@).
 module Hledger.Ukcgt.Report.Text
-  ( renderPortfolioTextReportWithPrices,
+  ( renderPortfolioTextReportWithDetails,
+    renderPortfolioTextReportWithPrices,
     renderPortfolioTextReport,
     renderTextReport,
   )
 where
 
-import Data.List (transpose)
+import Data.Char (isAlpha)
+import Data.Function (on)
+import Data.List (groupBy, sortOn, transpose)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (maybeToList)
 import Data.Ratio (denominator, numerator)
 import Data.Text (Text)
 import qualified Data.Text as T
-import Hledger.Ukcgt.Calc (calculatePortfolioCgt)
+import Hledger.Ukcgt.Calc (calculatePortfolioCgtWithEri)
 import Hledger.Ukcgt.Calc.Types
   ( CommodityYearPool (..),
     CorporateAction (..),
+    EriDetails (..),
     MarketValuation (..),
     MatchPiece (..),
     MatchRule (..),
@@ -36,7 +40,8 @@ import Hledger.Ukcgt.Calc.Types
     portfolioGainsFromAutumnBudget2024,
     roundToPence,
   )
-import Hledger.Ukcgt.Currency (isSterling)
+import Hledger.Ukcgt.Currency (isSterling, targetCurrencyIsoCode)
+import Hledger.Ukcgt.Eri (ResolvedEri)
 import Hledger.Ukcgt.TaxYear
   ( TaxYear (..),
     formatTaxYear,
@@ -131,6 +136,43 @@ formatMatchRule :: MatchRule -> Text
 formatMatchRule SameDay = "Same-day (s.105)"
 formatMatchRule (BedAndBreakfast acqDate) = "30-day B&B (" <> T.pack (show acqDate) <> ")"
 formatMatchRule Section104 = "Section 104 pool"
+
+formatCurrencyRate :: Text -> Rational -> Text
+formatCurrencyRate curr rate =
+  let prefix
+        | not (T.null curr) && T.all isAlpha curr = curr <> " "
+        | otherwise = curr
+   in prefix <> formatShareQty rate
+
+formatEriEvent :: Text -> Text -> EriDetails -> Text
+formatEriEvent indent targetCurrency e =
+  let rateText
+        | e.originalCurrency == targetCurrencyIsoCode targetCurrency =
+            formatCurrencyRate targetCurrency e.eriPerUnitTarget
+        | otherwise =
+            formatCurrencyRate e.originalCurrency e.eriPerUnitOriginal
+              <> " -> "
+              <> formatCurrencyRate targetCurrency e.eriPerUnitTarget
+   in indent
+        <> "- "
+        <> T.pack (show e.distributionDate)
+        <> " (period end "
+        <> T.pack (show e.reportingPeriodEnd)
+        <> "): "
+        <> e.commodity
+        <> " ("
+        <> e.isin
+        <> ") "
+        <> formatShareQty e.unitsHeld
+        <> " units @ "
+        <> rateText
+        <> "/unit -> +"
+        <> formatMoney targetCurrency e.totalEri
+        <> " S104 cost ("
+        <> formatMoney targetCurrency e.poolCostBefore
+        <> " -> "
+        <> formatMoney targetCurrency e.poolCostAfter
+        <> ")"
 
 renderAlignedTable :: [Bool] -> [Text] -> [[Text]] -> Maybe [Text] -> [Text]
 renderAlignedTable aligns headers rows mFooterRow =
@@ -292,8 +334,8 @@ renderClosingPools targetCurrency ty manyPools =
           : formatCrossYearBnbNote "      " ty cyp
    in "  Closing S104 pools:" : concatMap renderOnePool shown
 
-renderPortfolioTaxYear :: Text -> [CorporateAction] -> PortfolioTaxYearSummary -> [Text]
-renderPortfolioTaxYear targetCurrency allActions ptys =
+renderPortfolioTaxYear :: Text -> [CorporateAction] -> [EriDetails] -> PortfolioTaxYearSummary -> [Text]
+renderPortfolioTaxYear targetCurrency allActions allEris ptys =
   let yearHeader =
         "=== Tax Year "
           <> formatTaxYear ptys.taxYear
@@ -349,10 +391,24 @@ renderPortfolioTaxYear targetCurrency allActions ptys =
         | otherwise =
             ["", "Corporate actions:"]
               ++ map (formatCorporateAction targetCurrency) yearActions
+      yearEris = [e | e <- allEris, taxYearOf e.distributionDate == ptys.taxYear]
+      eriSection
+        | null yearEris = []
+        | otherwise =
+            [ "",
+              "Excess Reported Income (taxable as income in " <> formatTaxYear ptys.taxYear <> "):"
+            ]
+              ++ map (formatEriEvent "  " targetCurrency) yearEris
+              ++ [ "  Total ERI for "
+                     <> formatTaxYear ptys.taxYear
+                     <> ": "
+                     <> formatMoney targetCurrency (sum [e.totalEri | e <- yearEris])
+                 ]
       disposalBlocks =
         concatMap (renderDisposal targetCurrency) (zip [1 :: Int ..] ptys.disposals)
    in summaryLines
         ++ corporateActionSection
+        ++ eriSection
         ++ ["", "Disposals:"]
         ++ disposalBlocks
         ++ [""]
@@ -469,17 +525,38 @@ renderValuedPoolsTable targetCurrency valuations nonZeroPools =
         : renderAlignedTable aligns headers (map mkRow nonZeroPools) mTotalRow
         ++ footnoteLines
 
+renderOrphanErisSection :: Text -> [EriDetails] -> [Text]
+renderOrphanErisSection _ [] = []
+renderOrphanErisSection targetCurrency orphanEris =
+  let grouped =
+        groupBy ((==) `on` (taxYearOf . (.distributionDate))) $
+          sortOn (\e -> (taxYearOf e.distributionDate, e.distributionDate, e.commodity)) orphanEris
+      renderGroup [] = []
+      renderGroup grp@(firstE : _) =
+        let ty = taxYearOf firstE.distributionDate
+         in ("  Tax Year " <> formatTaxYear ty <> ":")
+              : map (formatEriEvent "    " targetCurrency) grp
+              ++ [ "    Total ERI for "
+                     <> formatTaxYear ty
+                     <> ": "
+                     <> formatMoney targetCurrency (sum [e.totalEri | e <- grp])
+                 ]
+   in ("Excess Reported Income (in tax years without disposals):" : concatMap renderGroup grouped)
+        ++ [""]
+
 -- | Render a plain-text UK CGT report across a portfolio of one or more commodities,
--- displaying current market values and unrealised gains/losses on non-empty final
--- Section 104 pools when @valuations@ are available.
-renderPortfolioTextReportWithPrices ::
+-- applying any resolved offshore-fund ERI cost uplifts and displaying current market
+-- values and unrealised gains/losses on non-empty final Section 104 pools when
+-- @valuations@ are available.
+renderPortfolioTextReportWithDetails ::
   [Text] ->
   Text ->
   Map Text MarketValuation ->
+  [ResolvedEri] ->
   [CgtRow] ->
   Either String [Text]
-renderPortfolioTextReportWithPrices requestedComms targetCurrency valuations rows =
-  case calculatePortfolioCgt requestedComms rows of
+renderPortfolioTextReportWithDetails requestedComms targetCurrency valuations eris rows =
+  case calculatePortfolioCgtWithEri requestedComms eris rows of
     Left err -> Left (formatCalcError err)
     Right report
       | null report.commodities ->
@@ -515,14 +592,36 @@ renderPortfolioTextReportWithPrices requestedComms targetCurrency valuations row
                     ["Corporate actions (in tax years without disposals):"]
                       ++ map (formatCorporateAction targetCurrency) orphanActions
                       ++ [""]
+              orphanEris =
+                [ e
+                | e <- report.eriEvents,
+                  taxYearOf e.distributionDate `notElem` disposalYears
+                ]
+              orphanErisSection = renderOrphanErisSection targetCurrency orphanEris
               body
-                | null report.taxYears = ["No disposals recorded.", ""] ++ orphanActionsSection
+                | null report.taxYears =
+                    ["No disposals recorded.", ""] ++ orphanActionsSection ++ orphanErisSection
                 | otherwise =
                     overviewSection
-                      ++ concatMap (renderPortfolioTaxYear targetCurrency report.corporateActions) report.taxYears
+                      ++ concatMap
+                        (renderPortfolioTaxYear targetCurrency report.corporateActions report.eriEvents)
+                        report.taxYears
                       ++ orphanActionsSection
+                      ++ orphanErisSection
               footerLines = renderFinalPoolsSection targetCurrency valuations report.finalPools
            in Right (headerLines ++ [""] ++ body ++ footerLines)
+
+-- | Render a plain-text UK CGT report across a portfolio of one or more commodities,
+-- displaying current market values and unrealised gains/losses on non-empty final
+-- Section 104 pools when @valuations@ are available.
+renderPortfolioTextReportWithPrices ::
+  [Text] ->
+  Text ->
+  Map Text MarketValuation ->
+  [CgtRow] ->
+  Either String [Text]
+renderPortfolioTextReportWithPrices requestedComms targetCurrency valuations =
+  renderPortfolioTextReportWithDetails requestedComms targetCurrency valuations []
 
 -- | Render a plain-text UK CGT report across a portfolio of one or more commodities.
 renderPortfolioTextReport :: [Text] -> Text -> [CgtRow] -> Either String [Text]

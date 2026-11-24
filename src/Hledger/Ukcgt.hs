@@ -7,6 +7,7 @@ module Hledger.Ukcgt
     -- * Journal Extraction
     ExtractedPortfolio (..),
     extractCommodityMeta,
+    extractJournalPortfolioWithEri,
     extractJournalPortfolioData,
     extractJournalPortfolioWithPrices,
     extractJournalPortfolio,
@@ -17,6 +18,14 @@ module Hledger.Ukcgt
     readJournalRows,
     resolveCommodities,
     processTxn,
+
+    -- * Excess Reported Income (ERI)
+    EriRecord (..),
+    ResolvedEri (..),
+    eriDistributionDate,
+    parseEriCsv,
+    loadEriFiles,
+    resolveEriRecords,
 
     -- * CLI & Query Configuration
     Options (..),
@@ -61,6 +70,14 @@ import Hledger.Ukcgt.Cli
     validateExecOptions,
   )
 import Hledger.Ukcgt.Currency (isCurrencyCommodity)
+import Hledger.Ukcgt.Eri
+  ( EriRecord (..),
+    ResolvedEri (..),
+    eriDistributionDate,
+    loadEriFiles,
+    parseEriCsv,
+    resolveEriRecords,
+  )
 import Hledger.Ukcgt.Export
   ( OutputFormat (..),
     approximateSpinOffs,
@@ -75,6 +92,7 @@ import Hledger.Ukcgt.Extract
     extractCommodityMeta,
     extractJournalPortfolio,
     extractJournalPortfolioData,
+    extractJournalPortfolioWithEri,
     extractJournalPortfolioWithPrices,
     extractJournalRows,
     processTxn,
@@ -84,7 +102,7 @@ import Hledger.Ukcgt.Extract
     readJournalRows,
     resolveCommodities,
   )
-import Hledger.Ukcgt.Report.Text (renderPortfolioTextReportWithPrices)
+import Hledger.Ukcgt.Report.Text (renderPortfolioTextReportWithDetails)
 import Hledger.Ukcgt.Types
   ( CgtRow (..),
     CommodityMeta (..),
@@ -112,6 +130,7 @@ runApp outputFn opts = do
       chronologicalRows = extracted.rows
       valuations = extracted.valuations
       commodityMeta = extracted.commodityMeta
+      resolvedEris = extracted.resolvedEris
       resolvedSet = Set.fromList resolvedComms
       keepResolved row = null resolvedComms || Set.member (cgtRowCommodity row) resolvedSet
       formatRow = rowToLineWithCurrency opts.targetCurrency opts.outputFormat
@@ -120,7 +139,13 @@ runApp outputFn opts = do
       either
         die
         pure
-        (renderPortfolioTextReportWithPrices resolvedComms opts.targetCurrency valuations chronologicalRows)
+        ( renderPortfolioTextReportWithDetails
+            resolvedComms
+            opts.targetCurrency
+            valuations
+            resolvedEris
+            chronologicalRows
+        )
     OutputWebCgtCalculator -> do
       (warns, approxRows) <- either (die . formatCalcError) pure (approximateSpinOffs chronologicalRows)
       mapM_ (TIO.hPutStrLn stderr) warns

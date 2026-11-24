@@ -62,6 +62,7 @@ library hledger-ukcgt-lib
     Hledger.Ukcgt.Calc.Types
     Hledger.Ukcgt.Cli
     Hledger.Ukcgt.Currency
+    Hledger.Ukcgt.Eri
     Hledger.Ukcgt.Export
     Hledger.Ukcgt.Extract
     Hledger.Ukcgt.Report.Text
@@ -106,6 +107,7 @@ test-suite hledger-ukcgt-test
   main-is: TestMain.hs
   other-modules:
     Test.Calc
+    Test.Eri
     Test.Export
     Test.Extract
     Test.Helpers

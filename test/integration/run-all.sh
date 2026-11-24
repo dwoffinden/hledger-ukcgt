@@ -538,8 +538,20 @@ fi
 #   + --isin-translation-file -> 2023-06-30 ERI ($0.11290 * 100 / 1.2530 = £9.01 in
 #   2023/24) with no US-symbol warning, raising cost £500 -> £509.01 and gain £90.99.
 
-echo "=== Offshore Reporting Fund ERI (ISIN & Market tags -> cgt-calc) ==="
+echo "=== Offshore Reporting Fund ERI (ISIN & Market tags -> native & cgt-calc) ==="
 j_eri="$FIXTURES_DIR/eri-offshore-funds.journal"
+
+# Locate cgt-calc's bundled ERI CSV directory to verify native --eri-file against cgt-calc
+if [[ -z "${CGT_CALC_ERI_DIR:-}" ]]; then
+  cgt_calc_prefix="$(dirname "$(dirname "$(command -v cgt-calc)")")"
+  CGT_CALC_ERI_DIR="$(echo "$cgt_calc_prefix"/lib/python*/site-packages/cgt_calc/resources/eri)"
+fi
+
+out_eri_native=$("${HLEDGER_UKCGT[@]}" -f "$j_eri" --eri-file "$CGT_CALC_ERI_DIR" -o text)
+assert_contains "ERI native text 2023/24: WLDS ERI £9.01" "Total ERI for 2023/24: £9.01" "$out_eri_native"
+assert_contains "ERI native text 2023/24: WLDS cost uplifted to £509.01" "Allowable cost: £509.01 | Gain: £90.99" "$out_eri_native"
+assert_contains "ERI native text 2024/25: VANGMSI ERI £5.22" "Total ERI for 2024/25: £5.22" "$out_eri_native"
+assert_contains "ERI native text 2024/25: VANGMSI cost uplifted to £20,005.22" "Allowable cost: £20,005.22 | Gain: £1,994.78" "$out_eri_native"
 
 raw_eri=$("${HLEDGER_UKCGT[@]}" -f "$j_eri" -o cgt-calc)
 assert_contains "ERI RAW header includes Market column" "Date,Action,Symbol,Quantity,Price,Fees,Currency,Market" "$raw_eri"

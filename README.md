@@ -26,10 +26,11 @@ external calculators:
 
 ### Known Limitations
 
-- Equalisation payments and notional excess reportable income (ERI)
-  distributions for accumulating / offshore reporting funds are not modelled
-  automatically (see also
-  [cgt-calc#253](https://github.com/cgt-calc/capital-gains-calculator/issues/253)).
+- Equalisation payments for UK-domiciled OEICs / unit trusts (and notional
+  distributions on UK accumulating funds) are not modelled automatically.
+- Offshore reporting fund Excess Reported Income (ERI) requires supplying
+  per-fund ERI tables via `--eri-file` (for native `-o text`) or running
+  `cgt-calc` (`-o cgt-calc -x`) with `; isin:` tags on `commodity` directives.
 
 ## Usage
 
@@ -68,6 +69,18 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
 - `--stamp-duty STAMP_DUTY_REGEX`
   - A regular expression to identify stamp duty (tax) accounts.
   - Default: `^expenses:taxes`
+- `--eri-file PATH`
+  - Path to an Excess Reported Income (ERI) CSV file or directory of `*.csv`
+    files in `cgt-calc`'s 4-column format (`ISIN`,
+    `Fund Reporting Period End Date`, `Currency`,
+    `Excess of reporting income over distribution`). Repeatable (later files
+    override earlier rows for the same `(ISIN, date)`).
+  - Applies offshore reporting fund ERI cost-basis uplifts to Section 104 pools
+    in native `-o text` reports (Offshore Funds (Tax) Regulations 2009, regs 94
+    & 99) for commodities tagged with `; isin:`, converting foreign-currency ERI
+    via your journal's `P` FX directives on the 6-month fund distribution date.
+  - Inside `nix develop`, `$CGT_CALC_ERI_DIR` points directly to `cgt-calc`'s
+    bundled ERI CSV directory (`hledger-ukcgt --eri-file "$CGT_CALC_ERI_DIR"`).
 - `-V, --version`
   - Show version information.
 - `-o, --output FORMAT`

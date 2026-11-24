@@ -106,6 +106,7 @@
                 LANG = "en_US.UTF-8";
               }
               ''
+                export CGT_CALC_ERI_DIR="$(echo ${pkgs.cgt-calc}/lib/python*/site-packages/cgt_calc/resources/eri)"
                 bash ${./test/integration}/run-all.sh \
                   ${./test/fixtures} \
                   hledger-ukcgt
@@ -157,7 +158,10 @@
         in
         {
           default = pkgs.mkShell {
-            inherit (checks) shellHook;
+            shellHook = ''
+              ${checks.shellHook}
+              export CGT_CALC_ERI_DIR="$(echo ${pkgs.cgt-calc}/lib/python*/site-packages/cgt_calc/resources/eri)"
+            '';
 
             buildInputs =
               (builtins.attrValues {

@@ -7,7 +7,9 @@
 --     cost-basis apportionment (s.104, s.127, s.129–s.130)
 module Hledger.Ukcgt.Calc
   ( -- * Calculation Engine
+    calculatePortfolioCgtWithEri,
     calculatePortfolioCgt,
+    calculateCommodityCgtWithEri,
     calculateCommodityCgt,
     calculateCgt,
 
@@ -27,6 +29,7 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Time (Day, addDays)
 import Hledger.Ukcgt.Calc.Types
+import Hledger.Ukcgt.Eri (ResolvedEri (..))
 import Hledger.Ukcgt.TaxYear
 import Hledger.Ukcgt.Types
   ( CgtRow (..),
@@ -86,6 +89,7 @@ data TimelineEvent
   | DispEvent DispItem
   | RestructEvent RestructItem
   | SpinOffEvent SpinOffItem
+  | EriEvent ResolvedEri
   deriving (Eq, Show)
 
 eventDate :: TimelineEvent -> Day
@@ -93,12 +97,14 @@ eventDate (AcqEvent a) = a.date
 eventDate (DispEvent d) = d.date
 eventDate (RestructEvent r) = r.date
 eventDate (SpinOffEvent s) = s.date
+eventDate (EriEvent e) = e.reportingPeriodEnd
 
 eventSeq :: TimelineEvent -> Int
 eventSeq (AcqEvent a) = a.seqNum
 eventSeq (DispEvent d) = d.seqNum
 eventSeq (RestructEvent r) = r.seqNum
 eventSeq (SpinOffEvent s) = s.seqNum
+eventSeq (EriEvent _) = maxBound
 
 isRestructEvent :: TimelineEvent -> Bool
 isRestructEvent (RestructEvent _) = True
@@ -348,9 +354,10 @@ data PortfolioWalkItem
   | WalkSpinOffBatch Day Text [SpinOffItem]
 
 -- | Group events for a single calendar day into ordered walk items.
--- On days without spin-offs, preserves exact event sequence (including intra-day splits).
+-- On days without spin-offs, preserves exact event sequence (including intra-day splits),
+-- with end-of-day 'EriEvent's always last (since 'eventSeq' is 'maxBound').
 -- On days with spin-offs, processes acquisitions/splits first, simultaneous spin-off batches
--- grouped by parent security next, and disposals last.
+-- grouped by parent security next, disposals after, and end-of-day ERI adjustments last.
 planDayWalkItems :: [TimelineEvent] -> [PortfolioWalkItem]
 planDayWalkItems [] = []
 planDayWalkItems dayEvents@(firstEv : _)
@@ -372,12 +379,14 @@ planDayWalkItems dayEvents@(firstEv : _)
             | p <- parentOrder
             ]
           postSpin = [WalkSingle e | e@(DispEvent _) <- dayEvents]
-       in preSpin ++ spinBatches ++ postSpin
+          postDayEris = [WalkSingle e | e@(EriEvent _) <- dayEvents]
+       in preSpin ++ spinBatches ++ postSpin ++ postDayEris
 
 data WalkState = WalkState
   { history :: Map Text (Map Day S104Pool),
     revDisposals :: [MatchedDisposal],
     revActions :: [CorporateAction],
+    revEris :: [EriDetails],
     pools :: Map Text S104Pool
   }
 
@@ -387,6 +396,7 @@ emptyWalkState =
     { history = Map.empty,
       revDisposals = [],
       revActions = [],
+      revEris = [],
       pools = Map.empty
     }
 
@@ -523,9 +533,38 @@ stepSpinOffBatch st d parentComm spinItems =
                  in nextSt {revActions = act : nextSt.revActions}
            in Right (foldl' applyChild st1 (zip spinItems apportionedCosts))
 
+stepEri :: WalkState -> ResolvedEri -> Either CalcError WalkState
+stepEri st eri =
+  let cur = Map.findWithDefault emptyPool eri.commodity st.pools
+   in if cur.qty <= 0 || eri.eriPerUnitOriginal <= 0
+        then Right st
+        else case eri.eriPerUnitTarget of
+          Left reason ->
+            Left (MissingEriFxRate eri.reportingPeriodEnd eri.distributionDate eri.commodity eri.isin reason)
+          Right unitTarget ->
+            let totalAmt = cur.qty * unitTarget
+                pool' = S104Pool cur.qty (cur.cost + totalAmt)
+                details =
+                  EriDetails
+                    { reportingPeriodEnd = eri.reportingPeriodEnd,
+                      distributionDate = eri.distributionDate,
+                      commodity = eri.commodity,
+                      isin = eri.isin,
+                      unitsHeld = cur.qty,
+                      eriPerUnitOriginal = eri.eriPerUnitOriginal,
+                      originalCurrency = eri.originalCurrency,
+                      eriPerUnitTarget = unitTarget,
+                      totalEri = totalAmt,
+                      poolCostBefore = cur.cost,
+                      poolCostAfter = pool'.cost
+                    }
+                st1 = recordPoolState eri.commodity eri.reportingPeriodEnd pool' st
+             in Right (st1 {revEris = details : st1.revEris})
+
 -- | Walk the merged timeline chronologically across all commodities to apply Section 104
--- pooling, splits/consolidations, and cross-commodity spin-off cost-basis apportionment
--- (TCGA 1992 s.104, s.127, s.129–s.130).
+-- pooling, splits/consolidations, cross-commodity spin-off cost-basis apportionment,
+-- and offshore reporting fund ERI cost uplifts (TCGA 1992 s.104, s.127, s.129–s.130;
+-- SI 2009/3001 regs 94 & 99).
 walkPortfolioS104 ::
   [TimelineEvent] ->
   Either
@@ -533,6 +572,7 @@ walkPortfolioS104 ::
     ( Map Text (Map Day S104Pool),
       [MatchedDisposal],
       [CorporateAction],
+      [EriDetails],
       Map Text S104Pool
     )
 walkPortfolioS104 allEvents = do
@@ -544,6 +584,7 @@ walkPortfolioS104 allEvents = do
     ( finalSt.history,
       reverse finalSt.revDisposals,
       reverse finalSt.revActions,
+      reverse finalSt.revEris,
       finalSt.pools
     )
   where
@@ -554,6 +595,7 @@ walkPortfolioS104 allEvents = do
         WalkSingle (RestructEvent r) -> stepRestructuring st r
         WalkSingle (DispEvent disp) -> stepDisposal st disp
         WalkSingle (SpinOffEvent s) -> stepSpinOffBatch st s.date s.parentCommodity [s]
+        WalkSingle (EriEvent eri) -> stepEri st eri
         WalkSpinOffBatch d parentComm spinItems -> stepSpinOffBatch st d parentComm spinItems
 
 -- | Look up the Section 104 pool state as of the end of the given date in $O(\log n)$ time.
@@ -570,20 +612,22 @@ physicalQtyAtOrBefore cutoff =
     step q (DispEvent d) = q - d.totalQty
     step q (RestructEvent r) = q * (r.newQty / r.oldQty)
     step q (SpinOffEvent s) = q + s.qty
+    step q (EriEvent _) = q
 
--- | Calculate UK CGT across all tax years for a specific single commodity from a list of
--- 'CgtRow's (which may also include ancestor/sibling rows required for spin-off cost basis).
-calculateCommodityCgt :: Text -> [CgtRow] -> Either CalcError CgtReport
-calculateCommodityCgt targetComm rows
+-- | Calculate UK CGT across all tax years for a specific single commodity from 'CgtRow's
+-- and resolved offshore reporting fund 'ResolvedEri' entries.
+calculateCommodityCgtWithEri :: Text -> [ResolvedEri] -> [CgtRow] -> Either CalcError CgtReport
+calculateCommodityCgtWithEri targetComm eris rows
   | null rows =
       Right
         CgtReport
           { taxYears = [],
             corporateActions = [],
+            eriEvents = [],
             finalPool = emptyPool
           }
   | otherwise = do
-      portReport <- calculatePortfolioCgt [targetComm] rows
+      portReport <- calculatePortfolioCgtWithEri [targetComm] eris rows
       let summaries =
             [ TaxYearSummary
                 { taxYear = ptys.taxYear,
@@ -610,8 +654,14 @@ calculateCommodityCgt targetComm rows
         CgtReport
           { taxYears = summaries,
             corporateActions = portReport.corporateActions,
+            eriEvents = portReport.eriEvents,
             finalPool = finalPool
           }
+
+-- | Calculate UK CGT across all tax years for a specific single commodity from a list of
+-- 'CgtRow's (which may also include ancestor/sibling rows required for spin-off cost basis).
+calculateCommodityCgt :: Text -> [CgtRow] -> Either CalcError CgtReport
+calculateCommodityCgt targetComm = calculateCommodityCgtWithEri targetComm []
 
 -- | Calculate UK CGT across all tax years from a list of 'CgtRow's for a single commodity.
 --
@@ -623,6 +673,7 @@ calculateCgt [] =
     CgtReport
       { taxYears = [],
         corporateActions = [],
+        eriEvents = [],
         finalPool = emptyPool
       }
 calculateCgt rows@(firstRow : _) =
@@ -630,15 +681,17 @@ calculateCgt rows@(firstRow : _) =
 
 -- | Calculate UK CGT across all tax years for a portfolio of commodities, running
 -- same-day and 30-day B&B matching per commodity, walking Section 104 pools chronologically
--- across the full connected spin-off graph, and projecting results to @requestedComms@.
-calculatePortfolioCgt :: [Text] -> [CgtRow] -> Either CalcError PortfolioCgtReport
-calculatePortfolioCgt requestedComms rows = do
+-- across the full connected spin-off graph and applying any offshore reporting fund ERI
+-- cost-basis uplifts, and projecting results to @requestedComms@.
+calculatePortfolioCgtWithEri :: [Text] -> [ResolvedEri] -> [CgtRow] -> Either CalcError PortfolioCgtReport
+calculatePortfolioCgtWithEri requestedComms eris rows = do
   let cleanRequested = nubOrd [c | c <- requestedComms, not (T.null c)]
       discoveredFromRows = nubOrd (map cgtRowCommodity rows)
       displayComms
         | not (null cleanRequested) = cleanRequested
         | otherwise = discoveredFromRows
       calcComms = nubOrd (displayComms ++ concatMap rowInvolvedCommodities rows)
+      calcSet = Set.fromList calcComms
       indexedRows = zip [0 :: Int ..] rows
       rowsByComm =
         foldr
@@ -651,8 +704,13 @@ calculatePortfolioCgt requestedComms rows = do
         Right (comm, rawEvents, matchedEvents)
   prepared <- traverse prepareComm calcComms
   let rawByComm = Map.fromList [(c, raw) | (c, raw, _) <- prepared]
-      allMatchedEvents = concat [matched | (_, _, matched) <- prepared]
-  (histByComm, allDisposals, allActions, finalPoolsMap) <- walkPortfolioS104 allMatchedEvents
+      relevantEris =
+        sortOn
+          (\e -> (e.reportingPeriodEnd, e.commodity))
+          [e | e <- eris, Set.member e.commodity calcSet]
+      allMatchedEvents =
+        concat [matched | (_, _, matched) <- prepared] ++ map EriEvent relevantEris
+  (histByComm, allDisposals, allActions, allEris, finalPoolsMap) <- walkPortfolioS104 allMatchedEvents
   let displaySet = Set.fromList displayComms
       visibleDisposals = [d | d <- allDisposals, Set.member d.commodity displaySet]
       visibleActions =
@@ -662,6 +720,10 @@ calculatePortfolioCgt requestedComms rows = do
           | ca <- allActions,
             any (`Set.member` displaySet) (corporateActionCommodities ca)
           ]
+      visibleEris =
+        sortOn
+          (\e -> (e.distributionDate, e.commodity, e.reportingPeriodEnd))
+          [e | e <- allEris, Set.member e.commodity displaySet]
       disposalYears =
         Set.toAscList $
           Set.fromList [taxYearOf d.date | d <- visibleDisposals]
@@ -682,6 +744,9 @@ calculatePortfolioCgt requestedComms rows = do
                         || any
                           (\ca -> taxYearOf (corporateActionDate ca) == ty && comm `elem` corporateActionCommodities ca)
                           visibleActions
+                        || any
+                          (\e -> e.commodity == comm && (taxYearOf e.reportingPeriodEnd == ty || taxYearOf e.distributionDate == ty))
+                          visibleEris
                   }
               | comm <- displayComms,
                 let rawEvents = Map.findWithDefault [] comm rawByComm
@@ -708,5 +773,10 @@ calculatePortfolioCgt requestedComms rows = do
       { commodities = displayComms,
         taxYears = map buildYear disposalYears,
         corporateActions = visibleActions,
+        eriEvents = visibleEris,
         finalPools = finalPools
       }
+
+-- | Calculate UK CGT across all tax years for a portfolio of commodities without ERI data.
+calculatePortfolioCgt :: [Text] -> [CgtRow] -> Either CalcError PortfolioCgtReport
+calculatePortfolioCgt requestedComms = calculatePortfolioCgtWithEri requestedComms []

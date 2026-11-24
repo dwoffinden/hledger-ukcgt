@@ -3,10 +3,12 @@ module Hledger.Ukcgt.Currency
   ( isCurrencyCommodity,
     isSterling,
     targetCurrencyIsoCode,
+    currencyCodeAliases,
   )
 where
 
 import Data.Char (GeneralCategory (CurrencySymbol), generalCategory, isAsciiUpper)
+import Data.Containers.ListUtils (nubOrd)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
@@ -60,3 +62,16 @@ targetCurrencyIsoCode curr =
   case T.strip curr of
     "" -> "GBP"
     stripped -> maybe (T.toUpper stripped) T.toUpper (HC.currencySymbolToCode stripped)
+
+-- | Candidate commodity symbols for an ISO 4217 currency code when looking up FX @P@
+-- directives in a @hledger@ journal (e.g. @"USD"@ -> @["USD", "$"]@, @"GBP"@ -> @["GBP", "£"]@).
+currencyCodeAliases :: Text -> [Text]
+currencyCodeAliases code =
+  let upper = T.toUpper (T.strip code)
+      syms =
+        [ sym
+        | (_, c, sym) <- HC.currencies,
+          T.toUpper c == upper,
+          not (T.null sym)
+        ]
+   in nubOrd (upper : syms)
