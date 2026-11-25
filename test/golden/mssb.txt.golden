@@ -1,0 +1,106 @@
+UK Capital Gains Tax Report: GOOG
+=================================
+
+Overview Across Tax Years:
+  Tax Year   Disposals    Proceeds       Costs    Gains   Losses   Net Gain/Loss   Taxable*
+  --------   ---------   ---------   ---------   ------   ------   -------------   --------
+  2021/22            1   £1,604.34   £1,514.36   £89.97    £0.00          £89.97      £0.00
+  2022/23            1   £2,670.44   £2,690.08    £0.00   £19.64         -£19.64      £0.00
+  2024/25            1     £382.18     £339.65   £42.53    £0.00          £42.53      £0.00
+  2025/26            2     £562.93     £585.34    £0.00   £22.41         -£22.41      £0.00
+
+=== Tax Year 2021/22 (2021-04-06 to 2022-04-05) ===
+Summary:
+  Disposals:            1
+  Disposal proceeds:    £1,604.34
+  Allowable costs:      £1,514.36
+  Total gains:          £89.97
+  Total losses:         £0.00
+  Net gain/loss:        £89.97
+  Annual Exempt Amount: £12,300.00
+  Taxable gain*:        £0.00
+  Closing S104 pool:    0 GOOG (cost £0.00)
+  (* assuming no other chargeable disposals or losses)
+
+Disposals:
+  1. 2022-03-29: Sold 1 GOOG for £1,604.34 [@ £1,604.34/share]
+     Matched:
+       - Section 104 pool: 1 GOOG (cost £1,514.36) [@ £1,514.36/share]
+     Allowable cost: £1,514.36 | Gain: £89.97
+     S104 pool after: 0 GOOG (cost £0.00)
+
+=== Tax Year 2022/23 (2022-04-06 to 2023-04-05) ===
+Summary:
+  Disposals:            1
+  Disposal proceeds:    £2,670.44
+  Allowable costs:      £2,690.08
+  Total gains:          £0.00
+  Total losses:         £19.64
+  Net gain/loss:        -£19.64
+  Annual Exempt Amount: £12,300.00
+  Taxable gain*:        £0.00
+  Closing S104 pool:    10 GOOG (cost £896.69) [@ £89.67/share]
+  (* assuming no other chargeable disposals or losses)
+  (Net loss of £19.64 available to claim/carry forward; prior-year losses are not deducted above)
+
+Corporate actions:
+  - 2022-07-18: 20:1 split (S104 pool: 2 -> 40 GOOG, cost £3,586.77 unchanged)
+
+Disposals:
+  1. 2022-10-14: Sold 30 GOOG for £2,670.44 [@ £89.01/share]
+     Matched:
+       - Section 104 pool: 30 GOOG (cost £2,690.08) [@ £89.67/share]
+     Allowable cost: £2,690.08 | Loss: £19.64
+     S104 pool after: 10 GOOG (cost £896.69) [@ £89.67/share]
+
+=== Tax Year 2024/25 (2024-04-06 to 2025-04-05) ===
+Summary:
+  Disposals:            1
+  Disposal proceeds:    £382.18
+  Allowable costs:      £339.65
+  Total gains:          £42.53
+    to 29 Oct 2024:     £0.00 (pre-Budget rate period)
+    from 30 Oct 2024:   £42.53 (post-Budget rate period)
+  Total losses:         £0.00
+  Net gain/loss:        £42.53
+  Annual Exempt Amount: £3,000.00
+  Taxable gain*:        £0.00
+  Closing S104 pool:    12 GOOG (cost £1,191.97) [@ £99.33/share]
+                        (held on 2025-04-05: 10 GOOG; 2 GOOG matched via B&B after 5 April)
+  (* assuming no other chargeable disposals or losses)
+
+Disposals:
+  1. 2025-03-28: Sold 3 GOOG for £382.18 [@ £127.39/share]
+     Matched:
+       - 30-day B&B (2025-04-25): 2 GOOG (cost £240.32) [@ £120.16/share]
+       - Section 104 pool: 1 GOOG (cost £99.33) [@ £99.33/share]
+     Allowable cost: £339.65 | Gain: £42.53
+     S104 pool after: 12 GOOG (cost £1,191.97) [@ £99.33/share]
+
+=== Tax Year 2025/26 (2025-04-06 to 2026-04-05) ===
+Summary:
+  Disposals:            2
+  Disposal proceeds:    £562.93
+  Allowable costs:      £585.34
+  Total gains:          £0.00
+  Total losses:         £22.41
+  Net gain/loss:        -£22.41
+  Annual Exempt Amount: £3,000.00
+  Taxable gain*:        £0.00
+  Closing S104 pool:    14 GOOG (cost £1,454.07) [@ £103.86/share]
+  (* assuming no other chargeable disposals or losses)
+  (Net loss of £22.41 available to claim/carry forward; prior-year losses are not deducted above)
+
+Disposals:
+  1. 2025-04-29: Sold 2 GOOG for £241.89 [@ £120.94/share]
+     Matched:
+       - 30-day B&B (2025-05-25): 2 GOOG (cost £254.59) [@ £127.29/share]
+     Allowable cost: £254.59 | Loss: £12.70
+     S104 pool after: 12 GOOG (cost £1,191.97) [@ £99.33/share]
+  2. 2025-05-27: Sold 2.5 GOOG for £321.04 [@ £128.42/share]
+     Matched:
+       - 30-day B&B (2025-06-25): 2.5 GOOG (cost £330.75) [@ £132.30/share]
+     Allowable cost: £330.75 | Loss: £9.71
+     S104 pool after: 12.5 GOOG (cost £1,255.61) [@ £100.45/share]
+
+Final Section 104 pool: 14 GOOG (cost £1,454.07) [@ £103.86/share]

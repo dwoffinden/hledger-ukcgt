@@ -2,15 +2,20 @@
 
 module Test.ReportText (testReportText) where
 
+import Control.Monad.Trans.Except (runExceptT)
+import qualified Data.ByteString.Lazy as BL
 import Data.IORef (readIORef)
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import Data.Time (fromGregorian)
-import Hledger.Read (readJournal'')
+import Hledger.Read (readJournal'', readJournalFile)
+import Hledger.Read.InputOptions (definputopts)
 import qualified Hledger.Ukcgt as Lib
 import qualified Hledger.Ukcgt.Calc as Calc
 import qualified Hledger.Ukcgt.Report.Text as ReportText
 import Test.Helpers (defaultOptions, mkRestructuringRow, mkTradeRow, withMockedOutput)
 import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.Golden (goldenVsStringDiff)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 import Text.Printf (printf)
 
@@ -210,5 +215,56 @@ testReportText =
             assertBool "LLOY row shows -£15.00 unrealised" (T.isInfixOf "LLOY 100 £100.00 £1.00 £85.00 £0.85 (2025-11-15) -£15.00" norm)
             assertBool "MONZO row shows n/a for unpriced holding" (T.isInfixOf "MONZO 50 £400.00 £8.00 n/a n/a n/a" norm)
             assertBool "Total row sums total cost (£1,500) and priced value (£1,485*) / unrealised (+£385*)" (T.isInfixOf "Total £1,500.00 £1,485.00* +£385.00*" norm)
-            assertBool "Footnote lists unpriced MONZO" (T.isInfixOf "(* excludes unpriced holdings: MONZO)" norm)
+            assertBool "Footnote lists unpriced MONZO" (T.isInfixOf "(* excludes unpriced holdings: MONZO)" norm),
+      testReportGolden
+    ]
+
+goldenText :: String -> FilePath -> IO T.Text -> TestTree
+goldenText name goldenPath action =
+  goldenVsStringDiff
+    name
+    (\ref new -> ["diff", "-u", ref, new])
+    goldenPath
+    (BL.fromStrict . TE.encodeUtf8 <$> action)
+
+renderFixtureForGolden :: FilePath -> Lib.Options -> [Lib.EriRecord] -> IO T.Text
+renderFixtureForGolden path opts eriRecords = do
+  jRes <- runExceptT (readJournalFile definputopts path)
+  journal <- either fail pure jRes
+  let ep = Lib.extractJournalPortfolioWithEri opts eriRecords journal
+  ls <-
+    either
+      fail
+      pure
+      ( ReportText.renderPortfolioTextReportWithDetails
+          ep.resolvedCommodities
+          opts.targetCurrency
+          ep.valuations
+          ep.resolvedEris
+          ep.rows
+      )
+  pure (T.unlines ls)
+
+testReportGolden :: TestTree
+testReportGolden =
+  testGroup
+    "Golden full-report snapshots"
+    [ goldenText
+        "MSSB single-commodity multi-year report (splits, B&B, 2024/25 Budget split, valuations)"
+        "test/golden/mssb.txt.golden"
+        (renderFixtureForGolden "examples/mssb/mssb.journal" defaultOptions {Lib.commodities = ["GOOG"]} []),
+      goldenText
+        "GE -> GEHC & GEV multi-commodity spin-off report"
+        "test/golden/spinoff-ge.txt.golden"
+        (renderFixtureForGolden "test/fixtures/spinoff-ge.journal" defaultOptions []),
+      goldenText
+        "Offshore reporting fund ERI report (USD WLDS + GBP VANGMSI)"
+        "test/golden/eri-offshore-funds.txt.golden"
+        ( renderFixtureForGolden
+            "test/fixtures/eri-offshore-funds.journal"
+            defaultOptions
+            [ Lib.EriRecord "IE00BF4RFH31" (fromGregorian 2023 6 30) "USD" (1129 / 10000),
+              Lib.EriRecord "IE00B3X1LS57" (fromGregorian 2023 12 31) "GBP" (5217 / 100000)
+            ]
+        )
     ]

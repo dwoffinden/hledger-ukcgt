@@ -1,0 +1,64 @@
+UK Capital Gains Tax Report
+===========================
+Commodities (2): VANGMSI, WLDS
+
+Overview Across Tax Years:
+  Tax Year   Disposals     Proceeds        Costs       Gains   Losses   Net Gain/Loss   Taxable*
+  --------   ---------   ----------   ----------   ---------   ------   -------------   --------
+  2023/24            1      £600.00      £509.01      £90.99    £0.00          £90.99      £0.00
+  2024/25            1   £22,000.00   £20,005.22   £1,994.78    £0.00       £1,994.78      £0.00
+
+=== Tax Year 2023/24 (2023-04-06 to 2024-04-05) ===
+Summary:
+  Disposals:            1
+  Disposal proceeds:    £600.00
+  Allowable costs:      £509.01
+  Total gains:          £90.99
+  Total losses:         £0.00
+  Net gain/loss:        £90.99
+  Annual Exempt Amount: £6,000.00
+  Taxable gain*:        £0.00
+  Closing S104 pools:
+    - 100 VANGMSI (cost £20,005.22) [@ £200.05/share]
+    - 0 WLDS (cost £0.00)
+  (* assuming no other chargeable disposals or losses)
+
+Excess Reported Income (taxable as income in 2023/24):
+  - 2023-12-30 (period end 2023-06-30): WLDS (IE00BF4RFH31) 100 units @ USD 0.1129 -> £0.09010375/unit -> +£9.01 S104 cost (£500.00 -> £509.01)
+  Total ERI for 2023/24: £9.01
+
+Disposals:
+  1. 2024-02-01: Sold 100 WLDS for £600.00 [@ £6.00/share]
+     Matched:
+       - Section 104 pool: 100 WLDS (cost £509.01) [@ £5.09/share]
+     Allowable cost: £509.01 | Gain: £90.99
+     S104 pool after: 0 WLDS (cost £0.00)
+
+=== Tax Year 2024/25 (2024-04-06 to 2025-04-05) ===
+Summary:
+  Disposals:            1
+  Disposal proceeds:    £22,000.00
+  Allowable costs:      £20,005.22
+  Total gains:          £1,994.78
+    to 29 Oct 2024:     £1,994.78 (pre-Budget rate period)
+    from 30 Oct 2024:   £0.00 (post-Budget rate period)
+  Total losses:         £0.00
+  Net gain/loss:        £1,994.78
+  Annual Exempt Amount: £3,000.00
+  Taxable gain*:        £0.00
+  Closing S104 pools:
+    - 0 VANGMSI (cost £0.00)
+  (* assuming no other chargeable disposals or losses)
+
+Excess Reported Income (taxable as income in 2024/25):
+  - 2024-06-30 (period end 2023-12-31): VANGMSI (IE00B3X1LS57) 100 units @ £0.05217/unit -> +£5.22 S104 cost (£20,000.00 -> £20,005.22)
+  Total ERI for 2024/25: £5.22
+
+Disposals:
+  1. 2024-08-01: Sold 100 VANGMSI for £22,000.00 [@ £220.00/share]
+     Matched:
+       - Section 104 pool: 100 VANGMSI (cost £20,005.22) [@ £200.05/share]
+     Allowable cost: £20,005.22 | Gain: £1,994.78
+     S104 pool after: 0 VANGMSI (cost £0.00)
+
+Final Section 104 pools: none (all holdings disposed)

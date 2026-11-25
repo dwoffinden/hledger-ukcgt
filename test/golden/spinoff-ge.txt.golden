@@ -1,0 +1,48 @@
+UK Capital Gains Tax Report
+===========================
+Commodities (3): GE, GEHC, GEV
+
+=== Tax Year 2024/25 (2024-04-06 to 2025-04-05) ===
+Summary:
+  Disposals:            3
+  Disposal proceeds:    £1,120.00
+  Allowable costs:      £512.00
+  Total gains:          £608.00
+    to 29 Oct 2024:     £608.00 (pre-Budget rate period)
+    from 30 Oct 2024:   £0.00 (post-Budget rate period)
+  Total losses:         £0.00
+  Net gain/loss:        £608.00
+  Annual Exempt Amount: £3,000.00
+  Taxable gain*:        £0.00
+  Closing S104 pools:
+    - 6 GE (cost £288.00) [@ £48.00/share]
+    - 0 GEHC (cost £0.00)
+    - 0 GEV (cost £0.00)
+  (* assuming no other chargeable disposals or losses)
+
+Disposals:
+  1. 2024-06-10: Sold 5 GEHC for £250.00 [@ £50.00/share]
+     Matched:
+       - Section 104 pool: 5 GEHC (cost £200.00) [@ £40.00/share]
+     Allowable cost: £200.00 | Gain: £50.00
+     S104 pool after: 0 GEHC (cost £0.00)
+  2. 2024-06-11: Sold 2.5 GEV for £350.00 [@ £140.00/share]
+     Matched:
+       - Section 104 pool: 2.5 GEV (cost £120.00) [@ £48.00/share]
+     Allowable cost: £120.00 | Gain: £230.00
+     S104 pool after: 0 GEV (cost £0.00)
+  3. 2024-06-12: Sold 4 GE for £520.00 [@ £130.00/share]
+     Matched:
+       - Section 104 pool: 4 GE (cost £192.00) [@ £48.00/share]
+     Allowable cost: £192.00 | Gain: £328.00
+     S104 pool after: 6 GE (cost £288.00) [@ £48.00/share]
+
+Corporate actions (in tax years without disposals):
+  - 2021-08-02: 1:8 consolidation (S104 pool: 80 -> 10 GE, cost £800.00 unchanged)
+  - 2023-01-04: Spin-off 5 GEHC from 10 GE (cost £800.00 -> £600.00 GE + £200.00 GEHC, 75.00% / 25.00%)
+  - 2024-04-02: Spin-off 2.5 GEV from 10 GE (cost £600.00 -> £480.00 GE + £120.00 GEV, 80.00% / 20.00%)
+
+Final Section 104 pools:
+  Asset   Units      Cost   Avg Cost     Value           Price (Date)   Unrealised
+  -----   -----   -------   --------   -------   --------------------   ----------
+  GE          6   £288.00     £48.00   £720.00   £120.00 (2024-04-02)     +£432.00
