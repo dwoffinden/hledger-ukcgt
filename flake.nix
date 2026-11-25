@@ -19,35 +19,6 @@
     }:
     let
       forEachSystem = nixpkgs.lib.genAttrs nixpkgs.lib.systems.flakeExposed;
-      pkgsFor =
-        system:
-        let
-          unpatchedPkgs = nixpkgs.legacyPackages.${system};
-          patchedNixpkgs = unpatchedPkgs.applyPatches {
-            name = "nixpkgs-patched";
-            src = nixpkgs;
-            patches = [
-              # Patch in cgt-calc v3:
-              # - https://github.com/NixOS/nixpkgs/pull/582379 merged support,
-              #   but at that mainline commit cgtcalc requires a manual swift rebuild
-              # - https://github.com/NixOS/nixpkgs/commit/03b955f14b999ea8f390e79bb663059b4c52f119
-              #   subsequently broke cgt-calc on unstable
-              # - https://github.com/NixOS/nixpkgs/pull/583583 fixes it (in staging)
-              (unpatchedPkgs.fetchpatch {
-                name = "cgt-calc-3.0.0.patch";
-                url = "https://github.com/NixOS/nixpkgs/pull/582379.patch";
-                hash = "sha256-jbN6dxW96JJZt0d3aJAPeoM8IannwGJplFX1WS0/DHs=";
-              })
-              # Patch in cgt-calc v4 (https://github.com/NixOS/nixpkgs/pull/589433)
-              (unpatchedPkgs.fetchpatch {
-                name = "cgt-calc-4.0.0.patch";
-                url = "https://github.com/NixOS/nixpkgs/pull/589433.patch";
-                hash = "sha256-Kf+OeM6Rf5O9XkdYl5OcvrZ0qL+X+yRHs/UDXogR2Ac=";
-              })
-            ];
-          };
-        in
-        import patchedNixpkgs { inherit system; };
       packageName = "hledger-ukcgt";
       eriDataFor =
         pkgs:
@@ -60,7 +31,7 @@
       packages = forEachSystem (
         system:
         let
-          pkgs = pkgsFor system;
+          pkgs = nixpkgs.legacyPackages.${system};
           eriData = eriDataFor pkgs;
         in
         {
@@ -73,7 +44,7 @@
       checks = forEachSystem (
         system:
         let
-          pkgs = pkgsFor system;
+          pkgs = nixpkgs.legacyPackages.${system};
         in
         {
           pre-commit-check = git-hooks.lib.${system}.run {
@@ -116,7 +87,7 @@
       formatter = forEachSystem (
         system:
         let
-          pkgs = pkgsFor system;
+          pkgs = nixpkgs.legacyPackages.${system};
           config = self.checks.${system}.pre-commit-check.config;
           script = ''
             ${pkgs.lib.getExe config.package} run --all-files --config ${config.configFile}
@@ -128,7 +99,7 @@
       devShells = forEachSystem (
         system:
         let
-          pkgs = pkgsFor system;
+          pkgs = nixpkgs.legacyPackages.${system};
           checks = self.checks.${system}.pre-commit-check;
         in
         {
