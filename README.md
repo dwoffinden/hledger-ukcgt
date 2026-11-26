@@ -24,13 +24,84 @@ external calculators:
   [lategenxer.streamlit.app/CGT_Calculator](https://lategenxer.streamlit.app/CGT_Calculator))
 - [cgtcalculator.com](https://cgtcalculator.com) (`hledger-ukcgt -o cgtcalculator.com ...`)
 
+## Design & Journal Assumptions
+
+### Design Goals & Tradeoffs
+
+- **Offline & deterministic (no network requests)**: `hledger-ukcgt` never
+  fetches live prices or FX rates at runtime and bundles no market data of its
+  own beyond UK tax-year rules (Annual Exempt Amounts for `2008/09`–`2026/27`
+  and the `2024/25` Autumn Budget split date) — plus, in the Nix build only,
+  `cgt-calc`'s static ERI CSV tables (disableable with `--no-eri`). Any FX
+  rates or market prices required for foreign trades, unpriced vests, spin-off
+  apportionments, foreign-currency ERI conversions, or closing unrealised
+  valuations must be present in your journal as `P` directives (see
+  [`examples/mssb/fx.py`](examples/mssb/fx.py) and
+  [`examples/mssb/tiingo.py`](examples/mssb/tiingo.py) for standalone scripts
+  to fetch ECB FX rates and Tiingo stock prices).
+- **Your `hledger` journal is the single source of truth**: Rather than
+  embedding broker CSV parsers inside the tool, broker export quirks live in
+  declarative [`hledger` CSV rules](https://hledger.org/hledger.html#csv-files)
+  (see [Broker Guides](#broker-guides) below, as well as `hledger`'s
+  [investments guide](https://hledger.org/investments.html) and tools like
+  [hledger-flow](https://github.com/apauley/hledger-flow)). The same journal
+  can be cross-checked against external calculators (`-o cgt-calc -x`,
+  `-o cgtcalc -x`, `-o cgtcalculator.com`).
+- **Exact rational arithmetic**: Section 104 pools, matching slices, splits,
+  spin-offs, and ERI uplifts are calculated in exact rationals internally and
+  only rounded to pence for display.
+- **CGT-focused**: Computes UK Capital Gains Tax (and reports offshore fund ERI
+  since ERI adjusts Section 104 cost basis), but does not calculate Income Tax
+  on dividends/interest, apply your income-tax band to CGT rates, or track
+  brought-forward losses from outside your journal.
+
+### Assumptions About Your Journal
+
+- **Complete history**: UK Section 104 pooling requires your full transaction
+  history for each security from first acquisition onward (`date:` / `date2:`
+  filters in `--account` are rejected).
+- **One symbol per fungible share class**: Pooling and share matching are keyed
+  by commodity symbol across all matched taxable accounts. Holding the same
+  ticker across two GIAs pools them automatically (as HMRC requires), whereas
+  using different symbols for the same security (e.g. `VWRP` vs. `VWRP.L`)
+  treats them as separate pools.
+- **Explicit `P` directives only**: Market valuations (for unpriced vests,
+  spin-offs, ERI FX conversions, and closing unrealised gains) use explicit `P`
+  directives only (looking back to the latest prior `P` date on
+  weekends/holidays and triangulating e.g. `USD` \<-> `EUR` \<-> `GBP`), never
+  historical `@` / `@@` trade costs.
+- **Account & transfer conventions**:
+  - `--account` defaults to
+    `acct:^assets not:acct:\b(ISA|LISA|JISA|SIPP|pension)\b`; tax-exempt
+    wrappers without one of those words in their account name must be excluded
+    explicitly (e.g. `not:tag:tax-exempt`).
+  - Moving shares between two matched taxable accounts nets to zero share
+    change and is ignored as a non-disposal. Moving shares out to an unmatched
+    account looks like a disposal (accurate for Bed & ISA, but inter-spousal
+    no-gain/no-loss transfers under TCGA 1992 s.58 are not modelled
+    automatically).
+  - Dealing fees (`--fees ^expenses:fees`) and stamp duty
+    (`--stamp-duty ^expenses:taxes`) must appear on the same transaction as the
+    trade.
+  - Stock splits and consolidations are identified via `^equity:splits`, and
+    unpriced grants/vests via an `^income` or `^equity` counter-posting without
+    `@`/`@@` (explicit `@@ £0` stays £0).
+- **UK calendar dates**: `hledger` transactions carry dates without timestamps,
+  so same-day (`s.105`), 30-day B&B, and `5 April` / `30 October 2024`
+  boundaries are evaluated directly on the journal's transaction date.
+
 ### Known Limitations
 
+- Long-only holdings: selling more shares than held (after same-day and 30-day
+  B&B matching) fails with an error rather than modelling short sales.
 - Equalisation payments for UK-domiciled OEICs / unit trusts (and notional
   distributions on UK accumulating funds) are not modelled automatically.
 - Offshore reporting fund Excess Reported Income (ERI) requires supplying
-  per-fund ERI tables via `--eri-file` (for native `-o text`) or running
-  `cgt-calc` (`-o cgt-calc -x`) with `; isin:` tags on `commodity` directives.
+  per-fund ERI tables via `--eri-file` (for native `-o text`, bundled by
+  default in the Nix build) or running `cgt-calc` (`-o cgt-calc -x`) with
+  `; isin:` tags on `commodity` directives.
+- Non-standard reliefs and transfers (inter-spousal no-gain/no-loss transfers,
+  negligible value claims, EIS/SEIS/VCT reliefs) are not modelled automatically.
 
 ## Usage
 
