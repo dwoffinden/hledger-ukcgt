@@ -16,11 +16,20 @@ import qualified Data.Text as T
 import qualified Hledger.Data.Currency as HC
 import Hledger.Data.Types (CommoditySymbol)
 
+-- | ISO 4217 currency codes intentionally excluded from currency auto-filtering
+-- because they collide with major UK-traded equities (e.g. @AZN@ = AstraZeneca,
+-- FTSE 100, vs. Azerbaijani Manat).
+tickerPriorityCurrencyCodes :: Set Text
+tickerPriorityCurrencyCodes = Set.fromList ["AZN"]
+
 hledgerCurrencyCodes :: Set Text
 hledgerCurrencyCodes =
-  Set.fromList $
-    "GBX"
-      : [T.toUpper code | (_, code, _) <- HC.currencies, not (T.null code)]
+  Set.difference
+    ( Set.fromList $
+        "GBX"
+          : [T.toUpper code | (_, code, _) <- HC.currencies, not (T.null code)]
+    )
+    tickerPriorityCurrencyCodes
 
 nonTickerCurrencySymbols :: Set Text
 nonTickerCurrencySymbols =

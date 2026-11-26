@@ -1,0 +1,37 @@
+; Top-level journal for the synthetic Freetrade GIA example.
+; Combines declarations, FX rates (for SWDA's USD Excess Reported Income),
+; and the CSV-generated transactions in `auto_freetrade.journal`.
+
+commodity £1,000.00
+commodity $1,000.00
+
+commodity 1,000.00000000 "3IN"
+  ; 3i Infrastructure plc
+  ; isin: JE00BF5FX167
+  ; market: LSE
+
+commodity 1,000.00000000 AAPL
+  ; isin: US0378331005
+  ; market: US
+
+commodity 1,000.00000000 "BT.A"
+  ; isin: GB0030913577
+  ; market: LSE
+
+commodity 1,000.00000000 SWDA
+  ; iShares Core MSCI World UCITS ETF (USD) Accumulating
+  ; isin: IE00B4L5Y983
+  ; market: LSE
+
+account assets:broker:freetrade
+account assets:transfers
+account expenses:fees:freetrade
+account expenses:taxes:stamp-duty
+account income:dividends:taxable
+account income:interest:taxable
+account income:referrals:freetrade
+
+; December 2024 USD/GBP rate (1 / 1.27) for SWDA's 2024-12-30 ERI distribution
+P 2024-12-30 $ £0.787401575
+
+include auto_freetrade.journal

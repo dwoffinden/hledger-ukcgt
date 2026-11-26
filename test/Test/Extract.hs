@@ -113,6 +113,26 @@ testSellTransaction = testCase "Correctly identifies a Sell and creates a TradeR
       assertEqual "Balance is correct" 5 tr.balance
     _ -> assertFailure $ "Expected exactly one TradeRow, but got " ++ show (length rows)
 
+testSellInferredCostWithFees :: TestTree
+testSellInferredCostWithFees = testCase "Reconstructs gross proceeds on a Sell without @/@@ when fees are broken out" $ do
+  journal <-
+    readJournal'' $
+      T.unlines
+        [ "2024-08-15 Market sell AAPL with FX fee (inferred cost)",
+          "  assets:broker:t212        -5 AAPL",
+          "  assets:broker:t212        £998.50",
+          "  expenses:fees:t212        £1.50"
+        ]
+  case Lib.extractJournalRows (defaultOptions {Lib.commodities = ["AAPL"]}) journal of
+    [Trade tr] -> do
+      assertEqual "Transaction type is Sell" Lib.Sell tr.tradeType
+      assertEqual "Quantity sold is 5" 5 tr.qty
+      assertEqual "Gross proceeds reconstructed as net cash + fee (£1,000)" 1000 tr.grossAmount
+      assertApproxEqual "Unit price is £200" 200 tr.price 0.0001
+      assertEqual "Fees are £1.50" 1.50 tr.expenses
+      assertEqual "Tax is £0" 0 tr.tax
+    other -> assertFailure $ "Expected 1 TradeRow, got " ++ show (length other)
+
 testSplitTransaction :: TestTree
 testSplitTransaction = testCase "Correctly identifies a Split and creates a RestructuringRow" $ do
   let splitTxn =
@@ -283,6 +303,11 @@ testVestTransaction = testCase "Correctly identifies a Vest transaction as a Buy
     readJournal'' $
       T.unlines
         [ "P 2024-06-25 GOOG £140",
+          "P 2024-05-02 \"BRK.B\" £320",
+          "",
+          "2024-05-02 Free promotional share with explicit £0 cost basis",
+          "  assets:broker      1 \"BRK.B\" @@ £0.00",
+          "  income:referrals   £0.00",
           "",
           "2024-06-25 Capitalized Income:GSU vest",
           "  assets:broker      2 GOOG",
@@ -293,11 +318,12 @@ testVestTransaction = testCase "Correctly identifies a Vest transaction as a Buy
           "  assets:broker      3 GOOG @ £150",
           "  Income:GSU"
         ]
-  case Lib.extractJournalRows (defaultOptions {Lib.commodities = ["GOOG"]}) jMulti of
-    [Trade r1, Trade r2] -> do
+  case Lib.extractJournalRows (defaultOptions {Lib.commodities = ["BRK.B", "GOOG"]}) jMulti of
+    [Trade r0, Trade r1, Trade r2] -> do
+      assertEqual "Explicit @@ £0.00 referral share keeps £0 cost despite P directive" 0 r0.grossAmount
       assertEqual "Capitalized Income:GSU uses P market price (£280)" 280 r1.grossAmount
       assertEqual "Multi-tranche @ postings sum explicit costs (£750)" 750 r2.grossAmount
-    other -> assertFailure $ "Expected 2 TradeRows, got " ++ show (length other)
+    other -> assertFailure $ "Expected 3 TradeRows, got " ++ show (length other)
 
 testSaleWithTotalCost :: TestTree
 testSaleWithTotalCost = testCase "Correctly processes a Sale with '@@' total cost" $ do
@@ -455,29 +481,54 @@ testMultiCommodityDiscovery =
           ["£", "$", "€", "¥", "US$", "HK$", "₹", "GBP", "gbp", "GBp", "GBX", "USD", "EUR", "CHF", "JPY", "PLN", "COP", "ALL", "GGP", "JEP", "IMP", "kr", "zł", "Kč", "lei", "Ft"]
         mapM_
           (\ticker -> assertBool ("Expected non-currency ticker: " ++ T.unpack ticker) (not (Lib.isCurrencyCommodity "£" ticker)))
-          ["GOOG", "MSFT", "AAPL", "TOKENG", "TOKENH", "XAU", "XAG", "V", "L", "P", "Q", "R", "S", "MT", "RM", "KM"],
+          ["AZN", "GOOG", "MSFT", "AAPL", "TOKENG", "TOKENH", "XAU", "XAG", "V", "L", "P", "Q", "R", "S", "MT", "RM", "KM"],
       testCase "Auto-discovers non-currency commodities in matched accounts and respects explicit -c overrides" $ do
         journal <-
           readJournal'' $
             T.unlines
-              [ "2024-05-01 Multi-currency & multi-stock journal",
+              [ "commodity 1,000.00 ALL  ; isin: US0200021014, market: US",
+                "",
+                "2024-05-01 Multi-currency & multi-stock journal",
+                "  assets:broker:gia      10 ALL @ £100",
+                "  assets:broker:gia      10 AZN @ £100",
                 "  assets:broker:gia      10 GOOG @ $150",
                 "  assets:broker:gia      20 MSFT @ £300",
                 "  assets:broker:gia       5 COP @ $100",
                 "  assets:vanguard:ISA    50 NVDA @ £100",
                 "  assets:broker:cash  -2000 $",
-                "  assets:broker:cash  -6000 GBP",
+                "  assets:broker:cash  -8000 GBP",
                 "  assets:broker:cash   -500 EUR",
                 "  equity:opening"
               ]
         assertEqual
-          "Auto-discovered sorted non-currency GIA tickers"
-          ["GOOG", "MSFT"]
+          "Auto-discovered sorted GIA tickers include AZN (always) and isin/market-tagged ALL while excluding untagged COP"
+          ["ALL", "AZN", "GOOG", "MSFT"]
           (Lib.resolveCommodities defaultOptions journal)
         assertEqual
           "Explicit -c overrides ISO-4217 currency exclusion"
           ["COP", "GOOG"]
           (Lib.resolveCommodities (defaultOptions {Lib.commodities = ["COP", "GOOG"]}) journal),
+      testCase "Coalesces same-day two-row equity:splits close/open pairs into one RestructuringRow" $ do
+        journal <-
+          readJournal'' $
+            T.unlines
+              [ "2024-05-10 Buy NVDA",
+                "  assets:broker      2 NVDA @@ £1440",
+                "  assets:cash       -£1440",
+                "",
+                "2024-06-10 Stock split close NVDA",
+                "  assets:broker     -2 NVDA",
+                "  equity:splits      2 NVDA",
+                "",
+                "2024-06-10 Stock split open NVDA",
+                "  assets:broker     20 NVDA",
+                "  equity:splits    -20 NVDA"
+              ]
+        case Lib.extractJournalRows (defaultOptions {Lib.commodities = ["NVDA"]}) journal of
+          [Trade _, Restructuring rr] -> do
+            assertEqual "Coalesced oldQty is 2" 2 rr.oldQty
+            assertEqual "Coalesced newQty is 20" 20 rr.newQty
+          other -> assertFailure $ "Expected 1 Trade and 1 coalesced Restructuring, got " ++ show other,
       testCase "Apportions shared transaction fee across multi-asset swap legs without double-counting" $ do
         journal <-
           readJournal'' $
@@ -504,12 +555,12 @@ testMultiCommodityDiscovery =
                 "commodity 1,000.00 VANGMSI",
                 "  ; Global Small-Cap Index Fund - Income",
                 "  ; ISIN: IE00B3X1LS57",
-                "commodity 1,000.000 \"BRK.B\"",
-                "  ; ISIN: US0846707026",
-                "  ; Market: US",
+                "commodity 1,000.000 \"BT.A\"",
+                "  ; ISIN: GB0030913577",
+                "  ; Market: LSE",
                 "commodity 1,000.000 GOOG  ; market: us",
-                "commodity 1,000.000 ASML  ; isin: NL0010273215, market: AMS",
-                "commodity 1,000. MONZO",
+                "commodity 1,000.000 SAP  ; isin: DE0007164600, market: XETRA",
+                "commodity 1,000. ACME",
                 "  ; Unlisted private shares"
               ]
         let meta = Lib.extractCommodityMeta journal
@@ -518,9 +569,9 @@ testMultiCommodityDiscovery =
           ( Map.fromList
               [ ("WLDS", Lib.CommodityMeta {Lib.isin = Just "IE00BF4RFH31", Lib.market = Just "LSE"}),
                 ("VANGMSI", Lib.CommodityMeta {Lib.isin = Just "IE00B3X1LS57", Lib.market = Nothing}),
-                ("BRK.B", Lib.CommodityMeta {Lib.isin = Just "US0846707026", Lib.market = Just "US"}),
+                ("BT.A", Lib.CommodityMeta {Lib.isin = Just "GB0030913577", Lib.market = Just "LSE"}),
                 ("GOOG", Lib.CommodityMeta {Lib.isin = Nothing, Lib.market = Just "US"}),
-                ("ASML", Lib.CommodityMeta {Lib.isin = Just "NL0010273215", Lib.market = Just "AMS"})
+                ("SAP", Lib.CommodityMeta {Lib.isin = Just "DE0007164600", Lib.market = Just "XETRA"})
               ]
           )
           meta
@@ -533,6 +584,7 @@ testExtract =
     [ testBuyTransaction,
       testExactGrossAmountRepeatingDecimal,
       testSellTransaction,
+      testSellInferredCostWithFees,
       testSplitTransaction,
       testStampDutyTransaction,
       testLedgerFileEnvVar,

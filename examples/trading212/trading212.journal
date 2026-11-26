@@ -1,0 +1,37 @@
+; Top-level journal for the synthetic Trading 212 Invest (GIA) example.
+; Combines declarations, FX rates (for VUAG's USD Excess Reported Income),
+; and the CSV-generated transactions in `auto_trading212.journal`.
+
+commodity £1,000.00
+commodity $1,000.00
+
+commodity 1,000.0000000000 LLOY
+  ; isin: GB0008706128
+  ; market: LSE
+
+commodity 1,000.0000000000 NVDA
+  ; isin: US67066G1040
+  ; market: US
+
+commodity 1,000.0000000000 SAP
+  ; isin: DE0007164600
+  ; market: XETRA
+
+commodity 1,000.0000000000 VUAG
+  ; Vanguard S&P 500 UCITS ETF (USD) Accumulating
+  ; isin: IE00BFMXXD54
+  ; market: LSE
+
+account assets:broker:trading212
+account assets:transfers
+account equity:splits
+account expenses:fees:trading212
+account expenses:taxes:stamp-duty
+account income:dividends:taxable
+account income:interest:taxable
+account income:referrals:trading212
+
+; December 2024 USD/GBP rate (1 / 1.27) for VUAG's 2024-12-30 ERI distribution
+P 2024-12-30 $ £0.787401575
+
+include auto_trading212.journal

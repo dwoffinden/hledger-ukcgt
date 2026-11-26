@@ -23,12 +23,13 @@ where
 import Control.Applicative ((<|>))
 import Control.Monad (guard)
 import Control.Monad.Trans.Except (runExceptT)
+import Data.Bifunctor (second)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Decimal (roundTo)
 import Data.List (sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, isJust, listToMaybe)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
@@ -161,11 +162,17 @@ txnSpinOffEdges opts includeComm txn =
 
 -- | Resolve the target commodities to calculate for a 'Journal':
 -- returns explicit @-c@ symbols (deduplicated in CLI order) if given,
--- or auto-discovers all non-currency commodities on postings matching @accountQuery@.
+-- or auto-discovers all non-currency commodities on postings matching @accountQuery@
+-- (including any commodity tagged with @; isin:@ or @; market:@ on its @commodity@
+-- directive, even if its ticker collides with an ISO-4217 currency code like @AZN@).
 resolveCommodities :: Options -> Journal -> [CommoditySymbol]
 resolveCommodities opts rawJournal =
   let journal = journalPostingsAddAccountTags rawJournal
       requested = nubOrd [c | c <- opts.commodities, not (T.null c)]
+      taggedSecurities = Map.keysSet (extractCommodityMeta journal)
+      isSecurity sym =
+        Set.member sym taggedSecurities
+          || not (isCurrencyCommodity opts.targetCurrency sym)
    in if not (null requested)
         then requested
         else
@@ -177,7 +184,7 @@ resolveCommodities opts rawJournal =
                 matchesPosting opts.accountQuery p,
                 amt <- postingAmounts p,
                 let sym = acommodity amt,
-                not (isCurrencyCommodity opts.targetCurrency sym)
+                isSecurity sym
               ]
 
 -- | Expand a set of target commodities with any connected spin-off parents/siblings
@@ -190,7 +197,10 @@ expandSpinOffFamilies opts journal startComms
       let reachable = bfs Set.empty startComms
        in nubOrd (startComms ++ Set.toAscList reachable)
   where
-    isNonCurrency = not . isCurrencyCommodity opts.targetCurrency
+    taggedSecurities = Map.keysSet (extractCommodityMeta journal)
+    isNonCurrency sym =
+      Set.member sym taggedSecurities
+        || not (isCurrencyCommodity opts.targetCurrency sym)
     edges = concatMap (txnSpinOffEdges opts isNonCurrency) (jtxns journal)
     adjMap :: Map CommoditySymbol (Set CommoditySymbol)
     adjMap =
@@ -269,6 +279,35 @@ extractCommodityMeta journal =
             then Just CommodityMeta {isin = mIsin, market = mMarket}
             else Nothing
 
+-- | Coalesce consecutive same-day 'Restructuring' rows for the same commodity
+-- (e.g. Trading 212's two-row @Stock split close@ / @Stock split open@ pair
+-- where the first entry zeroes the pre-split holding and the second opens the
+-- post-split holding).
+coalesceRestructurings :: [CgtRow] -> [CgtRow]
+coalesceRestructurings [] = []
+coalesceRestructurings (Restructuring r1 : rest) =
+  case extractMatching r1 rest of
+    Just (r2, rest') -> coalesceRestructurings (Restructuring r1 {newQty = r2.newQty} : rest')
+    Nothing -> Restructuring r1 : coalesceRestructurings rest
+  where
+    extractMatching _ [] = Nothing
+    extractMatching target (Restructuring r2 : xs)
+      | r2.date == target.date
+          && r2.commodity == target.commodity
+          && target.newQty == r2.oldQty =
+          Just (r2, xs)
+    extractMatching target (x : xs)
+      | rowDate x == target.date && rowCommodity x /= target.commodity =
+          second (x :) <$> extractMatching target xs
+      | otherwise = Nothing
+    rowDate (Trade r) = r.date
+    rowDate (Restructuring r) = r.date
+    rowDate (SpinOff r) = r.date
+    rowCommodity (Trade r) = r.commodity
+    rowCommodity (Restructuring r) = r.commodity
+    rowCommodity (SpinOff r) = r.commodity
+coalesceRestructurings (x : xs) = x : coalesceRestructurings xs
+
 -- | Extract resolved target commodities, chronological 'CgtRow's, latest @P@-directive
 -- 'MarketValuation's, declared @commodity@ directive metadata, and resolved ERI entries
 -- from a parsed @hledger@ 'Journal' and parsed 'EriRecord's.
@@ -292,7 +331,7 @@ extractJournalPortfolioWithEri opts eriRecords rawJournal =
         if null resolvedComms
           then (Map.empty, [])
           else foldl' step (Map.empty, []) relevantTxns
-      rows = reverse revRows
+      rows = coalesceRestructurings (reverse revRows)
       valuations = extractLatestPrices oracle opts journal resolvedComms rows
       commodityMeta = extractCommodityMeta journal
       resolvedEris =
@@ -370,14 +409,14 @@ data PendingLeg
   | PendingSpinOff CommoditySymbol CommoditySymbol Quantity Quantity Quantity Quantity
   | PendingGrant CommoditySymbol Quantity Quantity Quantity Quantity
   | PendingBuy CommoditySymbol Quantity (Maybe Quantity) Quantity Quantity
-  | PendingSell CommoditySymbol Quantity Quantity Quantity
+  | PendingSell CommoditySymbol Quantity (Maybe Quantity) Quantity Quantity
 
 legWeight :: PendingLeg -> Maybe Quantity
 legWeight PendingRestruct {} = Nothing
 legWeight (PendingSpinOff _ _ qty childPrice _ _) = Just (qty * childPrice)
 legWeight (PendingGrant _ _ _ gross _) = Just gross
 legWeight (PendingBuy _ _ _ totalVal _) = Just totalVal
-legWeight (PendingSell _ _ totalVal _) = Just totalVal
+legWeight (PendingSell _ _ _ totalVal _) = Just totalVal
 
 isBuyLeg :: PendingLeg -> Bool
 isBuyLeg PendingGrant {} = True
@@ -568,14 +607,14 @@ classifyCommodityLeg ctx bals comm =
              in Just (PendingSpinOff comm parentComm netChange cPrice pPrice newBal)
           Nothing
             | ctx.isSplit -> Just (PendingRestruct comm currentBal newBal)
-            | netChange > 0 && totalValue < 0.01 && ctx.isIncomeOrEquity ->
+            | netChange > 0 && isNothing valueFromCost && totalValue < 0.01 && ctx.isIncomeOrEquity ->
                 let mktPrice = getMarketValue ctx.oracle (tdate ctx.txn) comm ctx.targetCurrency
                     grossAmount = mktPrice * netChange
                  in Just (PendingGrant comm netChange mktPrice grossAmount newBal)
             | netChange > 0 ->
                 Just (PendingBuy comm netChange valueFromCost totalValue newBal)
             | netChange < 0 ->
-                Just (PendingSell comm (abs netChange) totalValue newBal)
+                Just (PendingSell comm (abs netChange) valueFromCost totalValue newBal)
             | otherwise -> Nothing
    in case mLeg of
         Nothing -> (bals, Nothing)
@@ -664,8 +703,11 @@ finalizePendingLeg txn (leg, legFees, legTax) =
                     balance = newBal,
                     notes = desc
                   }
-        PendingSell comm qty grossAmount newBal ->
-          let price = if qty /= 0 then grossAmount / qty else 0
+        PendingSell comm qty mCost totalVal newBal ->
+          let grossAmount = case mCost of
+                Just _ -> totalVal -- Value from @/@@ is gross proceeds
+                Nothing -> totalVal + legFees + legTax
+              price = if qty /= 0 then grossAmount / qty else 0
            in Trade
                 TradeRow
                   { date = txnDate,

@@ -553,6 +553,36 @@ testPortfolioAggregation =
                 assertEqual "Total losses £500" 500 ptys.totalLosses
                 assertEqual "Net gain £4,000" 4000 ptys.netGain
                 assertEqual "Taxable gain after single £3,000 AEA is £1,000" (Just 1000) ptys.taxableGain
+              other -> assertFailure $ "Expected 1 tax year, got " ++ show (length other),
+      testCase "Freetrade synthetic example auto-discovers 3IN, AAPL, BT.A, SWDA and computes 2024/25 CGT" $ do
+        portRes <- Lib.readJournalPortfolio "examples/freetrade/freetrade.journal" defaultOptions
+        (comms, rows) <- either assertFailure pure portRes
+        assertEqual "Auto-discovers 3IN, AAPL, BT.A, SWDA" ["3IN", "AAPL", "BT.A", "SWDA"] comms
+        case Calc.calculatePortfolioCgt comms rows of
+          Left err -> assertFailure (Calc.formatCalcError err)
+          Right report ->
+            case report.taxYears of
+              [ptys] -> do
+                assertEqual "4 disposals in 2024/25" 4 ptys.disposalCount
+                assertEqual "Disposal proceeds £2,340" 2340 ptys.grossProceeds
+                assertEqual "Pre-ERI allowable costs £1,896.91" 1896.91 (Calc.roundToPence ptys.allowableCosts)
+                assertEqual "Pre-ERI net gain £443.09" 443.09 (Calc.roundToPence ptys.netGain)
+                assertEqual "Pre-Budget gain £186.20" 186.20 (Calc.roundToPence (Calc.portfolioGainsBeforeAutumnBudget2024 ptys))
+              other -> assertFailure $ "Expected 1 tax year, got " ++ show (length other),
+      testCase "Trading 212 synthetic example auto-discovers LLOY, NVDA, SAP, VUAG and computes 2024/25 CGT" $ do
+        portRes <- Lib.readJournalPortfolio "examples/trading212/trading212.journal" defaultOptions
+        (comms, rows) <- either assertFailure pure portRes
+        assertEqual "Auto-discovers LLOY, NVDA, SAP, VUAG" ["LLOY", "NVDA", "SAP", "VUAG"] comms
+        case Calc.calculatePortfolioCgt comms rows of
+          Left err -> assertFailure (Calc.formatCalcError err)
+          Right report ->
+            case report.taxYears of
+              [ptys] -> do
+                assertEqual "4 disposals in 2024/25" 4 ptys.disposalCount
+                assertEqual "Disposal proceeds £2,680" 2680 ptys.grossProceeds
+                assertEqual "Pre-ERI allowable costs £2,167.33" 2167.33 (Calc.roundToPence ptys.allowableCosts)
+                assertEqual "Pre-ERI net gain £512.67" 512.67 (Calc.roundToPence ptys.netGain)
+                assertEqual "Pre-Budget gain £98.35" 98.35 (Calc.roundToPence (Calc.portfolioGainsBeforeAutumnBudget2024 ptys))
               other -> assertFailure $ "Expected 1 tax year, got " ++ show (length other)
     ]
 

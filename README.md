@@ -49,9 +49,10 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
   - When omitted, auto-discovers all non-currency commodities appearing in
     postings matched by `--account` (excluding `hledger`'s built-in world
     currency codes, currency symbols, and pence codes `GBX`/`GBp`, while still
-    including bullion codes such as `XAU`/`XAG`). If you hold a security whose
-    ticker collides with a currency code (e.g. `COP` or `ALL`), pass `-c`
-    explicitly to include it.
+    including bullion codes such as `XAU`/`XAG` and major UK equity collisions
+    such as `AZN`). If you hold another security whose ticker collides with a
+    currency code (e.g. `COP` or `ALL`), either tag its `commodity` directive
+    with `; isin:` / `; market:` or pass `-c` explicitly to include it.
 - `--target-currency SYMBOL`
   - Target currency for all calculations.
   - Default: `£`
@@ -334,6 +335,21 @@ P 1971-02-15 GBX £0.01
 
 ### Broker Guides
 
+- **Freetrade (UK GIA)**:
+  - See [`examples/freetrade/`](examples/freetrade/README.md) for `hledger` CSV
+    import rules (handling `ORDER` buys/sells with UK stamp duty and US FX fees,
+    `FREESHARE_ORDER` referral shares, dividends, interest, and skipped
+    statement rows), a synthetic Activity Feed CSV, and an
+    [end-to-end integration test](test/integration/run-freetrade.sh)
+    cross-checked against `cgt-calc --freetrade-file`.
+- **Trading 212 (UK Invest / GIA)**:
+  - See [`examples/trading212/`](examples/trading212/README.md) for `hledger`
+    CSV import rules (handling `Market`/`Limit` buys & sells in `GBX`/`EUR`/
+    `USD`/`GBP`, UK SDRT, FX conversion fees, `Stock split close`/`open` pairs,
+    `Free Shares Promotion`, dividends, interest, and `Result adjustment` stamp
+    duty refunds), a synthetic export CSV, and an
+    [end-to-end integration test](test/integration/run-trading212.sh)
+    cross-checked against `cgt-calc --trading212-dir`.
 - **UK Googlers using Morgan Stanley**:
   - See [`examples/mssb/`](examples/mssb/README.md) for ready-to-use `hledger`
     CSV import rules, notes on Alphabet's July 2022 `20:1` stock split, US

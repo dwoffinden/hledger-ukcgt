@@ -1,0 +1,84 @@
+2024-05-05 Deposit Transaction ID: 00000000-0000-4000-8000-000000000001
+    assets:broker:trading212        £6000.00
+    assets:transfers               £-6000.00
+
+2024-05-06 Free Shares Promotion
+    assets:broker:trading212             £24.04
+    income:referrals:trading212         £-24.04
+
+2024-05-06 Market buy SAP
+    assets:broker:trading212    0.1500000000 SAP @@ £24.00
+    assets:broker:trading212                       £-24.04
+    expenses:fees:trading212                         £0.04
+
+2024-05-10 Market buy NVDA
+    assets:broker:trading212    2.0000000000 NVDA @@ £1440.00
+    assets:broker:trading212                        £-1442.16
+    expenses:fees:trading212                            £2.16
+
+2024-05-15 Market buy LLOY
+    assets:broker:trading212     2000.0000000000 LLOY @@ £1000.00
+    assets:broker:trading212                            £-1005.00
+    expenses:taxes:stamp-duty                               £5.00
+
+2024-05-20 Limit buy VUAG
+    assets:broker:trading212    10.0000000000 VUAG @@ £800.00
+    assets:broker:trading212                         £-800.00
+
+2024-06-10 Stock split close NVDA
+    assets:broker:trading212    -2.0000000000 NVDA
+    equity:splits                2.0000000000 NVDA
+
+2024-06-10 Stock split open NVDA
+    assets:broker:trading212     20.0000000000 NVDA
+    equity:splits               -20.0000000000 NVDA
+
+2024-06-15 Market buy SAP
+    assets:broker:trading212    3.8500000000 SAP @@ £616.00
+    assets:broker:trading212                       £-616.92
+    expenses:fees:trading212                          £0.92
+
+2024-08-20 Dividend (Dividend) SAP
+    assets:broker:trading212           £6.23
+    income:dividends:taxable          £-6.23
+
+2024-09-01 Interest on cash
+    assets:broker:trading212           £5.40
+    income:interest:taxable           £-5.40
+
+2024-09-10 Market buy SAP
+    assets:broker:trading212    1.0000000000 SAP @@ £180.00
+    assets:broker:trading212                       £-180.27
+    expenses:fees:trading212                          £0.27
+
+2024-09-10 Market sell SAP
+    assets:broker:trading212    -3.0000000000 SAP @@ £600.00
+    assets:broker:trading212                         £599.10
+    expenses:fees:trading212                           £0.90
+
+2024-11-15 Limit sell LLOY
+    assets:broker:trading212    -1200.0000000000 LLOY @@ £720.00
+    assets:broker:trading212                             £720.00
+
+2024-11-25 Market buy LLOY
+    assets:broker:trading212     400.0000000000 LLOY @@ £220.00
+    assets:broker:trading212                           £-221.10
+    expenses:taxes:stamp-duty                             £1.10
+
+2025-01-20 Market sell NVDA
+    assets:broker:trading212    -10.0000000000 NVDA @@ £1000.00
+    assets:broker:trading212                            £998.50
+    expenses:fees:trading212                              £1.50
+
+2025-02-10 Market sell VUAG
+    assets:broker:trading212    -4.0000000000 VUAG @@ £360.00
+    assets:broker:trading212                          £360.00
+
+2025-02-12 Result adjustment: Stamp Duty Refund
+    assets:broker:trading212            £0.50
+    expenses:taxes:stamp-duty          £-0.50
+
+2025-03-01 Withdrawal Transaction ID: 00000000-0000-4000-8000-000000000002
+    assets:broker:trading212        £-500.00
+    assets:transfers                 £500.00
+

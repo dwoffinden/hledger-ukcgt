@@ -1,0 +1,106 @@
+# hledger CSV conversion rules for Trading 212 Invest (GBP GIA) exports.
+# cf. https://hledger.org/hledger.html#csv-files
+#
+# Account names match hledger-ukcgt's default options out of the box:
+#   - Taxable GIA:  assets:broker:trading212   (for a Trading 212 ISA, use e.g.
+#                   assets:broker:trading212:ISA, excluded automatically)
+#   - Stamp duty:   expenses:taxes:stamp-duty  (--stamp-duty ^expenses:taxes)
+#   - FX fees:      expenses:fees:trading212   (--fees ^expenses:fees)
+#
+# Note: Trading 212 dynamically omits optional columns (such as Withholding tax
+# or Stamp duty reserve tax) when no rows in the export period use them. Check
+# your CSV header and adjust the `fields` list below if your export has fewer
+# or differently ordered columns.
+
+skip 1
+
+fields action, date, isin, ticker, name, notes, id, numshares, shareprice, pricecurrency, fxrate, total, totalcurrency, wht, whtcurrency, stampduty, stampdutycurrency, fxfee, feecurrency
+
+# Older Trading 212 exports omit `+00:00` or include fractional seconds; use
+# `date-format %Y-%m-%d %T%Q` for those files.
+date-format %Y-%m-%d %T+00:00
+
+description %action
+account1 assets:broker:trading212
+
+if %action ^Deposit$
+  description Deposit %notes
+  account2 assets:transfers
+  amount1 £%total
+  amount2 -£%total
+
+# Trading 212 books promotional referral shares as a "Free Shares Promotion"
+# Deposit immediately followed by a Market buy for the same GBP amount.
+if %notes Free Shares Promotion
+  description %notes
+  account2 income:referrals:trading212
+
+if %action ^Withdrawal$
+  description Withdrawal %notes
+  account2 assets:transfers
+  amount1 -£%total
+  amount2 £%total
+
+if %action ^Dividend
+  description %action %ticker
+  account2 income:dividends:taxable
+  amount1 £%total
+  amount2 -£%total
+
+# Interest distributions from cash, share lending, or bond/MMF ETFs.
+# Must come after `^Dividend` so `Dividend (Interest)` is routed to interest.
+if
+%action ^Interest on cash$
+%action ^Lending interest$
+%action ^Dividend \(Interest\)$
+  description %action %ticker
+  account2 income:interest:taxable
+  amount1 £%total
+  amount2 -£%total
+
+if %action ^Result adjustment$
+  description Result adjustment: %notes
+  account2 expenses:taxes:stamp-duty
+  amount1 £%total
+  amount2 -£%total
+
+# Trading 212 exports share splits / consolidations as a same-day pair:
+# `Stock split close` removes the pre-split holding and `Stock split open`
+# adds the post-split holding. hledger-ukcgt automatically coalesces the
+# same-day `equity:splits` pair into a single restructuring event.
+if %action ^Stock split close$
+  description %action %ticker
+  account2 equity:splits
+  amount1 -%numshares "%ticker"
+  amount2 %numshares "%ticker"
+
+if %action ^Stock split open$
+  description %action %ticker
+  account2 equity:splits
+  amount1 %numshares "%ticker"
+  amount2 -%numshares "%ticker"
+
+# Share trades omit an explicit `@` unit price (which may be in GBX, EUR, or
+# USD) and instead post the exact GBP cash Total alongside any broken-out stamp
+# duty or FX conversion fee. hledger balances the 2-commodity transaction
+# cleanly without FX rounding errors, and hledger-ukcgt reconstructs pre-fee
+# gross amounts and attaches fees/tax automatically.
+if %action ^(Market|Limit|Stop|Stop limit) buy$
+  description %action %ticker
+  account2 assets:broker:trading212
+  amount1 %numshares "%ticker"
+  amount2 -£%total
+
+if %action ^(Market|Limit|Stop|Stop limit) sell$
+  description %action %ticker
+  account2 assets:broker:trading212
+  amount1 -%numshares "%ticker"
+  amount2 £%total
+
+if %stampduty [1-9]
+  account3 expenses:taxes:stamp-duty
+  amount3 £%stampduty
+
+if %fxfee [1-9]
+  account4 expenses:fees:trading212
+  amount4 £%fxfee

@@ -1,0 +1,64 @@
+2024-05-01 Top up
+    assets:broker:freetrade        £4000.00
+    assets:transfers              £-4000.00
+
+2024-05-02 Free share: Apple
+    assets:broker:freetrade       1.00000000 AAPL @@ £0.00
+    income:referrals:freetrade                       £0.00
+
+2024-05-10 BUY BT Group
+    assets:broker:freetrade      1000.00000000 "BT.A" @@ £1200.00
+    assets:broker:freetrade                             £-1206.00
+    expenses:taxes:stamp-duty                               £6.00
+
+2024-05-20 BUY iShares Core MSCI World
+    assets:broker:freetrade    10.00000000 SWDA @@ £800.00
+    assets:broker:freetrade                       £-800.00
+
+2024-06-10 BUY Apple
+    assets:broker:freetrade    1.50000000 AAPL @@ £240.00
+    assets:broker:freetrade                      £-241.08
+    expenses:fees:freetrade                         £1.08
+
+2024-07-15 BUY 3i Infrastructure
+    assets:broker:freetrade    200.00000000 "3IN" @@ £600.00
+    assets:broker:freetrade                         £-600.00
+
+2024-08-12 BUY 3i Infrastructure
+    assets:broker:freetrade    100.00000000 "3IN" @@ £340.00
+    assets:broker:freetrade                         £-340.00
+
+2024-08-12 SELL 3i Infrastructure
+    assets:broker:freetrade    -150.00000000 "3IN" @@ £540.00
+    assets:broker:freetrade                           £540.00
+
+2024-08-15 BT Group dividend
+    assets:broker:freetrade           £50.00
+    income:dividends:taxable         £-50.00
+
+2024-09-01 Interest from cash
+    assets:broker:freetrade           £4.50
+    income:interest:taxable          £-4.50
+
+2024-10-10 SELL BT Group
+    assets:broker:freetrade    -600.00000000 "BT.A" @@ £900.00
+    assets:broker:freetrade                            £900.00
+
+2024-10-20 BUY BT Group
+    assets:broker:freetrade      200.00000000 "BT.A" @@ £280.00
+    assets:broker:freetrade                            £-281.40
+    expenses:taxes:stamp-duty                             £1.40
+
+2024-11-20 SELL Apple
+    assets:broker:freetrade    -2.50000000 AAPL @@ £450.00
+    assets:broker:freetrade                        £447.97
+    expenses:fees:freetrade                          £2.03
+
+2025-02-15 SELL iShares Core MSCI World
+    assets:broker:freetrade    -5.00000000 SWDA @@ £450.00
+    assets:broker:freetrade                        £450.00
+
+2025-03-01 Withdrawal
+    assets:transfers                £500.00
+    assets:broker:freetrade        £-500.00
+

@@ -105,51 +105,11 @@
               };
             };
           };
-
-          # End-to-end integration tests: HMRC worked examples
-          # Verifies native hledger-ukcgt (-o text) alongside cgtcalc and cgt-calc,
-          # checking that all three produce the HMRC-expected CGT gains.
-          integration-hmrc =
-            pkgs.runCommand "integration-hmrc"
-              {
-                nativeBuildInputs = [
-                  self.packages.${system}.default
-                  pkgs.cgtcalc
-                  pkgs.cgt-calc
-                ];
-                LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
-                LANG = "en_US.UTF-8";
-              }
-              ''
-                export CGT_CALC_ERI_DIR="${eriDataFor pkgs}"
-                bash ${./test/integration}/run-all.sh \
-                  ${./test/fixtures} \
-                  hledger-ukcgt
-                touch $out
-              '';
-
-          # End-to-end integration test: Morgan Stanley (MSSB) CSVs + rules
-          # Converts CSV exports via hledger print, checks balance assertions,
-          # and verifies native hledger-ukcgt (-o text), cgtcalc, and cgt-calc.
-          integration-mssb =
-            pkgs.runCommand "integration-mssb"
-              {
-                nativeBuildInputs = [
-                  self.packages.${system}.default
-                  pkgs.hledger
-                  pkgs.python3
-                  pkgs.cgtcalc
-                  pkgs.cgt-calc
-                ];
-                LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
-                LANG = "en_US.UTF-8";
-              }
-              ''
-                bash ${./test/integration}/run-mssb.sh \
-                  ${./examples/mssb} \
-                  hledger-ukcgt
-                touch $out
-              '';
+        }
+        // import ./nix/integration-checks.nix {
+          inherit pkgs;
+          hledger-ukcgt = self.packages.${system}.default;
+          eriData = eriDataFor pkgs;
         }
       );
 

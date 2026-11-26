@@ -25,11 +25,19 @@ extra-doc-files:
   README.md
 
 extra-source-files:
+  examples/freetrade/*.csv
+  examples/freetrade/*.journal
+  examples/freetrade/*.rules
+  examples/freetrade/README.md
   examples/mssb/*.csv
   examples/mssb/*.journal
   examples/mssb/*.py
   examples/mssb/*.rules
   examples/mssb/README.md
+  examples/trading212/*.csv
+  examples/trading212/*.journal
+  examples/trading212/*.rules
+  examples/trading212/README.md
   test/fixtures/*.journal
   test/golden/*.golden
   test/integration/*.sh

@@ -1,0 +1,97 @@
+# hledger CSV conversion rules for Freetrade "Activity Feed" exports (GBP GIA).
+# cf. https://hledger.org/hledger.html#csv-files
+#
+# Account names match hledger-ukcgt's default options out of the box:
+#   - Taxable GIA:  assets:broker:freetrade    (for an ISA/SIPP, use e.g.
+#                   assets:broker:freetrade:ISA, excluded automatically)
+#   - Stamp duty:   expenses:taxes:stamp-duty  (--stamp-duty ^expenses:taxes)
+#   - FX fees:      expenses:fees:freetrade    (--fees ^expenses:fees)
+
+skip 1
+
+# Freetrade exports transactions newest-first.
+newest-first
+
+# Works with both the 29-column legacy header and the current 44-column header
+# (which appends Stock Split columns after Dividend Withheld Tax Amount).
+fields title, type, date, accountcurrency, totalamount, buysell, ticker, isin, pricepershareinaccountcurrency, stampduty, quantity, venue, orderid, ordertype, instrumentcurrency, totalamountininstrumentcurrency, pricepershare, fxrate, basefxrate, fxfeebps, fxfeeamount, dividendexdate, dividendpaydate, dividendeligiblequantity, dividendamountpershare, dividendgrossamount, dividendnetamount, dividendwhtpct, dividendwhtamount
+
+date-format %FT%T%QZ
+
+# Skip non-transaction document entries.
+if
+%type ^MONTHLY_STATEMENT$
+%type ^MONTHLY_SHARE_LENDING_STATEMENT$
+%type ^TAX_CERTIFICATE$
+  skip
+
+if %type ^TOP_UP$
+  description %title
+  account1 assets:broker:freetrade
+  account2 assets:transfers
+  amount1 £%totalamount
+  amount2 -£%totalamount
+
+if %type ^WITHDRAWAL$
+  description %title
+  account1 assets:transfers
+  account2 assets:broker:freetrade
+  amount1 £%totalamount
+  amount2 -£%totalamount
+
+if
+%type ^INTEREST_FROM_CASH$
+%type ^SHARE_LENDING_INCOME$
+  description %title
+  account1 assets:broker:freetrade
+  account2 income:interest:taxable
+  amount1 £%totalamount
+  amount2 -£%totalamount
+
+# Note: Total Amount in Account Currency is the net GBP cash received.
+# For foreign dividends, Dividend Withheld Tax Amount is reported in the
+# instrument currency rather than GBP, so record foreign WHT separately if
+# claiming Foreign Tax Credit Relief on your Self Assessment.
+if %type ^DIVIDEND$
+  description %title dividend
+  account1 assets:broker:freetrade
+  account2 income:dividends:taxable
+  amount1 £%totalamount
+  amount2 -£%totalamount
+
+# Share trades omit an explicit `@` unit price so hledger infers the exact GBP
+# share cost/proceeds from the net cash posting plus any broken-out stamp duty
+# or FX fee, avoiding fractional-share rounding imbalances. hledger-ukcgt
+# automatically reconstructs pre-fee gross amounts and attaches fees/tax.
+if %buysell ^BUY$
+  description %buysell %title
+  account1 assets:broker:freetrade
+  account2 assets:broker:freetrade
+  amount1 %quantity "%ticker"
+  amount2 -£%totalamount
+
+if %buysell ^SELL$
+  description %buysell %title
+  account1 assets:broker:freetrade
+  account2 assets:broker:freetrade
+  amount1 -%quantity "%ticker"
+  amount2 £%totalamount
+
+# FREESHARE_ORDER also has Buy / Sell = BUY, so this block must follow ^BUY$.
+# Promotional referral shares have £0 acquisition cost for UK CGT (matching
+# cgt-calc's Freetrade parser). To record market-value cost basis instead,
+# remove `@@ £0.00` and set `amount2 -£%totalamount`.
+if %type ^FREESHARE_ORDER$
+  description Free share: %title
+  account1 assets:broker:freetrade
+  account2 income:referrals:freetrade
+  amount1 %quantity "%ticker" @@ £0.00
+  amount2 £0.00
+
+if %stampduty [1-9]
+  account3 expenses:taxes:stamp-duty
+  amount3 £%stampduty
+
+if %fxfeeamount [1-9]
+  account4 expenses:fees:freetrade
+  amount4 £%fxfeeamount
