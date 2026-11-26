@@ -36,9 +36,9 @@ external calculators:
   rates or market prices required for foreign trades, unpriced vests, spin-off
   apportionments, foreign-currency ERI conversions, or closing unrealised
   valuations must be present in your journal as `P` directives (see
-  [`examples/mssb/fx.py`](examples/mssb/fx.py) and
-  [`examples/mssb/tiingo.py`](examples/mssb/tiingo.py) for standalone scripts
-  to fetch ECB FX rates and Tiingo stock prices).
+  [`examples/scripts/fx.py`](examples/scripts/fx.py) and
+  [`examples/scripts/tiingo.py`](examples/scripts/tiingo.py) for standalone
+  scripts to fetch ECB FX rates and Tiingo stock prices).
 - **Your `hledger` journal is the single source of truth**: Rather than
   embedding broker CSV parsers inside the tool, broker export quirks live in
   declarative [`hledger` CSV rules](https://hledger.org/hledger.html#csv-files)
@@ -69,7 +69,10 @@ external calculators:
   spin-offs, ERI FX conversions, and closing unrealised gains) use explicit `P`
   directives only (looking back to the latest prior `P` date on
   weekends/holidays and triangulating e.g. `USD` \<-> `EUR` \<-> `GBP`), never
-  historical `@` / `@@` trade costs.
+  historical `@` / `@@` trade costs (`--infer-market-prices` is intentionally
+  disabled because `hledger`'s price oracle prefers shortest hop count over
+  newest date, so an older 1-hop GBP trade cost can shadow newer 2-hop USD `P`
+  directives, and pre-split or `£0` trades can skew valuations).
 - **Account & transfer conventions**:
   - `--account` defaults to
     `acct:^assets not:acct:\b(ISA|LISA|JISA|SIPP|pension)\b`; tax-exempt
@@ -429,9 +432,10 @@ P 1971-02-15 GBX £0.01
     ([`fix_presplit_vests.py`](examples/mssb/fix_presplit_vests.py)).
   - Also contains synthetic example exports and an
     [end-to-end integration test](test/integration/run-mssb.sh).
-  - Contains standalone scripts to fetch daily FX rates from the ECB
-    ([`fx.py`](examples/mssb/fx.py)) and stock prices from Tiingo
-    ([`tiingo.py`](examples/mssb/tiingo.py)), usable with any broker.
+- **Standalone price & FX helpers (`examples/scripts/`)**:
+  - [`fx.py`](examples/scripts/fx.py) fetches daily ECB FX rates (`€`/`$` and
+    `€`/`£`) and [`tiingo.py`](examples/scripts/tiingo.py) fetches daily USD
+    stock prices as `hledger` `P` directives, usable with any broker.
 
 ## Development
 

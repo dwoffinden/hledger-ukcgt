@@ -34,6 +34,7 @@ extra-source-files:
   examples/mssb/*.py
   examples/mssb/*.rules
   examples/mssb/README.md
+  examples/scripts/*.py
   examples/trading212/*.csv
   examples/trading212/*.journal
   examples/trading212/*.rules

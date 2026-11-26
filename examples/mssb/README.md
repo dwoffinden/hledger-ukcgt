@@ -15,7 +15,6 @@ This directory contains a complete, self-contained synthetic example and `hledge
 | [`fx.journal`](fx.journal) | Daily European Central Bank `{€, $, £}` reference rates covering the example dates (including weekend lookback). |
 | [`mssb.journal`](mssb.journal) | Top-level journal declaring commodities and accounts and combining `fx.journal`, `auto_mssb.journal`, `mssb_extra.journal`, and `mssb_dividends.journal`. |
 | [`fix_presplit_vests.py`](fix_presplit_vests.py) | Idempotent Python 3 (stdlib-only) script to restore pre-split `GOOG` quantities and prices in freshly downloaded `Releases Report.csv` files. |
-| [`fx.py`](fx.py) & [`tiingo.py`](tiingo.py) | Standalone Python 3 (stdlib-only) scripts to fetch daily ECB FX rates and Tiingo USD stock prices. |
 
 ## Quick Start
 
@@ -152,16 +151,16 @@ Alphabet initiated quarterly USD cash dividends in June 2024 (`$0.20`/share in J
 
 ## 6. Fetching FX and Stock Prices
 
-The helper scripts in this directory use only the Python 3 standard library:
+The shared helper scripts under [`examples/scripts/`](../scripts/) use only the Python 3 standard library:
 
-- **ECB FX rates ([`fx.py`](fx.py))**: Downloads daily `€`/`$` and `€`/`£` reference rates so `hledger` and `hledger-ukcgt` can triangulate `USD` \<-> `EUR` \<-> `GBP`:
+- **ECB FX rates ([`fx.py`](../scripts/fx.py))**: Downloads daily `€`/`$` and `€`/`£` reference rates so `hledger` and `hledger-ukcgt` can triangulate `USD` \<-> `EUR` \<-> `GBP`:
 
   ```shell
-  python3 examples/mssb/fx.py 2022 > fx.journal
+  python3 examples/scripts/fx.py 2022 > fx.journal
   ```
 
-- **Tiingo `GOOG` prices ([`tiingo.py`](tiingo.py), optional)**: Only needed if you prefer `amount %net GOOG` (without `@ %price` on vests) or want daily `hledger` market valuations (`-V`):
+- **Tiingo `GOOG` prices ([`tiingo.py`](../scripts/tiingo.py), optional)**: Only needed if you prefer `amount %net GOOG` (without `@ %price` on vests) or want daily `hledger` market valuations (`-V`):
 
   ```shell
-  TIINGO_API_KEY=... python3 examples/mssb/tiingo.py 2022 > goog_prices.journal
+  TIINGO_API_KEY=... python3 examples/scripts/tiingo.py 2022 > goog_prices.journal
   ```
