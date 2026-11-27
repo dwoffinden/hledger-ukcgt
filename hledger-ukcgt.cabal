@@ -31,17 +31,16 @@ extra-source-files:
   examples/freetrade/README.md
   examples/mssb/*.csv
   examples/mssb/*.journal
-  examples/mssb/*.py
   examples/mssb/*.rules
   examples/mssb/README.md
-  examples/scripts/*.py
   examples/trading212/*.csv
   examples/trading212/*.journal
   examples/trading212/*.rules
   examples/trading212/README.md
+  examples/vanguard/*.journal
+  examples/vanguard/README.md
   test/fixtures/*.journal
   test/golden/*.golden
-  test/integration/*.sh
 
 source-repository head
   type: git

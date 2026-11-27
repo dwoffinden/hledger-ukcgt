@@ -424,6 +424,16 @@ P 1971-02-15 GBX £0.01
     duty refunds), a synthetic export CSV, and an
     [end-to-end integration test](test/integration/run-trading212.sh)
     cross-checked against `cgt-calc --trading212-dir`.
+- **Vanguard UK Personal Investor (ISA, GIA & SIPP)**:
+  - See [`examples/vanguard/`](examples/vanguard/README.md) for a zero-dependency
+    Python 3 converter ([`vanguard_import.py`](examples/vanguard/vanguard_import.py))
+    turning Vanguard UK's multi-sheet `LoadDocstore.Xlsx` export into a strict
+    `hledger` journal with `=*` balance assertions across `:ISA`, `:GIA`, and
+    `:SIPP` wrappers, a daily GBP fund/ETF price fetcher
+    ([`vanguard_prices.py`](examples/vanguard/vanguard_prices.py)), a synthetic
+    workbook, and an
+    [end-to-end integration test](test/integration/run-vanguard.sh)
+    cross-checked against `cgt-calc --vanguard-file`.
 - **UK Googlers using Morgan Stanley**:
   - See [`examples/mssb/`](examples/mssb/README.md) for ready-to-use `hledger`
     CSV import rules, notes on Alphabet's July 2022 `20:1` stock split, US

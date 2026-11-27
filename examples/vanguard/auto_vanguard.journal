@@ -1,0 +1,99 @@
+2022-04-08 Deposit via cheque
+  assets:broker:vanguard:ISA  £10,000.00 =* £10,000.00
+  equity:opening-balances  -£10,000.00
+
+2022-04-11=2022-04-12 Bought 55.5556 FTSE Global All Cap Index Fund Accumulation
+  assets:broker:vanguard:ISA  55.5556 VAFTGAG @@ £10,000.00 =* 55.5556 VAFTGAG
+  assets:broker:vanguard:ISA  -£10,000.00 =* £0.00
+
+2022-05-10 Deposit for investment purchases
+  assets:broker:vanguard:GIA  £6,000.00 =* £6,000.00
+  assets:transfers  -£6,000.00
+
+2022-05-11=2022-05-12 Bought 24.0000 LifeStrategy 80% Equity Fund - Accumulation
+  assets:broker:vanguard:GIA  24.0000 "VGLS80A" @@ £6,000.00 =* 24.0000 "VGLS80A"
+  assets:broker:vanguard:GIA  -£6,000.00 =* £0.00
+
+2022-07-28=2022-07-29 Sold .0200 FTSE Global All Cap Index Fund Accumulation
+  assets:broker:vanguard:ISA  £3.75 =* £3.75
+  assets:broker:vanguard:ISA  -0.0200 VAFTGAG @@ £3.75 =* 55.5356 VAFTGAG
+
+2022-08-01 Account Fee for the period 21-Apr-2022 to 20-Jul-2022
+  expenses:fees:vanguard  £3.75
+  assets:broker:vanguard:ISA  -£3.75 =* £0.00
+
+2022-09-05 Deposit for Investment Purchases
+  assets:broker:vanguard:GIA  £4,000.00 =* £4,000.00
+  assets:transfers  -£4,000.00
+
+2022-09-06=2022-09-07 Bought 15.6863 LifeStrategy 80% Equity Fund - Accumulation
+  assets:broker:vanguard:GIA  15.6863 "VGLS80A" @@ £4,000.00 =* 39.6863 "VGLS80A"
+  assets:broker:vanguard:GIA  -£4,000.00 =* £0.00
+
+2023-11-10 Deposit for Investment Purchases
+  assets:broker:vanguard:GIA  £10,000.00 =* £10,000.00
+  assets:transfers  -£10,000.00
+
+2023-11-13=2023-11-15 Bought 140 S&P 500 UCITS ETF - Distributing (VUSA)
+  assets:broker:vanguard:GIA  140 VUSA @@ £9,800.00 =* 140 VUSA
+  assets:broker:vanguard:GIA  -£9,800.00 =* £200.00
+
+2023-12-01 Cash Account Interest
+  assets:broker:vanguard:GIA  £0.85 =* £200.85
+  income:interest:taxable  -£0.85
+
+2024-02-05 Deposit for Investment Purchases
+  assets:broker:vanguard:GIA  £5,000.00 =* £5,200.85
+  assets:transfers  -£5,000.00
+
+2024-02-06=2024-02-08 Bought 60 S&P 500 UCITS ETF - Distributing (VUSA)
+  assets:broker:vanguard:GIA  60 VUSA @@ £4,500.00 =* 200 VUSA
+  assets:broker:vanguard:GIA  -£4,500.00 =* £700.85
+
+2024-03-04 Pension Transfer In
+  assets:broker:vanguard:SIPP  £100,000.00 =* £100,000.00
+  equity:transfers:pension  -£100,000.00
+
+2024-03-05=2024-03-07 Bought 1,000 FTSE All-World UCITS ETF - Accumulating (VWRP)
+  assets:broker:vanguard:SIPP  1,000 VWRP @@ £98,125.00 =* 1,000 VWRP
+  assets:broker:vanguard:SIPP  -£98,125.00 =* £1,875.00
+
+2024-04-01 Cash Account Interest
+  assets:broker:vanguard:SIPP  £2.45 =* £1,877.45
+  income:interest:tax-exempt  -£2.45
+
+2024-04-03 DIV: VUSA.XLON.GB @ GBP 0.210000000
+  assets:broker:vanguard:GIA  £42.00 =* £742.85
+  income:dividends:taxable  -£42.00
+
+2024-04-04 Payment by Faster - Faster Natural Income Payment Out (30001) 10/04/2024
+  assets:transfers  £42.00
+  assets:broker:vanguard:GIA  -£42.00 =* £700.85
+
+2024-04-08 Deposit for Investment Purchases
+  assets:broker:vanguard:ISA  £5,000.00 =* £5,000.00
+  assets:transfers  -£5,000.00
+
+2024-04-09=2024-04-10 Bought 24.3902 FTSE Global All Cap Index Fund Accumulation
+  assets:broker:vanguard:ISA  24.3902 VAFTGAG @@ £5,000.00 =* 79.9258 VAFTGAG
+  assets:broker:vanguard:ISA  -£5,000.00 =* £0.00
+
+2024-05-01 Cash Account Interest
+  assets:broker:vanguard:ISA  £0.25 =* £0.25
+  income:interest:tax-exempt  -£0.25
+
+2024-06-18=2024-06-19 Sold 20.0000 LifeStrategy 80% Equity Fund - Accumulation
+  assets:broker:vanguard:GIA  £5,800.00 =* £6,500.85
+  assets:broker:vanguard:GIA  -20.0000 "VGLS80A" @@ £5,800.00 =* 19.6863 "VGLS80A"
+
+2024-11-12=2024-11-14 Sold 50 Vanguard S&P 500 UCITS ETF (USD) Distributing (VUSA)
+  assets:broker:vanguard:GIA  £4,500.00 =* £11,000.85
+  assets:broker:vanguard:GIA  -50 VUSA @@ £4,500.00 =* 150 VUSA
+
+2024-11-25=2024-11-27 Bought 20 Vanguard S&P 500 UCITS ETF (USD) Distributing (VUSA)
+  assets:broker:vanguard:GIA  20 VUSA @@ £1,760.00 =* 170 VUSA
+  assets:broker:vanguard:GIA  -£1,760.00 =* £9,240.85
+
+2024-11-28 Payment by Faster - One-off withdrawal Faster
+  assets:transfers  £9,200.00
+  assets:broker:vanguard:GIA  -£9,200.00 =* £40.85

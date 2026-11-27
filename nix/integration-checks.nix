@@ -66,4 +66,15 @@ in
     dataDir = ../examples/trading212;
     extraInputs = [ pkgs.hledger ];
   };
+
+  # Vanguard UK Personal Investor (.Xlsx + vanguard_import.py -> direct cgt-calc vs RAW vs native)
+  integration-vanguard = mkIntegrationCheck {
+    name = "integration-vanguard";
+    script = "run-vanguard.sh";
+    dataDir = ../examples/vanguard;
+    extraInputs = [
+      pkgs.hledger
+      pkgs.python3
+    ];
+  };
 }

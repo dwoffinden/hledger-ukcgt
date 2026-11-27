@@ -583,6 +583,21 @@ testPortfolioAggregation =
                 assertEqual "Pre-ERI allowable costs £2,167.33" 2167.33 (Calc.roundToPence ptys.allowableCosts)
                 assertEqual "Pre-ERI net gain £512.67" 512.67 (Calc.roundToPence ptys.netGain)
                 assertEqual "Pre-Budget gain £98.35" 98.35 (Calc.roundToPence (Calc.portfolioGainsBeforeAutumnBudget2024 ptys))
+              other -> assertFailure $ "Expected 1 tax year, got " ++ show (length other),
+      testCase "Vanguard UK synthetic example excludes ISA & SIPP and computes GIA CGT" $ do
+        portRes <- Lib.readJournalPortfolio "examples/vanguard/vanguard.journal" defaultOptions
+        (comms, rows) <- either assertFailure pure portRes
+        assertEqual "Auto-discovers GIA-only VGLS80A and VUSA (excluding ISA VAFTGAG and SIPP VWRP)" ["VGLS80A", "VUSA"] comms
+        case Calc.calculatePortfolioCgt comms rows of
+          Left err -> assertFailure (Calc.formatCalcError err)
+          Right report ->
+            case report.taxYears of
+              [ptys] -> do
+                assertEqual "2 disposals in 2024/25" 2 ptys.disposalCount
+                assertEqual "Disposal proceeds £10,300" 10300 ptys.grossProceeds
+                assertEqual "Pre-ERI allowable costs £8,944.52" 8944.52 (Calc.roundToPence ptys.allowableCosts)
+                assertEqual "Pre-ERI net gain £1,355.48" 1355.48 (Calc.roundToPence ptys.netGain)
+                assertEqual "Pre-Budget gain £760.48" 760.48 (Calc.roundToPence (Calc.portfolioGainsBeforeAutumnBudget2024 ptys))
               other -> assertFailure $ "Expected 1 tax year, got " ++ show (length other)
     ]
 
