@@ -8,10 +8,19 @@ on:
 permissions:
   contents: read
 jobs:
-  ci:
-    runs-on: ubuntu-26.04
+  nix:
+    name: Nix (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-26.04
+          - ubuntu-26.04-arm
+          - macos-latest
     steps:
       - name: Free disk space
+        if: runner.os == 'Linux'
         uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
         with:
           preinstalled-runtimes: true
@@ -24,10 +33,53 @@ jobs:
       - name: Cache Nix Store
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
-          primary-key: nix-${{ runner.os }}-${{ hashFiles('**/flake.nix', '**/flake.lock') }}
-          restore-prefixes-first-match: nix-${{ runner.os }}-
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/flake.nix', '**/flake.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
           gc-max-store-size-linux: 4G
-      - name: Run Flake Checks (pre-commit hooks)
-        run: nix flake check --keep-going
-      - name: Build and Test Package
+          gc-max-store-size-macos: 4G
+      - name: Run Flake Checks
+        run: nix flake check --keep-going -L
+      - name: Build Package
         run: nix build -L
+  cabal:
+    name: Cabal (${{ matrix.os }}, GHC ${{ matrix.ghc }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
+        ghc:
+          - "9.10.3"
+        include:
+          - os: ubuntu-latest
+            ghc: "9.12.4"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Haskell
+        id: setup-haskell
+        uses: haskell-actions/setup@0f8e8c99d88aeb3fbfd523f1ef2c6f762d10d64d # v2.12.1
+        with:
+          ghc-version: ${{ matrix.ghc }}
+          cabal-version: latest
+          cabal-update: true
+      - name: Cache Cabal Store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.setup-haskell.outputs.cabal-store }}
+          key: cabal-${{ runner.os }}-${{ runner.arch }}-ghc-${{ matrix.ghc }}-${{ hashFiles('hledger-ukcgt.cabal') }}
+          restore-keys: |
+            cabal-${{ runner.os }}-${{ runner.arch }}-ghc-${{ matrix.ghc }}-
+      - name: Check Package Metadata
+        run: cabal check
+      - name: Build and Test
+        run: cabal test --test-show-details=direct
+      - name: Test Non-FIFO Fallback (-f-fifo)
+        if: runner.os == 'Linux'
+        run: cabal test -f-fifo --builddir=dist-nofifo --test-show-details=direct
+      - name: Build Source Distribution
+        if: runner.os == 'Linux' && matrix.ghc == '9.10.3'
+        run: cabal sdist
