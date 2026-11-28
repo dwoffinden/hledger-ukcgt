@@ -80,12 +80,19 @@ FUNDS: dict[str, FundSpec] = {
     ),
 }
 
+# Map Vanguard UK worksheet/section account headings (default names and common
+# user-chosen nicknames) to hledger wrapper subaccounts. Add your own nickname
+# here if you renamed an account in the Vanguard UK portal.
 ACCOUNT_HEADERS: dict[str, str] = {
-    "S&S ISA": "ISA",
+    "General Account": "GIA",
     "GIA": "GIA",
+    "Stocks and Shares ISA": "ISA",
+    "Stocks & Shares ISA": "ISA",
+    "S&S ISA": "ISA",
+    "Junior ISA": "JISA",
     "Vanguard Personal Pension": "SIPP",
 }
-ACCOUNT_ORDER: dict[str, int] = {"ISA": 0, "GIA": 1, "SIPP": 2}
+ACCOUNT_ORDER: dict[str, int] = {"ISA": 0, "GIA": 1, "SIPP": 2, "JISA": 3}
 
 TWO_DP = Decimal("0.01")
 EXCEL_EPOCH = date(1899, 12, 30)
