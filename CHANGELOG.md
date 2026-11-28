@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to `hledger-ukcgt` will be documented in this file.
+This project adheres to the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/).
+
+## 0.6.0 — 2026-11-28
+
+Initial public release (calculating UK Capital Gains Tax from [`hledger`](https://hledger.org) journals).
+
+### Features
+
+- **Native UK Capital Gains Tax engine (`-o text`, default)**:
+  - Exact rational calculation of same-day matching ([TCGA 1992](https://www.legislation.gov.uk/ukpga/1992/12/contents) [s.105](https://www.legislation.gov.uk/ukpga/1992/12/section/105)), 30-day "Bed & Breakfast" matching ([s.106A(5)–(6)](https://www.legislation.gov.uk/ukpga/1992/12/section/106A), including restructurings inside the 30-day window and cross-tax-year windows), and Section 104 pooling ([s.104](https://www.legislation.gov.uk/ukpga/1992/12/section/104)).
+  - Stock splits and consolidations (`equity:splits`, including two-row close/open pairs), plus corporate spin-offs and demergers ([s.127](https://www.legislation.gov.uk/ukpga/1992/12/section/127), [s.129](https://www.legislation.gov.uk/ukpga/1992/12/section/129)–[s.130](https://www.legislation.gov.uk/ukpga/1992/12/section/130) market-value apportionment via `; spinoff: PARENT` tags or `equity:splits:PARENT` subaccounts).
+  - Offshore reporting fund Excess Reported Income (ERI) cost-basis uplifts and per-tax-year income reporting (`--eri-file` / `--no-eri`; [Offshore Funds (Tax) Regulations 2009](https://www.legislation.gov.uk/uksi/2009/3001/contents), [reg 94](https://www.legislation.gov.uk/uksi/2009/3001/regulation/94) & [reg 99](https://www.legislation.gov.uk/uksi/2009/3001/regulation/99)), with [`cgt-calc`'s ERI CSV tables](https://github.com/cgt-calc/capital-gains-calculator/tree/v4.0.0/cgt_calc/resources/eri) bundled automatically in the Nix build.
+  - Multi-commodity portfolio auto-discovery across taxable accounts (`--account` [`hledger` query](https://hledger.org/hledger.html#queries) excluding `ISA`/`LISA`/`JISA`/`SIPP`/`pension` wrappers by default), cross-commodity [Annual Exempt Amounts](https://www.gov.uk/capital-gains-tax/allowances) (`2008/09`–`2026/27`), `2024/25` pre-/post-[30 October 2024 Autumn Budget](https://www.gov.uk/government/publications/changes-to-the-rates-of-capital-gains-tax) split, and closing `P`-directive market valuations / unrealised gains and losses.
+- **External UK CGT calculator exports & direct `--exec` (`-x`) streaming**:
+  - `-o cgt-calc`: [`cgt-calc`](https://github.com/cgt-calc/capital-gains-calculator) RAW CSV format (including `SPIN_OFF`, optional `Market` column, and automatic `--spin-offs-file`, `--isin-translation-file`, and `--prices-file` streamed over a POSIX FIFO pipe — falling back to a temporary file on Windows or when built with `-f-fifo` — when invoked with `-x`).
+  - `-o cgtcalc`: [`mattjgalloway/cgtcalc`](https://github.com/mattjgalloway/cgtcalc) and [`LateGenXer/finance`](https://github.com/LateGenXer/finance) format (supports `-x`).
+  - `-o cgtcalculator.com`: [`cgtcalculator.com`](https://cgtcalculator.com) tab-separated format (with pre-rebased split quantities/prices).
+- **Broker guides, synthetic examples & end-to-end integration tests (`examples/`)**:
+  - Freetrade ([`examples/freetrade/`](examples/freetrade/README.md)), Trading 212 ([`examples/trading212/`](examples/trading212/README.md)), Vanguard UK Personal Investor ([`examples/vanguard/`](examples/vanguard/README.md)), Morgan Stanley StockPlan Connect ([`examples/mssb/`](examples/mssb/README.md)), and standalone [ECB](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html) FX / [Tiingo](https://www.tiingo.com/) price helper scripts ([`fx.py`](examples/scripts/fx.py), [`tiingo.py`](examples/scripts/tiingo.py)).
