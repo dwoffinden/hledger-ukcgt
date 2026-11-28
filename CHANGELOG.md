@@ -3,7 +3,9 @@
 All notable changes to `hledger-ukcgt` will be documented in this file.
 This project adheres to the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/).
 
-## 0.6.0 — 2026-11-28
+<a id="v0.6.0"></a>
+
+## [0.6.0](https://github.com/dwoffinden/hledger-ukcgt/releases/tag/v0.6.0) — 2026-11-28
 
 Initial public release (calculating UK Capital Gains Tax from [`hledger`](https://hledger.org) journals).
 
