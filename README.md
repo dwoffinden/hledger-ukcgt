@@ -11,11 +11,11 @@ Calculate Capital Gains Tax due from a [hledger](https://hledger.org)
 
 This tool performs native UK CGT calculations directly across all non-currency
 assets in your taxable accounts (the default `text` output, covering per-asset
-[same-day matching](https://www.legislation.gov.uk/ukpga/1992/12/section/105),
-[30-day "Bed & Breakfast" matching](https://www.legislation.gov.uk/ukpga/1992/12/section/106A),
-[Section 104 pooling](https://www.legislation.gov.uk/ukpga/1992/12/section/104),
+[same-day matching](https://legislation.gov.uk/ukpga/1992/12/section/105),
+[30-day "Bed & Breakfast" matching](https://legislation.gov.uk/ukpga/1992/12/section/106A),
+[Section 104 pooling](https://legislation.gov.uk/ukpga/1992/12/section/104),
 stock splits/consolidations, corporate spin-offs/demergers, and cross-portfolio
-per-tax-year [Annual Exempt Amounts](https://www.gov.uk/capital-gains-tax/allowances)),
+per-tax-year [Annual Exempt Amounts](https://gov.uk/capital-gains-tax/allowances)),
 or outputs trade data compatible with external calculators:
 
 - Native plain-text UK CGT report (`hledger-ukcgt`, default)
@@ -32,16 +32,16 @@ or outputs trade data compatible with external calculators:
 
 - **Offline & deterministic (no network requests)**: `hledger-ukcgt` never
   fetches live prices or FX rates at runtime and bundles no market data of its
-  own beyond UK tax-year rules ([Annual Exempt Amounts](https://www.gov.uk/capital-gains-tax/allowances)
-  for `2008/09`–`2026/27` and the [`2024/25` Autumn Budget split date](https://www.gov.uk/government/publications/changes-to-the-rates-of-capital-gains-tax))
+  own beyond UK tax-year rules ([Annual Exempt Amounts](https://gov.uk/capital-gains-tax/allowances)
+  for `2008/09`–`2026/27` and the [`2024/25` Autumn Budget split date](https://gov.uk/government/publications/changes-to-the-rates-of-capital-gains-tax))
   — plus, in the Nix build only, `cgt-calc`'s static ERI CSV tables (disableable
   with `--no-eri`). Any FX rates or market prices required for foreign trades,
   unpriced vests, spin-off apportionments, foreign-currency ERI conversions, or
   closing unrealised valuations must be present in your journal as `P` directives
   (see [`examples/scripts/fx.py`](examples/scripts/fx.py) and
   [`examples/scripts/tiingo.py`](examples/scripts/tiingo.py) for standalone
-  scripts to fetch [ECB FX rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html)
-  and [Tiingo](https://www.tiingo.com/) stock prices).
+  scripts to fetch [ECB FX rates](https://ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html)
+  and [Tiingo](https://tiingo.com/) stock prices).
 - **Your `hledger` journal is the single source of truth**: Rather than
   embedding broker CSV parsers inside the tool, broker export quirks live in
   declarative [`hledger` CSV rules](https://hledger.org/hledger.html#csv-files)
@@ -84,8 +84,8 @@ or outputs trade data compatible with external calculators:
   - Moving shares between two matched taxable accounts nets to zero share
     change and is ignored as a non-disposal. Moving shares out to an unmatched
     account looks like a disposal (accurate for Bed & ISA, but inter-spousal
-    no-gain/no-loss transfers under [TCGA 1992](https://www.legislation.gov.uk/ukpga/1992/12/contents)
-    [s.58](https://www.legislation.gov.uk/ukpga/1992/12/section/58) are not
+    no-gain/no-loss transfers under [TCGA 1992](https://legislation.gov.uk/ukpga/1992/12/contents)
+    [s.58](https://legislation.gov.uk/ukpga/1992/12/section/58) are not
     modelled automatically).
   - Dealing fees (`--fees ^expenses:fees`) and stamp duty
     (`--stamp-duty ^expenses:taxes`) must appear on the same transaction as the
@@ -94,8 +94,8 @@ or outputs trade data compatible with external calculators:
     unpriced grants/vests via an `^income` or `^equity` counter-posting without
     `@`/`@@` (explicit `@@ £0` stays £0).
 - **UK calendar dates**: `hledger` transactions carry dates without timestamps,
-  so same-day ([`s.105`](https://www.legislation.gov.uk/ukpga/1992/12/section/105)),
-  [30-day B&B](https://www.legislation.gov.uk/ukpga/1992/12/section/106A), and
+  so same-day ([`s.105`](https://legislation.gov.uk/ukpga/1992/12/section/105)),
+  [30-day B&B](https://legislation.gov.uk/ukpga/1992/12/section/106A), and
   `5 April` / `30 October 2024` boundaries are evaluated directly on the
   journal's transaction date.
 
@@ -157,9 +157,9 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
     `Excess of reporting income over distribution`). Repeatable; later files
     augment and override earlier rows for the same `(ISIN, date)`.
   - Applies offshore reporting fund ERI cost-basis uplifts to Section 104 pools
-    in native `-o text` reports ([Offshore Funds (Tax) Regulations 2009](https://www.legislation.gov.uk/uksi/2009/3001/contents),
-    [reg 94](https://www.legislation.gov.uk/uksi/2009/3001/regulation/94) &
-    [reg 99](https://www.legislation.gov.uk/uksi/2009/3001/regulation/99)) for
+    in native `-o text` reports ([Offshore Funds (Tax) Regulations 2009](https://legislation.gov.uk/uksi/2009/3001/contents),
+    [reg 94](https://legislation.gov.uk/uksi/2009/3001/regulation/94) &
+    [reg 99](https://legislation.gov.uk/uksi/2009/3001/regulation/99)) for
     commodities tagged with `; isin:`, converting foreign-currency ERI via your
     journal's `P` FX directives on the 6-month fund distribution date.
   - When built with Nix (`flake.nix`), `cgt-calc`'s ERI CSV tables are bundled
@@ -318,14 +318,14 @@ Here's how to record a 1-for-10 reverse split when you hold 100 shares.
 
 #### Corporate Spin-offs / Demergers
 
-Under [TCGA 1992](https://www.legislation.gov.uk/ukpga/1992/12/contents)
-[s.127](https://www.legislation.gov.uk/ukpga/1992/12/section/127) and
-[s.129](https://www.legislation.gov.uk/ukpga/1992/12/section/129)–[s.130](https://www.legislation.gov.uk/ukpga/1992/12/section/130),
+Under [TCGA 1992](https://legislation.gov.uk/ukpga/1992/12/contents)
+[s.127](https://legislation.gov.uk/ukpga/1992/12/section/127) and
+[s.129](https://legislation.gov.uk/ukpga/1992/12/section/129)–[s.130](https://legislation.gov.uk/ukpga/1992/12/section/130),
 a qualifying corporate spin-off apportions the parent security's Section 104
 pool cost between the parent and spun-off shares in proportion to their
 post-spin-off market values (using `P` price directives on the spin-off date, or
 the first day within 7 days on which both securities are quoted under
-[s.130(1)(a)](https://www.legislation.gov.uk/ukpga/1992/12/section/130)).
+[s.130(1)(a)](https://legislation.gov.uk/ukpga/1992/12/section/130)).
 
 Identify the parent security using either a `; spinoff: PARENT` tag (recommended
 to keep your account hierarchy flat) or an `equity:splits:PARENT` subaccount:
