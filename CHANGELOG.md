@@ -3,6 +3,16 @@
 All notable changes to `hledger-ukcgt` will be documented in this file.
 This project adheres to the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/).
 
+<a id="v0.6.0.1"></a>
+
+## [0.6.0.1](https://github.com/dwoffinden/hledger-ukcgt/compare/v0.6.0...v0.6.0.1) — 2026-11-28
+
+### Fixes
+
+- Respect `HOME` when set before falling back to `getHomeDirectory` in `resolveJournalPath`, fixing `~/.hledger.journal` lookup in Windows Git Bash / MSYS2 and the Windows `cabal test` suite.
+- Guard `LOCALE_ARCHIVE` behind `pkgs.stdenv.isLinux` in `nix/integration-checks.nix` so `nix flake check` evaluates and passes on `aarch64-darwin` (macOS).
+- Add cross-platform GitHub Actions CI matrix covering Nix (`x86_64-linux`, `aarch64-linux`, `aarch64-darwin`) and non-Nix Cabal builds (Linux, macOS, Windows).
+
 <a id="v0.6.0"></a>
 
 ## [0.6.0](https://github.com/dwoffinden/hledger-ukcgt/releases/tag/v0.6.0) — 2026-11-28
