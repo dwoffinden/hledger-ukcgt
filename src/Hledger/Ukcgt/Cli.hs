@@ -279,7 +279,10 @@ resolveJournalPath Nothing = do
   case mLedgerFile of
     Just path | not (null path) -> pure (Right path)
     _ -> do
-      home <- getHomeDirectory
+      mHome <- lookupEnv "HOME"
+      home <- case mHome of
+        Just h | not (null h) -> pure h
+        _ -> getHomeDirectory
       let defaultPath = home </> ".hledger.journal"
       exists <- doesFileExist defaultPath
       if exists

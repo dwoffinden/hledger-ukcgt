@@ -13,16 +13,20 @@ let
       extraEnv ? "",
     }:
     pkgs.runCommand name
-      {
-        nativeBuildInputs = [
-          hledger-ukcgt
-          pkgs.cgtcalc
-          pkgs.cgt-calc
-        ]
-        ++ extraInputs;
-        LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
-        LANG = "en_US.UTF-8";
-      }
+      (
+        {
+          nativeBuildInputs = [
+            hledger-ukcgt
+            pkgs.cgtcalc
+            pkgs.cgt-calc
+          ]
+          ++ extraInputs;
+          LANG = "en_US.UTF-8";
+        }
+        // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+          LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
+        }
+      )
       ''
         ${extraEnv}
         bash ${../test/integration}/${script} \
