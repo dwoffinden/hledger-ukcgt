@@ -76,6 +76,10 @@
               };
             };
           };
+
+          # Verify the portable non-FIFO code path (-f-fifo, used on Windows)
+          # builds without `unix` and passes the full Cabal test suite.
+          build-nofifo = pkgs.haskellPackages.callCabal2nixWithOptions packageName ./. "-f-fifo" { };
         }
         // import ./nix/integration-checks.nix {
           inherit pkgs;

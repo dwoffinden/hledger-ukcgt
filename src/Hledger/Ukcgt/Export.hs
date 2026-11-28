@@ -1,3 +1,5 @@
+{-# LANGUAGE CPP #-}
+
 -- | Formatting and pre-rebasing transforms for external UK CGT calculators
 -- (@cgt-calc@, @cgtcalc@, @LateGenXer/finance@, and @cgtcalculator.com@).
 module Hledger.Ukcgt.Export
@@ -17,8 +19,8 @@ module Hledger.Ukcgt.Export
   )
 where
 
-import Control.Concurrent (MVar, forkIO, newEmptyMVar, putMVar, readMVar, rtsSupportsBoundThreads, takeMVar, tryPutMVar)
-import Control.Exception (bracket, catchJust, finally, tryJust)
+import Control.Concurrent (forkIO, newEmptyMVar, putMVar, rtsSupportsBoundThreads, takeMVar)
+import Control.Exception (catchJust, finally)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Decimal (roundTo)
 import Data.List (intercalate, isPrefixOf, sort)
@@ -31,7 +33,7 @@ import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
 import Data.Time (Day)
 import Data.Time.Format (defaultTimeLocale, formatTime)
-import GHC.IO.Exception (IOErrorType (NoSuchThing, ResourceVanished), ioe_type)
+import GHC.IO.Exception (IOErrorType (ResourceVanished), ioe_type)
 import Hledger.Data.Types (CommoditySymbol)
 import Hledger.Ukcgt.Calc (calculatePortfolioCgt)
 import Hledger.Ukcgt.Calc.Types
@@ -59,13 +61,18 @@ import System.Directory (findExecutable)
 import System.Exit (ExitCode (..), die, exitWith)
 import System.FilePath ((</>))
 import System.IO (Handle, IOMode (WriteMode), hClose, hFlush, hSetEncoding, utf8, withFile)
-import System.IO.Error (catchIOError)
 import System.IO.Temp (withSystemTempDirectory)
+import System.Process (CreateProcess (..), StdStream (CreatePipe), proc, waitForProcess, withCreateProcess)
+import Text.Printf (printf)
+#ifdef USE_FIFO
+import Control.Concurrent (MVar, readMVar, tryPutMVar)
+import Control.Exception (bracket, tryJust)
+import GHC.IO.Exception (IOErrorType (NoSuchThing))
+import System.IO.Error (catchIOError)
 import System.Posix.Files (createNamedPipe, ownerReadMode, ownerWriteMode, removeLink, unionFileModes)
 import System.Posix.IO (OpenFileFlags (..), OpenMode (WriteOnly), defaultFileFlags, fdToHandle, openFd)
-import System.Process (CreateProcess (..), StdStream (CreatePipe), proc, waitForProcess, withCreateProcess)
 import System.Timeout (timeout)
-import Text.Printf (printf)
+#endif
 
 -- | Output format selected via @-o@ / @--output@.
 --
@@ -562,6 +569,7 @@ writeUtf8Lines path ls =
     hSetEncoding h utf8
     TIO.hPutStr h (T.unlines ls)
 
+#ifdef USE_FIFO
 -- | Poll non-blocking @O_WRONLY | O_NONBLOCK@ until a reader attaches to @fifoPath@
 -- (avoiding blocking GHC's capability inside @unsafe c_open@) or @abortVar@ is signalled,
 -- then stream UTF-8 lines through the pipe.
@@ -589,6 +597,7 @@ writeFifoUtf8Lines abortVar fifoPath ls = go
           case mAborted of
             Just () -> pure ()
             Nothing -> go
+#endif
 
 ignoreBrokenPipe :: IO () -> IO ()
 ignoreBrokenPipe act =
@@ -633,11 +642,12 @@ runExternalCommand cmd args mStdinLines = do
         ExitSuccess -> pure ()
         ExitFailure _ -> exitWith code
 
--- | Stream @--prices-file@ lines through a named FIFO pipe inside @tmpDir@ (falling back
--- to a regular file only when linked into a non-@threaded@ runtime), draining the FIFO
--- cleanly if the child process exits early without opening it.
+-- | Provide @--prices-file@ input inside @tmpDir@: streams over a POSIX named FIFO pipe
+-- when built with @+fifo@ on non-Windows platforms (with @-threaded@), or writes a
+-- temporary @prices.csv@ file on Windows / @-f-fifo@ / non-threaded runtimes.
 withPricesInput :: FilePath -> Maybe [Text] -> (Maybe FilePath -> IO a) -> IO a
 withPricesInput _ Nothing action = action Nothing
+#ifdef USE_FIFO
 withPricesInput tmpDir (Just pricesLines) action
   | rtsSupportsBoundThreads = do
       let fifoPath = tmpDir </> "prices.fifo"
@@ -653,10 +663,11 @@ withPricesInput tmpDir (Just pricesLines) action
           ignoreBrokenPipe (writeFifoUtf8Lines abortVar fifoPath pricesLines)
             `finally` putMVar done ()
       action (Just fifoPath) `finally` cleanupFifo
-  | otherwise = do
-      let pricesPath = tmpDir </> "prices.csv"
-      writeUtf8Lines pricesPath pricesLines
-      action (Just pricesPath)
+#endif
+withPricesInput tmpDir (Just pricesLines) action = do
+  let pricesPath = tmpDir </> "prices.csv"
+  writeUtf8Lines pricesPath pricesLines
+  action (Just pricesPath)
 
 withOptionalKapjiFiles ::
   Maybe [Text] ->

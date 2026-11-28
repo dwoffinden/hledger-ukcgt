@@ -107,5 +107,10 @@ mkRestructuringRow d comm oldQ newQ =
 withHomeDirectory :: FilePath -> IO () -> IO ()
 withHomeDirectory tmpDir action = do
   oldHome <- lookupEnv "HOME"
+  oldUserProfile <- lookupEnv "USERPROFILE"
   setEnv "HOME" tmpDir
-  action `finally` maybe (unsetEnv "HOME") (setEnv "HOME") oldHome
+  setEnv "USERPROFILE" tmpDir
+  action
+    `finally` do
+      maybe (unsetEnv "HOME") (setEnv "HOME") oldHome
+      maybe (unsetEnv "USERPROFILE") (setEnv "USERPROFILE") oldUserProfile

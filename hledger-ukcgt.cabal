@@ -5,9 +5,10 @@ synopsis: Calculate UK Capital Gains Tax from hledger journals
 description:
   Calculate UK Capital Gains Tax across single or multiple investment assets
   from a hledger journal (covering same-day matching, 30-day Bed & Breakfast
-  matching, Section 104 pooling, stock splits/consolidations, and corporate
-  spin-offs/demergers), or export trade data for external calculators
-  (cgt-calc, cgtcalc, LateGenXer/finance, and cgtcalculator.com).
+  matching, Section 104 pooling, stock splits/consolidations, corporate
+  spin-offs/demergers, and offshore reporting fund Excess Reported Income), or
+  export trade data for external calculators (cgt-calc, cgtcalc,
+  LateGenXer/finance, and cgtcalculator.com).
 
 license: GPL-3.0-or-later
 license-file: LICENSE
@@ -21,9 +22,7 @@ tested-with:
   ghc ==9.10.3
   ghc ==9.12.4
 
-extra-doc-files:
-  README.md
-
+extra-doc-files: README.md
 extra-source-files:
   examples/freetrade/*.csv
   examples/freetrade/*.journal
@@ -45,6 +44,14 @@ extra-source-files:
 source-repository head
   type: git
   location: https://github.com/dwoffinden/hledger-ukcgt.git
+
+flag fifo
+  description:
+    Stream cgt-calc --prices-file over a POSIX named pipe (FIFO) instead of a
+    temporary file (ignored on Windows).
+
+  default: True
+  manual: True
 
 common shared
   default-language: Haskell2010
@@ -100,7 +107,10 @@ library hledger-ukcgt-lib
     text >=2.0 && <2.2,
     time >=1.12 && <1.17,
     transformers >=0.6 && <0.7,
-    unix >=2.8 && <2.9,
+
+  if flag(fifo) && !os(windows)
+    build-depends: unix >=2.8 && <2.9
+    cpp-options: -DUSE_FIFO
 
 executable hledger-ukcgt
   import: shared
@@ -133,7 +143,6 @@ test-suite hledger-ukcgt-test
     hledger-lib >=1.41 && <1.53,
     hledger-ukcgt-lib,
     optparse-applicative >=0.18 && <0.20,
-    process >=1.6 && <1.7,
     tasty >=1.5 && <1.6,
     tasty-golden >=2.3 && <2.4,
     tasty-hunit >=0.10 && <0.11,
@@ -146,3 +155,7 @@ test-suite hledger-ukcgt-test
     -threaded
     -main-is
     TestMain
+
+  if flag(fifo) && !os(windows)
+    build-depends: process >=1.6 && <1.7
+    cpp-options: -DUSE_FIFO

@@ -1,3 +1,5 @@
+{-# LANGUAGE CPP #-}
+
 module Test.Export (testExport) where
 
 import Control.Concurrent (threadDelay)
@@ -24,12 +26,35 @@ import Hledger.Ukcgt.Export
     withPricesInput,
   )
 import Options.Applicative (ParserResult (..), defaultPrefs, execParserPure)
+import System.FilePath (takeFileName)
 import System.IO.Temp (withSystemTempDirectory)
-import System.Process (readProcess)
 import Test.Helpers (defaultOptions, mkRestructuringRow, mkTradeRow, p, t, withMockedOutput)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 import Text.Printf (printf)
+#ifdef USE_FIFO
+import System.Process (readProcess)
+#else
+import qualified Data.Text.IO as TIO
+import System.IO (IOMode (ReadMode), hSetEncoding, utf8, withFile)
+#endif
+
+#ifdef USE_FIFO
+expectedPricesFileName :: FilePath
+expectedPricesFileName = "prices.fifo"
+
+readPricesInput :: FilePath -> IO Text
+readPricesInput pricesPath = T.pack <$> readProcess "cat" [pricesPath] ""
+#else
+expectedPricesFileName :: FilePath
+expectedPricesFileName = "prices.csv"
+
+readPricesInput :: FilePath -> IO Text
+readPricesInput pricesPath =
+  withFile pricesPath ReadMode $ \h -> do
+    hSetEncoding h utf8
+    TIO.hGetContents h
+#endif
 
 testSplitTransactionOutput :: TestTree
 testSplitTransactionOutput = testCase "Pre-rebases pre-split fractional trades and omits R rows for cgtcalculator.com" $ do
@@ -717,22 +742,23 @@ testExecHelpers =
         assertBool
           "Rejects extra positional args without -x"
           (either (const True) (const False) (validateExecOptions defaultOptions {Lib.execArgs = ["--year", "2024"]})),
-      testCase "withPricesInput streams CSV over FIFO and drains cleanly on early exit" $
-        withSystemTempDirectory "test-prices-fifo" $ \tmpDir -> do
+      testCase "withPricesInput provides CSV lines and cleans up cleanly on early exit" $
+        withSystemTempDirectory "test-prices-input" $ \tmpDir -> do
           let sampleLines = ["date,symbol,price", "\"Jan 04, 2023\",GE,60"]
-          -- 1. Normal subprocess read from FIFO (delay reader so writer polls ENXIO first,
-          -- matching real cgt-calc startup order)
+          -- 1. Normal read from prices input (delay reader so FIFO writer polls ENXIO first,
+          -- matching real cgt-calc startup order when +fifo is enabled)
           withPricesInput tmpDir (Just sampleLines) $
             maybe
-              (assertFailure "Expected Just fifoPath")
-              ( \fifoPath -> do
+              (assertFailure "Expected Just pricesPath")
+              ( \pricesPath -> do
+                  assertEqual "Uses expected backing filename for flag configuration" expectedPricesFileName (takeFileName pricesPath)
                   threadDelay 20000
-                  content <- T.pack <$> readProcess "cat" [fifoPath] ""
-                  assertEqual "Streams exact CSV lines through FIFO" (T.unlines sampleLines) content
+                  content <- readPricesInput pricesPath
+                  assertEqual "Provides exact CSV lines" (T.unlines sampleLines) content
               )
-          -- 2. Early exit without ever opening the FIFO must not hang
+          -- 2. Early exit without ever opening the file/FIFO must not hang
           withPricesInput tmpDir (Just sampleLines) $ \mPath ->
-            assertBool "Provides FIFO path and cleans up without hanging" (isJust mPath)
+            assertBool "Provides path and cleans up without hanging" (isJust mPath)
     ]
 
 testExport :: TestTree
