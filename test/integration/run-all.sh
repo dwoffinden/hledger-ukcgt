@@ -554,7 +554,8 @@ assert_contains "ERI native text 2024/25: VANGMSI ERI £5.22" "Total ERI for 202
 assert_contains "ERI native text 2024/25: VANGMSI cost uplifted to £20,005.22" "Allowable cost: £20,005.22 | Gain: £1,994.78" "$out_eri_native"
 
 # When built via flake.nix, DEFAULT_ERI_DIR is baked in at compile time (no --eri-file needed)
-if "${HLEDGER_UKCGT[@]}" --help | grep -qF "cgt-calc-eri-data"; then
+help_out="$("${HLEDGER_UKCGT[@]}" --help)"
+if [[ "$help_out" == *"cgt-calc-eri-data"* ]]; then
   out_eri_baked=$("${HLEDGER_UKCGT[@]}" -f "$j_eri" -o text)
   assert_contains "ERI baked-in default 2023/24: WLDS ERI £9.01" "Total ERI for 2023/24: £9.01" "$out_eri_baked"
   assert_contains "ERI baked-in default 2024/25: VANGMSI ERI £5.22" "Total ERI for 2024/25: £5.22" "$out_eri_baked"
@@ -562,7 +563,7 @@ if "${HLEDGER_UKCGT[@]}" --help | grep -qF "cgt-calc-eri-data"; then
   out_no_eri=$("${HLEDGER_UKCGT[@]}" -f "$j_eri" --no-eri -o text)
   assert_contains "ERI --no-eri 2023/24: unadjusted WLDS cost £500" "Allowable cost: £500.00 | Gain: £100.00" "$out_no_eri"
   assert_contains "ERI --no-eri 2024/25: unadjusted VANGMSI cost £20,000" "Allowable cost: £20,000.00 | Gain: £2,000.00" "$out_no_eri"
-  if echo "$out_no_eri" | grep -qF "Excess Reported Income"; then
+  if [[ "$out_no_eri" == *"Excess Reported Income"* ]]; then
     fail "ERI --no-eri: unexpectedly emitted Excess Reported Income section"
     echo "$out_no_eri" >&2
   else
@@ -579,7 +580,7 @@ if out=$(run_cgt_calc "$j_eri" "" 2023); then
   assert_contains "ERI cgt-calc (-x) 2023/24: WLDS ERI £9.01" "WLDS: £9.01 (included as dividend)" "$out"
   assert_contains "ERI cgt-calc (-x) 2023/24: WLDS cost uplifted to £509.01" "Allowable costs: £509.01" "$out"
   assert_contains "ERI cgt-calc (-x) 2023/24: WLDS gain reduced to £90.99" "Total gain: £90.99" "$out"
-  if echo "$out" | grep -qF "WARNING: Excess reported income"; then
+  if [[ "$out" == *"WARNING: Excess reported income"* ]]; then
     fail "ERI cgt-calc (-x) 2023/24: unexpected US-symbol ERI warning for WLDS"
     echo "$out" >&2
   else
@@ -601,7 +602,7 @@ fi
 
 # ISIN-only (no Market column when exporting only VANGMSI)
 raw_isin_only=$("${HLEDGER_UKCGT[@]}" -f "$j_eri" -c VANGMSI -o cgt-calc)
-if echo "$raw_isin_only" | head -n 1 | grep -qFx "Date,Action,Symbol,Quantity,Price,Fees,Currency"; then
+if [[ "${raw_isin_only%%$'\n'*}" == "Date,Action,Symbol,Quantity,Price,Fees,Currency" ]]; then
   pass "ISIN-only RAW header omits Market column"
 else
   fail "ISIN-only RAW header unexpectedly included Market column"
@@ -636,7 +637,7 @@ assert_contains "Market-only LSE RAW row emits LSE" "2023-06-01,BUY,WLDS,100,5.0
 if out=$(run_cgt_calc "$j_market_lse" "" 2023); then
   assert_contains "Market-only LSE cgt-calc (-x) 2023/24: WLDS ERI £9.01" "WLDS: £9.01 (included as dividend)" "$out"
   assert_contains "Market-only LSE cgt-calc (-x) 2023/24: cost uplifted to £509.01" "Allowable costs: £509.01" "$out"
-  if echo "$out" | grep -qF "WARNING: Excess reported income"; then
+  if [[ "$out" == *"WARNING: Excess reported income"* ]]; then
     fail "Market-only LSE cgt-calc (-x) 2023/24: unexpected US-symbol ERI warning"
     echo "$out" >&2
   else
@@ -667,13 +668,13 @@ assert_contains "Market-only US RAW row emits US" "2023-06-01,BUY,WLDS,100,5.000
 if out=$(run_cgt_calc "$j_market_us" "" 2023); then
   assert_contains "Market-only US cgt-calc (-x) 2023/24: unadjusted cost £500" "Allowable costs: £500.00" "$out"
   assert_contains "Market-only US cgt-calc (-x) 2023/24: unadjusted gain £100" "Total gain: £100.00" "$out"
-  if echo "$out" | grep -qF "Excess Reported Income"; then
+  if [[ "$out" == *"Excess Reported Income"* ]]; then
     fail "Market-only US cgt-calc (-x) 2023/24: LSE ERI erroneously applied to US ticker"
     echo "$out" >&2
   else
     pass "Market-only US cgt-calc (-x) 2023/24: no LSE ERI applied to US ticker"
   fi
-  if echo "$out" | grep -qF "WARNING: Excess reported income"; then
+  if [[ "$out" == *"WARNING: Excess reported income"* ]]; then
     fail "Market-only US cgt-calc (-x) 2023/24: unexpected ERI warning"
     echo "$out" >&2
   else

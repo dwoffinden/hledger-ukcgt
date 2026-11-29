@@ -107,7 +107,7 @@ fi
 
 bal_out="$(hledger -s -f "$top_journal" bal assets:broker:MSSB)"
 assert_contains "Broker ends with 14.000 GOOG" "14.000 GOOG assets:broker:MSSB" "$bal_out"
-if echo "$bal_out" | grep -q '\$'; then
+if [[ "$bal_out" == *'$'* ]]; then
   fail "Broker account should have \$0.00 remaining USD cash, got: $bal_out"
 else
   pass "Broker USD cash reconciles to \$0.00 after sale and 5 quarterly dividend wires"
@@ -192,7 +192,7 @@ assert_contains "MSSB text: final S104 pool 14 GOOG (£1,454.07)" "Final Section
 
 echo "=== MSSB Step 7: hledger-ukcgt -o cgtcalculator.com ==="
 web_out="$("${HLEDGER_UKCGT[@]}" -f "$top_journal" -c GOOG -o cgtcalculator.com)"
-if echo "$web_out" | grep -q '^R'; then
+if grep -q '^R' <<< "$web_out"; then
   fail "MSSB cgtcalculator.com: unexpected R row in pre-rebased output"
 else
   pass "MSSB cgtcalculator.com: omits R rows after pre-rebasing splits"

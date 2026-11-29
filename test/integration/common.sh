@@ -17,8 +17,8 @@ assert_contains() {
   local expected="$2"
   local actual="$3"
   local normalized
-  normalized="$(echo "$actual" | tr -s ' ')"
-  if echo "$normalized" | grep -qF -- "$expected"; then
+  normalized="$(tr -s ' ' <<< "$actual")"
+  if [[ "$normalized" == *"$expected"* ]]; then
     pass "$label"
   else
     fail "$label: expected '$expected' in output"
