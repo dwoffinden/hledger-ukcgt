@@ -98,6 +98,7 @@ TWO_DP = Decimal("0.01")
 EXCEL_EPOCH = date(1899, 12, 30)
 CELL_REF_RE = re.compile(r"^([A-Z]+)\d+$")
 ETF_TICKER_RE = re.compile(r"\(([A-Z0-9]{3,6})\)$")
+DIV_TICKER_RE = re.compile(r"^DIV:\s+(?P<ticker>[A-Z0-9]+)\b")
 
 
 def _local_tag(tag: str) -> str:
@@ -467,6 +468,18 @@ class _JournalEvent:
     counterparty: str | None = None
     fund: FundSpec | None = None
     unit_delta: Decimal = Decimal(0)
+    comment: str | None = None
+
+
+def _dividend_comment(details: str) -> str | None:
+    m = DIV_TICKER_RE.match(details)
+    if not m:
+        return None
+    ticker = m.group("ticker")
+    isin = next((spec.isin for spec in FUNDS.values() if spec.symbol == ticker), None)
+    if isin:
+        return f"isin:{isin}, ticker:{ticker}"
+    return f"ticker:{ticker}"
 
 
 def _pair_skipped_fee_indices(cash_rows: list[CashRow]) -> set[int]:
@@ -563,6 +576,7 @@ def _build_events(
             )
             continue
 
+        comment: str | None = None
         if details_stripped == "Deposit via cheque":
             counterparty = cfg.cheque_account
         elif details_stripped.lower() == "deposit for investment purchases":
@@ -577,6 +591,7 @@ def _build_events(
             counterparty = (
                 cfg.taxable_dividends_account if acct == "GIA" else cfg.exempt_dividends_account
             )
+            comment = _dividend_comment(details_stripped)
         elif details_stripped.startswith(("Payment by Faster - ", "Returned Payment -")):
             counterparty = cfg.transfers_account
         elif (
@@ -595,6 +610,7 @@ def _build_events(
                 description=details_stripped,
                 cash_delta=c.amount,
                 counterparty=counterparty,
+                comment=comment,
             )
         )
 
@@ -676,7 +692,10 @@ def render_journal(
             if ev.secondary_date is not None
             else ev.primary_date.isoformat()
         )
-        out.write(f"{date_str} {ev.description}\n")
+        header = f"{date_str} {ev.description}"
+        if ev.comment:
+            header = f"{header}  ; {ev.comment}"
+        out.write(f"{header}\n")
 
         vg_acct = f"{cfg.account_prefix}:{ev.account}"
         new_cash = running_cash.get(ev.account, Decimal(0)) + ev.cash_delta

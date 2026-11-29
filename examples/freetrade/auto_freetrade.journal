@@ -32,7 +32,7 @@
     assets:broker:freetrade    -150.00000000 "3IN" @@ £540.00
     assets:broker:freetrade                           £540.00
 
-2024-08-15 BT Group dividend
+2024-08-15 BT Group dividend  ; isin:GB0030913577, ticker:BT.A
     assets:broker:freetrade           £50.00
     income:dividends:taxable         £-50.00
 

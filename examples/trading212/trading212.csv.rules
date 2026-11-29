@@ -46,6 +46,7 @@ if %action ^Dividend
   account2 income:dividends:taxable
   amount1 £%total
   amount2 -£%total
+  comment isin:%isin, ticker:%ticker
 
 # Interest distributions from cash, share lending, or bond/MMF ETFs.
 # Must come after `^Dividend` so `Dividend (Interest)` is routed to interest.

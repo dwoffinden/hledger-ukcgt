@@ -62,7 +62,7 @@
   assets:broker:vanguard:SIPP  £2.45 =* £1,877.45
   income:interest:tax-exempt  -£2.45
 
-2024-04-03 DIV: VUSA.XLON.GB @ GBP 0.210000000
+2024-04-03 DIV: VUSA.XLON.GB @ GBP 0.210000000  ; isin:IE00B3XXRP09, ticker:VUSA
   assets:broker:vanguard:GIA  £42.00 =* £742.85
   income:dividends:taxable  -£42.00
 

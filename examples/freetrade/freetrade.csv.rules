@@ -58,6 +58,7 @@ if %type ^DIVIDEND$
   account2 income:dividends:taxable
   amount1 £%totalamount
   amount2 -£%totalamount
+  comment isin:%isin, ticker:%ticker
 
 # Share trades omit an explicit `@` unit price so hledger infers the exact GBP
 # share cost/proceeds from the net cash posting plus any broken-out stamp duty

@@ -3,27 +3,27 @@
 ; five record dates below, each payout is recorded with 15% IRS Nonresident Alien treaty
 ; withholding (assuming a valid W-8BEN on file) to match the net USD wires in auto_mssb.journal.
 
-2024-06-17 GOOG dividend: 10 GOOG x $0.20/share
+2024-06-17 GOOG dividend: 10 GOOG x $0.20/share  ; isin:US02079K1079, ticker:GOOG
     assets:broker:MSSB                         $1.70
     expenses:government:Deductible USA Taxes   $0.30
     income:dividends:taxable                  -$2.00
 
-2024-09-16 GOOG dividend: 10 GOOG x $0.20/share
+2024-09-16 GOOG dividend: 10 GOOG x $0.20/share  ; isin:US02079K1079, ticker:GOOG
     assets:broker:MSSB                         $1.70
     expenses:government:Deductible USA Taxes   $0.30
     income:dividends:taxable                  -$2.00
 
-2024-12-16 GOOG dividend: 10 GOOG x $0.20/share
+2024-12-16 GOOG dividend: 10 GOOG x $0.20/share  ; isin:US02079K1079, ticker:GOOG
     assets:broker:MSSB                         $1.70
     expenses:government:Deductible USA Taxes   $0.30
     income:dividends:taxable                  -$2.00
 
-2025-03-17 GOOG dividend: 10 GOOG x $0.20/share
+2025-03-17 GOOG dividend: 10 GOOG x $0.20/share  ; isin:US02079K1079, ticker:GOOG
     assets:broker:MSSB                         $1.70
     expenses:government:Deductible USA Taxes   $0.30
     income:dividends:taxable                  -$2.00
 
-2025-06-16 GOOG dividend: 10 GOOG x $0.21/share
+2025-06-16 GOOG dividend: 10 GOOG x $0.21/share  ; isin:US02079K1079, ticker:GOOG
     assets:broker:MSSB                         $1.78
     expenses:government:Deductible USA Taxes   $0.32
     income:dividends:taxable                  -$2.10

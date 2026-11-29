@@ -38,7 +38,7 @@
     assets:broker:trading212                       £-616.92
     expenses:fees:trading212                          £0.92
 
-2024-08-20 Dividend (Dividend) SAP
+2024-08-20 Dividend (Dividend) SAP  ; isin:DE0007164600, ticker:SAP
     assets:broker:trading212           £6.23
     income:dividends:taxable          £-6.23
 
