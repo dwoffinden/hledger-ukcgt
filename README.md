@@ -205,6 +205,14 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
   - Case-insensitive regex for foreign withholding tax accounts paired with
     dividend/interest transactions (implies `--income`).
   - Default: `^expenses:(taxes:withholding|government:deductible)`
+- `--strict`
+  - Enable extra journal hygiene checks (active commodities missing `; isin:`
+    tags and offshore `IE`/`LU` ISINs absent from loaded ERI CSVs) and exit
+    non-zero if any journal warnings are emitted.
+  - Validation warnings (malformed `; isin:` / `; country:` tags, missing `P`
+    FX/market prices on foreign trades or unpriced vests, unclassified dividends
+    under `--income`) are always rendered in a `Warnings:` block at the bottom
+    of `-o text` reports and written to `stderr` for piped external exports.
 - `-V, --version`
   - Show version information.
 - `-o, --output FORMAT`

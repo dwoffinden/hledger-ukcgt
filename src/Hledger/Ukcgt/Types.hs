@@ -1,6 +1,19 @@
 -- | Core normalized transaction row types extracted from a @hledger@ journal.
 module Hledger.Ukcgt.Types
-  ( CommodityMeta (..),
+  ( CountryCode,
+    unCountryCode,
+    mkCountryCode,
+    isUkCountry,
+    Isin,
+    unIsin,
+    mkIsin,
+    isinCountry,
+    Market (..),
+    mkMarket,
+    formatMarket,
+    CommodityMeta (..),
+    JournalWarning (..),
+    formatJournalWarning,
     TradeType (..),
     TradeRow (..),
     RestructuringRow (..),
@@ -14,21 +27,173 @@ module Hledger.Ukcgt.Types
   )
 where
 
+import Data.Char (digitToInt, isAsciiUpper, isDigit, ord)
 import Data.Text (Text)
+import qualified Data.Text as T
 import Data.Time (Day)
 import Hledger.Data.Types (Quantity)
 import Hledger.Ukcgt.Printf ()
 import Text.Printf (printf)
 
+-- | Validated 2-letter uppercase ISO 3166-1 alpha-2 country code (with @"UK"@ normalized to @"GB"@).
+newtype CountryCode = CountryCode Text
+  deriving (Eq, Ord, Show)
+
+-- | Unwrap a validated 'CountryCode' as uppercase 2-letter 'Text'.
+unCountryCode :: CountryCode -> Text
+unCountryCode (CountryCode c) = c
+
+-- | Smart constructor for 'CountryCode': accepts 2 ASCII letters (case-insensitive)
+-- and normalizes @"UK"@ to @"GB"@.
+mkCountryCode :: Text -> Maybe CountryCode
+mkCountryCode raw =
+  let code = T.toUpper (T.strip raw)
+   in if T.length code == 2 && T.all isAsciiUpper code
+        then Just (CountryCode (if code == "UK" then "GB" else code))
+        else Nothing
+
+-- | Whether a 'CountryCode' represents the United Kingdom (@"GB"@).
+isUkCountry :: CountryCode -> Bool
+isUkCountry (CountryCode c) = c == "GB"
+
+-- | Validated 12-character ISO 6166 International Securities Identification Number (ISIN)
+-- with verified Luhn check digit (e.g. @"IE00BF4RFH31"@).
+newtype Isin = Isin Text
+  deriving (Eq, Ord, Show)
+
+-- | Unwrap a validated 'Isin' as uppercase 12-character 'Text'.
+unIsin :: Isin -> Text
+unIsin (Isin s) = s
+
+-- | Smart constructor for 'Isin': validates length 12, 2-letter ISO country prefix,
+-- 9 alphanumeric NSIN characters, trailing digit, and ISO 6166 Luhn check digit.
+mkIsin :: Text -> Maybe Isin
+mkIsin raw =
+  let s = T.toUpper (T.strip raw)
+      chars = T.unpack s
+   in case chars of
+        [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12]
+          | isAsciiUpper c1
+              && isAsciiUpper c2
+              && all (\c -> isAsciiUpper c || isDigit c) [c3, c4, c5, c6, c7, c8, c9, c10, c11]
+              && isDigit c12
+              && validIsinLuhn chars ->
+              Just (Isin s)
+        _ -> Nothing
+
+validIsinLuhn :: [Char] -> Bool
+validIsinLuhn chars =
+  let toDigits c
+        | isDigit c = [digitToInt c]
+        | otherwise =
+            let n = ord c - ord 'A' + 10
+             in [n `div` 10, n `mod` 10]
+      digitsRev = reverse (concatMap toDigits chars)
+      step i d
+        | odd (i :: Int) =
+            let doubled = d * 2
+             in if doubled > 9 then doubled - 9 else doubled
+        | otherwise = d
+   in sum (zipWith step [0 ..] digitsRev) `mod` 10 == 0
+
+-- | Extract the 2-letter ISO 3166-1 alpha-2 issuer domicile 'CountryCode' from a validated 'Isin'.
+isinCountry :: Isin -> CountryCode
+isinCountry (Isin s) = CountryCode (T.take 2 s)
+
+-- | Listing exchange / market code parsed from a @; market:@ commodity directive tag.
+data Market
+  = MarketLse
+  | MarketUs
+  | MarketOther Text
+  deriving (Eq, Ord, Show)
+
+-- | Smart constructor for 'Market'.
+mkMarket :: Text -> Maybe Market
+mkMarket raw =
+  case T.toUpper (T.strip raw) of
+    "" -> Nothing
+    "LSE" -> Just MarketLse
+    "US" -> Just MarketUs
+    other -> Just (MarketOther other)
+
+-- | Render a 'Market' code as uppercase text (e.g. @"LSE"@ or @"US"@).
+formatMarket :: Market -> Text
+formatMarket MarketLse = "LSE"
+formatMarket MarketUs = "US"
+formatMarket (MarketOther m) = m
+
 -- | Optional security metadata extracted from @hledger@ @commodity@ directive tags
 -- (@; isin: ...@, @; market: ...@).
 data CommodityMeta = CommodityMeta
-  { -- | Uppercased ISIN identifier (e.g. @"IE00BF4RFH31"@), if declared via an @isin:@ tag.
-    isin :: Maybe Text,
-    -- | Uppercased exchange/market code (e.g. @"LSE"@ or @"US"@), if declared via a @market:@ tag.
-    market :: Maybe Text
+  { -- | Validated ISO 6166 ISIN identifier (e.g. @"IE00BF4RFH31"@), if declared via an @isin:@ tag.
+    isin :: Maybe Isin,
+    -- | Listing exchange/market (e.g. 'MarketLse' or 'MarketUs'), if declared via a @market:@ tag.
+    market :: Maybe Market
   }
   deriving (Eq, Show)
+
+-- | Structured journal validation warning surfaced in @-o text@ reports (or on @stderr@
+-- for piped external calculator formats) and promoted to a non-zero exit under @--strict@.
+data JournalWarning
+  = -- | Invalid @; isin:@ tag (optional date, commodity/description context, raw tag value).
+    MalformedIsinWarning (Maybe Day) Text Text
+  | -- | Invalid @; country:@ tag on an income transaction (date, description, raw tag value).
+    MalformedCountryWarning Day Text Text
+  | -- | Missing @P@ FX or market-price directive (date, symbol/currency, target currency, description).
+    MissingPriceWarning Day Text Text Text
+  | -- | Dividend under @--income@ without domicile metadata (date, description, account).
+    UnclassifiedDividendWarning Day Text Text
+  | -- | Strict-mode warning: active non-currency commodity has no @; isin:@ directive tag.
+    MissingCommodityIsinWarning Text
+  | -- | Strict-mode warning: offshore (@IE@/@LU@) ISIN not present in any loaded ERI table.
+    OffshoreIsinMissingEriWarning Text Isin
+  deriving (Eq, Ord, Show)
+
+-- | Render a 'JournalWarning' as a concise human-readable message.
+formatJournalWarning :: JournalWarning -> Text
+formatJournalWarning (MalformedIsinWarning mDay ctx rawVal) =
+  let datePrefix = maybe "" (\d -> T.pack (show d) <> " ") mDay
+   in datePrefix
+        <> "Malformed isin tag '"
+        <> rawVal
+        <> "' on "
+        <> ctx
+        <> " (expected 12-character ISO 6166 ISIN with valid check digit)."
+formatJournalWarning (MalformedCountryWarning d desc rawVal) =
+  T.pack (show d)
+    <> " Malformed country tag '"
+    <> rawVal
+    <> "' on '"
+    <> desc
+    <> "' (expected 2-letter ISO 3166-1 alpha-2 code, e.g. GB, US, IE)."
+formatJournalWarning (MissingPriceWarning d sym targetCurr desc) =
+  T.pack (show d)
+    <> " Missing P price directive for "
+    <> sym
+    <> " -> "
+    <> targetCurr
+    <> " on '"
+    <> desc
+    <> "' (defaulted to "
+    <> targetCurr
+    <> "0)."
+formatJournalWarning (UnclassifiedDividendWarning d desc acct) =
+  T.pack (show d)
+    <> " Unclassified dividend '"
+    <> desc
+    <> "' ("
+    <> acct
+    <> "): add '; isin:...', '; ticker:...', or '; country:...' for UK/foreign SA106 classification."
+formatJournalWarning (MissingCommodityIsinWarning comm) =
+  "Commodity "
+    <> comm
+    <> " has no '; isin:' tag on its commodity directive."
+formatJournalWarning (OffshoreIsinMissingEriWarning comm isinVal) =
+  "Offshore commodity "
+    <> comm
+    <> " ("
+    <> unIsin isinVal
+    <> ") was not found in any loaded ERI CSV table."
 
 -- | Direction of a market acquisition or disposal.
 data TradeType = Buy | Sell

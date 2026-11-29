@@ -32,7 +32,7 @@ import Data.Time.Format (defaultTimeLocale, parseTimeM)
 import Hledger.Data.Types (CommoditySymbol, Quantity)
 import Hledger.Data.Valuation (PriceOracle)
 import Hledger.Ukcgt.Currency (currencyCodeAliases, targetCurrencyIsoCode)
-import Hledger.Ukcgt.Types (CommodityMeta (..))
+import Hledger.Ukcgt.Types (CommodityMeta (..), unIsin)
 import Language.Haskell.TH (runIO)
 import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
 import System.Environment (lookupEnv)
@@ -317,7 +317,8 @@ resolveEriRecords oracle targetCurr metaMap comms records
               convertEriPerUnit oracle distDate rec.currency targetCurr rec.eriPerUnit
           }
       | comm <- comms,
-        Just isinCode <- [Map.lookup comm metaMap >>= (.isin)],
+        Just isinVal <- [Map.lookup comm metaMap >>= (.isin)],
+        let isinCode = unIsin isinVal,
         rec <- Map.findWithDefault [] isinCode recordsByIsin,
         let distDate = eriDistributionDate rec.reportingPeriodEnd
       ]

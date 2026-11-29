@@ -8,16 +8,16 @@ module Hledger.Ukcgt.Income
     TaxYearIncomeSummary (..),
     isinToOrigin,
     classifyIncomeOrigin,
+    extractIncomeEntriesWithWarnings,
     extractIncomeEntries,
     aggregateTaxYearIncome,
   )
 where
 
-import Data.Char (isAlpha)
 import Data.List (foldl', sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Time (Day)
@@ -47,7 +47,16 @@ import Hledger.Ukcgt.Calc.Types (EriDetails (..), quantityToRational)
 import Hledger.Ukcgt.Cli (Options (..))
 import Hledger.Ukcgt.Currency (currencyCodeAliases, targetCurrencyIsoCode)
 import Hledger.Ukcgt.TaxYear (TaxYear, taxYearOf)
-import Hledger.Ukcgt.Types (CommodityMeta (..))
+import Hledger.Ukcgt.Types
+  ( CommodityMeta (..),
+    CountryCode,
+    Isin,
+    JournalWarning (..),
+    isUkCountry,
+    isinCountry,
+    mkCountryCode,
+    mkIsin,
+  )
 import Hledger.Utils.Regex (Regexp, toRegexCI')
 
 -- | Kind of taxable investment income extracted from a journal.
@@ -57,11 +66,11 @@ data IncomeKind
   deriving (Show, Eq, Ord)
 
 -- | Tax domicile / origin of a dividend or interest payment for UK Self Assessment:
--- 'UkOrigin' maps to @SA100@, 'ForeignOrigin' maps to @SA106@ by country code, and
--- 'UnclassifiedOrigin' preserves the matched account when no domicile metadata is present.
+-- 'UkOrigin' maps to @SA100@, 'ForeignOrigin' maps to @SA106@ by validated 'CountryCode',
+-- and 'UnclassifiedOrigin' preserves the matched account when no domicile metadata is present.
 data IncomeOrigin
   = UkOrigin
-  | ForeignOrigin Text
+  | ForeignOrigin CountryCode
   | UnclassifiedOrigin Text
   deriving (Show, Eq, Ord)
 
@@ -72,7 +81,7 @@ data IncomeEntry = IncomeEntry
     origin :: IncomeOrigin,
     account :: Text,
     ticker :: Maybe Text,
-    isin :: Maybe Text,
+    isin :: Maybe Isin,
     grossAmount :: Rational,
     withholdingTax :: Rational,
     description :: Text
@@ -110,20 +119,14 @@ data TaxYearIncomeSummary = TaxYearIncomeSummary
 assetsAcctRegex :: Regexp
 assetsAcctRegex = toRegexCI' "^assets(:|$)"
 
--- | Derive UK vs. foreign 'IncomeOrigin' from the 2-letter ISO 6166 country prefix of an ISIN.
-isinToOrigin :: Text -> Maybe IncomeOrigin
-isinToOrigin rawIsin =
-  let code = T.toUpper (T.take 2 (T.strip rawIsin))
-   in if T.length code == 2 && T.all isAlpha code
-        then Just (countryCodeToOrigin code)
-        else Nothing
+countryToOrigin :: CountryCode -> IncomeOrigin
+countryToOrigin cc
+  | isUkCountry cc = UkOrigin
+  | otherwise = ForeignOrigin cc
 
-countryCodeToOrigin :: Text -> IncomeOrigin
-countryCodeToOrigin rawCode =
-  let code = T.toUpper (T.strip rawCode)
-   in if code `elem` ["GB", "UK"]
-        then UkOrigin
-        else ForeignOrigin code
+-- | Derive UK vs. foreign 'IncomeOrigin' from a validated 'Isin'.
+isinToOrigin :: Isin -> IncomeOrigin
+isinToOrigin = countryToOrigin . isinCountry
 
 lookupTagCI :: [Text] -> [(Text, Text)] -> Maybe Text
 lookupTagCI names tags =
@@ -138,7 +141,7 @@ lookupTagCI names tags =
 -- | Resolve the UK vs. foreign 'IncomeOrigin' of an income posting using the hierarchy:
 --
 -- 1. Explicit @; country:@ tag (e.g. @GB@/@UK@ -> 'UkOrigin', @US@ -> @ForeignOrigin "US"@)
--- 2. Explicit @; isin:@ tag (2-letter ISO 6166 domicile prefix)
+-- 2. Explicit @; isin:@ tag (validated ISO 6166 ISIN domicile prefix)
 -- 3. @; ticker:@ / @; commodity:@ / @; symbol:@ tag looking up the declared @commodity@ @; isin:@
 -- 4. Leaf subaccount suffix (@:uk@ / @:gb@ -> 'UkOrigin'), else @UnclassifiedOrigin account@
 classifyIncomeOrigin ::
@@ -147,14 +150,14 @@ classifyIncomeOrigin ::
   [(Text, Text)] ->
   IncomeOrigin
 classifyIncomeOrigin metaMap acct tags =
-  case lookupTagCI ["country"] tags of
-    Just c -> countryCodeToOrigin c
+  case lookupTagCI ["country"] tags >>= mkCountryCode of
+    Just cc -> countryToOrigin cc
     Nothing ->
-      case lookupTagCI ["isin"] tags >>= isinToOrigin of
-        Just orig -> orig
+      case lookupTagCI ["isin"] tags >>= mkIsin of
+        Just isinVal -> isinToOrigin isinVal
         Nothing ->
-          case lookupTagCI ["ticker", "commodity", "symbol"] tags >>= lookupCommodityIsin >>= isinToOrigin of
-            Just orig -> orig
+          case lookupTagCI ["ticker", "commodity", "symbol"] tags >>= lookupCommodityIsin of
+            Just isinVal -> isinToOrigin isinVal
             Nothing ->
               let leaf = T.toLower (snd (T.breakOnEnd ":" acct))
                in if leaf `elem` ["uk", "gb"]
@@ -220,31 +223,27 @@ convertPostingToTarget ::
 convertPostingToTarget oracle txnDate desc targetCurr p =
   sum <$> traverse (convertAmountToTarget oracle txnDate desc targetCurr) (amountsRaw (pamount p))
 
--- | Extract taxable dividend and interest 'IncomeEntry' rows from a @hledger@ 'Journal',
--- respecting @opts.accountQuery@ to exclude tax-exempt wrappers (ISA/SIPP/LISA/JISA),
--- converting foreign-currency amounts via @P@ directives on each payment date, and
--- pairing any foreign withholding tax postings on the same transaction.
-extractIncomeEntries ::
+-- | Extract taxable dividend and interest 'IncomeEntry' rows along with any structured
+-- 'JournalWarning's (malformed @country:@/@isin:@ tags or unclassified dividend rows).
+extractIncomeEntriesWithWarnings ::
   PriceOracle ->
   Options ->
   Map CommoditySymbol CommodityMeta ->
   Journal ->
-  Either String [IncomeEntry]
-extractIncomeEntries oracle opts metaMap journal =
-  concat <$> traverse extractTxn (sortOn tdate (jtxns journal))
+  Either String ([IncomeEntry], [JournalWarning])
+extractIncomeEntriesWithWarnings oracle opts metaMap journal = do
+  pairs <- traverse extractTxn (sortOn tdate (jtxns journal))
+  pure (concatMap fst pairs, concatMap snd pairs)
   where
     divQuery = Acct opts.dividendsAcctRegex
     intQuery = Acct opts.interestAcctRegex
     whtQuery = Acct opts.withholdingTaxAcctRegex
     assetsQuery = Acct assetsAcctRegex
 
-    extractTxn :: Transaction -> Either String [IncomeEntry]
+    extractTxn :: Transaction -> Either String ([IncomeEntry], [JournalWarning])
     extractTxn txn =
       let ps = tpostings txn
           assetPs = filter (matchesAccount assetsQuery . paccount) ps
-          -- Exclude transactions whose asset postings belong solely to excluded
-          -- tax-exempt wrappers (e.g. ISA/SIPP). Transactions with no ^assets
-          -- posting at all are kept.
           passesWrapperFilter = null assetPs || any (matchesPosting opts.accountQuery) assetPs
           matchedPostings =
             [ (kind, p)
@@ -256,7 +255,7 @@ extractIncomeEntries oracle opts metaMap journal =
                   else [InterestIncome | matchesAccount intQuery acct]
             ]
        in if not passesWrapperFilter || null matchedPostings
-            then Right []
+            then Right ([], [])
             else do
               let txnDate = tdate txn
                   desc = tdescription txn
@@ -276,27 +275,51 @@ extractIncomeEntries oracle opts metaMap journal =
                     | nMatched == 1 = whtTotal
                     | totalGross /= 0 = whtTotal * (g / totalGross)
                     | otherwise = whtTotal / fromIntegral nMatched
-              pure
-                [ let combinedTags = ptags p ++ ttags txn
-                      mTicker = lookupTagCI ["ticker", "commodity", "symbol"] combinedTags
-                      mExplicitIsin = T.toUpper <$> lookupTagCI ["isin"] combinedTags
-                      mIsin = case mExplicitIsin of
-                        Just i -> Just i
-                        Nothing -> mTicker >>= (\sym -> Map.lookup sym metaMap >>= (.isin))
-                   in IncomeEntry
-                        { date = txnDate,
-                          kind = kind,
-                          origin = classifyIncomeOrigin metaMap (paccount p) combinedTags,
-                          account = paccount p,
-                          ticker = mTicker,
-                          isin = mIsin,
-                          grossAmount = gross,
-                          withholdingTax = shareWht gross,
-                          description = desc
-                        }
-                | (kind, p, gross) <- converted,
-                  gross /= 0
-                ]
+                  buildOne (kind, p, gross) =
+                    let combinedTags = ptags p ++ ttags txn
+                        mRawCountry = lookupTagCI ["country"] combinedTags
+                        mRawIsin = lookupTagCI ["isin"] combinedTags
+                        mTicker = lookupTagCI ["ticker", "commodity", "symbol"] combinedTags
+                        mExplicitIsin = mRawIsin >>= mkIsin
+                        mIsin = case mExplicitIsin of
+                          Just i -> Just i
+                          Nothing -> mTicker >>= (\sym -> Map.lookup sym metaMap >>= (.isin))
+                        orig = classifyIncomeOrigin metaMap (paccount p) combinedTags
+                        badCountryWarns = case mRawCountry of
+                          Just rawC | isNothing (mkCountryCode rawC) -> [MalformedCountryWarning txnDate desc rawC]
+                          _ -> []
+                        badIsinWarns = case mRawIsin of
+                          Just rawI | isNothing (mkIsin rawI) -> [MalformedIsinWarning (Just txnDate) ("'" <> desc <> "'") rawI]
+                          _ -> []
+                        unclassWarns = case (kind, orig) of
+                          (DividendIncome, UnclassifiedOrigin acct) ->
+                            [UnclassifiedDividendWarning txnDate desc acct]
+                          _ -> []
+                        entry =
+                          IncomeEntry
+                            { date = txnDate,
+                              kind = kind,
+                              origin = orig,
+                              account = paccount p,
+                              ticker = mTicker,
+                              isin = mIsin,
+                              grossAmount = gross,
+                              withholdingTax = shareWht gross,
+                              description = desc
+                            }
+                     in (entry, badCountryWarns ++ badIsinWarns ++ unclassWarns)
+                  built = [buildOne item | item@(_, _, gross) <- converted, gross /= 0]
+              pure (map fst built, concatMap snd built)
+
+-- | Extract taxable dividend and interest 'IncomeEntry' rows from a @hledger@ 'Journal'.
+extractIncomeEntries ::
+  PriceOracle ->
+  Options ->
+  Map CommoditySymbol CommodityMeta ->
+  Journal ->
+  Either String [IncomeEntry]
+extractIncomeEntries oracle opts metaMap journal =
+  fst <$> extractIncomeEntriesWithWarnings oracle opts metaMap journal
 
 emptyBucket :: IncomeOrigin -> IncomeBucket
 emptyBucket orig =
@@ -345,7 +368,7 @@ aggregateTaxYearIncome entries eris =
         Map TaxYear (Map IncomeOrigin IncomeBucket, Map IncomeOrigin IncomeBucket)
       addEri acc e =
         let ty = taxYearOf e.distributionDate
-            orig = fromMaybe (UnclassifiedOrigin e.commodity) (isinToOrigin e.isin)
+            orig = maybe (UnclassifiedOrigin e.commodity) isinToOrigin (mkIsin e.isin)
             bucket =
               (emptyBucket orig)
                 { eriAmount = e.totalEri,

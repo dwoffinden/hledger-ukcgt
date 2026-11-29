@@ -26,6 +26,7 @@ import Control.Monad.Trans.Except (runExceptT)
 import Data.Bifunctor (second)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Decimal (roundTo)
+import Data.Either (fromRight)
 import Data.List (sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -74,31 +75,39 @@ import Hledger.Ukcgt.Cli
   )
 import Hledger.Ukcgt.Currency (isCurrencyCommodity)
 import Hledger.Ukcgt.Eri
-  ( EriRecord,
+  ( EriRecord (..),
     ResolvedEri,
     loadEriFiles,
     resolveEriRecords,
   )
-import Hledger.Ukcgt.Income (IncomeEntry, extractIncomeEntries)
+import Hledger.Ukcgt.Income (IncomeEntry, extractIncomeEntriesWithWarnings)
 import Hledger.Ukcgt.Types
   ( CgtRow (..),
     CommodityMeta (..),
+    JournalWarning (..),
     RestructuringRow (..),
     SpinOffRow (..),
     TradeRow (..),
     TradeType (..),
+    isinCountry,
+    mkIsin,
+    mkMarket,
+    unCountryCode,
+    unIsin,
   )
 
 -- | Extracted portfolio data from a @hledger@ 'Journal': resolved target commodities,
 -- chronological CGT events, latest @P@-directive valuations, declared @commodity@
--- directive metadata (@isin:@, @market:@), and resolved offshore-fund ERI entries.
+-- directive metadata (@isin:@, @market:@), resolved offshore-fund ERI entries,
+-- optional income entries, and any structured 'JournalWarning's.
 data ExtractedPortfolio = ExtractedPortfolio
   { resolvedCommodities :: [CommoditySymbol],
     rows :: [CgtRow],
     valuations :: Map CommoditySymbol MarketValuation,
     commodityMeta :: Map CommoditySymbol CommodityMeta,
     resolvedEris :: [ResolvedEri],
-    incomeEntries :: [IncomeEntry]
+    incomeEntries :: [IncomeEntry],
+    warnings :: [JournalWarning]
   }
   deriving (Eq, Show)
 
@@ -261,25 +270,36 @@ extractLatestPrices oracle opts journal comms rows =
           }
 
 -- | Extract @isin:@ and @market:@ metadata tags from declared @commodity@ directives
--- in a parsed @hledger@ 'Journal' (case-insensitive tag names, uppercased values).
-extractCommodityMeta :: Journal -> Map CommoditySymbol CommodityMeta
-extractCommodityMeta journal =
-  Map.mapMaybe parseTags (jdeclaredcommoditytags journal)
+-- in a parsed @hledger@ 'Journal', returning any 'MalformedIsinWarning's.
+extractCommodityMetaWithWarnings :: Journal -> (Map CommoditySymbol CommodityMeta, [JournalWarning])
+extractCommodityMetaWithWarnings journal =
+  Map.foldlWithKey' step (Map.empty, []) (jdeclaredcommoditytags journal)
   where
     findTag name tags =
       listToMaybe
-        [ T.toUpper trimmed
+        [ trimmed
         | (k, v) <- tags,
           T.toLower k == name,
           let trimmed = T.strip v,
           not (T.null trimmed)
         ]
-    parseTags tags =
-      let mIsin = findTag "isin" tags
-          mMarket = findTag "market" tags
-       in if isJust mIsin || isJust mMarket
-            then Just CommodityMeta {isin = mIsin, market = mMarket}
-            else Nothing
+    step (metaAcc, warnAcc) comm tags =
+      let mRawIsin = findTag "isin" tags
+          mIsin = mRawIsin >>= mkIsin
+          mMarket = findTag "market" tags >>= mkMarket
+          isinWarns = case mRawIsin of
+            Just rawI | isNothing mIsin -> [MalformedIsinWarning Nothing ("commodity " <> comm) rawI]
+            _ -> []
+          metaAcc' =
+            if isJust mIsin || isJust mMarket
+              then Map.insert comm CommodityMeta {isin = mIsin, market = mMarket} metaAcc
+              else metaAcc
+       in (metaAcc', warnAcc ++ isinWarns)
+
+-- | Extract @isin:@ and @market:@ metadata tags from declared @commodity@ directives
+-- in a parsed @hledger@ 'Journal' (case-insensitive tag names, validated values).
+extractCommodityMeta :: Journal -> Map CommoditySymbol CommodityMeta
+extractCommodityMeta = fst . extractCommodityMetaWithWarnings
 
 -- | Coalesce consecutive same-day 'Restructuring' rows for the same commodity
 -- (e.g. Trading 212's two-row @Stock split close@ / @Stock split open@ pair
@@ -326,25 +346,42 @@ extractJournalPortfolioWithEri opts eriRecords rawJournal =
       optsExtraction = opts {commodities = extractionComms}
       oracle = journalPriceOracle False journal
       relevantTxns = sortOn tdate (jtxns journal)
-      step (bals, revAcc) txn =
-        let (bals', newRows) = processTxnStep oracle optsExtraction bals txn
-         in (bals', reverse newRows ++ revAcc)
-      (_, revRows) =
+      step (bals, revAcc, revWarns) txn =
+        let (bals', newRows, newWarns) = processTxnStepWithWarnings oracle optsExtraction bals txn
+         in (bals', reverse newRows ++ revAcc, reverse newWarns ++ revWarns)
+      (_, revRows, revTxnWarns) =
         if null resolvedComms
-          then (Map.empty, [])
-          else foldl' step (Map.empty, []) relevantTxns
+          then (Map.empty, [], [])
+          else foldl' step (Map.empty, [], []) relevantTxns
       rows = coalesceRestructurings (reverse revRows)
       valuations = extractLatestPrices oracle opts journal resolvedComms rows
-      commodityMeta = extractCommodityMeta journal
+      (commodityMeta, metaWarns) = extractCommodityMetaWithWarnings journal
       resolvedEris =
         resolveEriRecords oracle opts.targetCurrency commodityMeta extractionComms eriRecords
+      eriIsinSet = Set.fromList [r.isin | r <- eriRecords]
+      strictWarns
+        | not opts.strictMode = []
+        | otherwise =
+            [ MissingCommodityIsinWarning comm
+            | comm <- resolvedComms,
+              isNothing (Map.lookup comm commodityMeta >>= (.isin))
+            ]
+              ++ [ OffshoreIsinMissingEriWarning comm isinVal
+                 | not (null eriRecords),
+                   comm <- resolvedComms,
+                   Just isinVal <- [Map.lookup comm commodityMeta >>= (.isin)],
+                   unCountryCode (isinCountry isinVal) `elem` ["IE", "LU"],
+                   not (Set.member (unIsin isinVal) eriIsinSet)
+                 ]
+      allWarns = nubOrd (metaWarns ++ reverse revTxnWarns ++ strictWarns)
    in ExtractedPortfolio
         { resolvedCommodities = resolvedComms,
           rows = rows,
           valuations = valuations,
           commodityMeta = commodityMeta,
           resolvedEris = resolvedEris,
-          incomeEntries = []
+          incomeEntries = [],
+          warnings = allWarns
         }
 
 -- | Extract resolved target commodities, chronological 'CgtRow's, latest @P@-directive
@@ -393,8 +430,12 @@ readJournalPortfolioData journalPath opts = do
           then do
             let journal = journalPostingsAddAccountTags rawJournal
                 oracle = journalPriceOracle False journal
-            incEntries <- extractIncomeEntries oracle opts basePortfolio.commodityMeta journal
-            Right basePortfolio {incomeEntries = incEntries}
+            (incEntries, incWarns) <- extractIncomeEntriesWithWarnings oracle opts basePortfolio.commodityMeta journal
+            Right
+              basePortfolio
+                { incomeEntries = incEntries,
+                  warnings = nubOrd (basePortfolio.warnings ++ incWarns)
+                }
           else Right basePortfolio
 
 -- | Read a journal file from disk and extract resolved commodities, chronological 'CgtRow's,
@@ -485,23 +526,38 @@ resolveSpinOffPrices oracle spinDate targetCurr parentComm childComms =
           )
 
 -- | Convert a posting 'Amount' to @targetCurr@ on @txnDate@ using the price oracle
--- or explicit @\@@ / @\@\@@ cost annotations.
-amountToTargetCurrency :: PriceOracle -> Day -> CommoditySymbol -> Amount -> Quantity
-amountToTargetCurrency oracle txnDate targetCurr = toTarget
+-- or explicit @\@@ / @\@\@@ cost annotations, returning @Left missingSymbol@ when a
+-- non-zero foreign amount has no price conversion available.
+amountToTargetCurrencyChecked ::
+  PriceOracle ->
+  Day ->
+  CommoditySymbol ->
+  Amount ->
+  Either CommoditySymbol Quantity
+amountToTargetCurrencyChecked oracle txnDate targetCurr = go
   where
-    toTarget amt = case oracle (txnDate, acommodity amt, Just targetCurr) of
-      Just (_, rate) -> aquantity amt * rate
-      Nothing
-        | amountHasCommodity targetCurr amt -> aquantity amt
-        | otherwise ->
-            case acost amt of
-              Just (TotalCost costAmt) -> abs (toTarget costAmt) * signum (aquantity amt)
-              Just (UnitCost costAmt) -> abs (toTarget costAmt) * aquantity amt
-              Nothing -> 0
+    go amt
+      | aquantity amt == 0 = Right 0
+      | otherwise =
+          case oracle (txnDate, acommodity amt, Just targetCurr) of
+            Just (_, rate) -> Right (aquantity amt * rate)
+            Nothing
+              | amountHasCommodity targetCurr amt -> Right (aquantity amt)
+              | otherwise ->
+                  case acost amt of
+                    Just (TotalCost costAmt) -> (\v -> abs v * signum (aquantity amt)) <$> go costAmt
+                    Just (UnitCost costAmt) -> (* aquantity amt) . abs <$> go costAmt
+                    Nothing -> Left (acommodity amt)
 
-getMarketValue :: PriceOracle -> Day -> CommoditySymbol -> CommoditySymbol -> Quantity
-getMarketValue oracle d comm target =
-  maybe 0 snd $ oracle (d, comm, Just target)
+-- | Convert a posting 'Amount' to @targetCurr@ on @txnDate@ using the price oracle
+-- or explicit @\@@ / @\@\@@ cost annotations (defaulting to @0@ if unpriced).
+amountToTargetCurrency :: PriceOracle -> Day -> CommoditySymbol -> Amount -> Quantity
+amountToTargetCurrency oracle txnDate targetCurr amt =
+  fromRight 0 (amountToTargetCurrencyChecked oracle txnDate targetCurr amt)
+
+lookupMarketValue :: PriceOracle -> Day -> CommoditySymbol -> CommoditySymbol -> Maybe Quantity
+lookupMarketValue oracle d comm target =
+  snd <$> oracle (d, comm, Just target)
 
 -- | Pre-computed per-transaction context shared across commodity legs.
 data TxnContext = TxnContext
@@ -509,12 +565,14 @@ data TxnContext = TxnContext
     targetCurrency :: CommoditySymbol,
     txn :: Transaction,
     toTarget :: Amount -> Quantity,
+    toTargetChecked :: Amount -> Either CommoditySymbol Quantity,
     matchedAssetPostings :: [Posting],
     activeComms :: [CommoditySymbol],
     feePostings :: [Posting],
     stampDutyPostings :: [Posting],
     totalFees :: Quantity,
     totalStampDuty :: Quantity,
+    chargeWarnings :: [JournalWarning],
     isIncomeOrEquity :: Bool,
     isSplit :: Bool,
     spinOffPricesByParent :: Map CommoditySymbol (Quantity, Map CommoditySymbol Quantity)
@@ -522,7 +580,10 @@ data TxnContext = TxnContext
 
 buildTxnContext :: PriceOracle -> Options -> Transaction -> TxnContext
 buildTxnContext oracle opts txn =
-  let toTarget = amountToTargetCurrency oracle (tdate txn) opts.targetCurrency
+  let txnDate = tdate txn
+      desc = tdescription txn
+      toTargetChecked = amountToTargetCurrencyChecked oracle txnDate opts.targetCurrency
+      toTarget = fromRight 0 . toTargetChecked
       requested = nubOrd [c | c <- opts.commodities, not (T.null c)]
       isTarget sym
         | not (null requested) = sym `elem` requested
@@ -537,9 +598,18 @@ buildTxnContext oracle opts txn =
             isTarget sym
           ]
       feePostings = filter (matchesAccount (Acct opts.feesAcctRegex) . paccount) (tpostings txn)
-      totalFees = abs $ sum $ map toTarget (concatMap postingAmounts feePostings)
+      feeAmts = concatMap postingAmounts feePostings
+      totalFees = abs $ sum $ map toTarget feeAmts
       stampDutyPostings = filter (matchesAccount (Acct opts.stampDutyAcctRegex) . paccount) (tpostings txn)
-      totalStampDuty = abs $ sum $ map toTarget (concatMap postingAmounts stampDutyPostings)
+      stampAmts = concatMap postingAmounts stampDutyPostings
+      totalStampDuty = abs $ sum $ map toTarget stampAmts
+      chargeWarnings
+        | null activeComms = []
+        | otherwise =
+            [ MissingPriceWarning txnDate sym opts.targetCurrency desc
+            | amt <- feeAmts ++ stampAmts,
+              Left sym <- [toTargetChecked amt]
+            ]
       isIncomeOrEquity =
         any (matchesAccount (Acct defaultIncomeOrEquityRegex) . paccount) (tpostings txn)
       isSplit =
@@ -551,7 +621,7 @@ buildTxnContext oracle opts txn =
           [ ( parent,
               resolveSpinOffPrices
                 oracle
-                (tdate txn)
+                txnDate
                 opts.targetCurrency
                 parent
                 [c | (c, p) <- spinOffPairs, p == parent]
@@ -563,12 +633,14 @@ buildTxnContext oracle opts txn =
           targetCurrency = opts.targetCurrency,
           txn = txn,
           toTarget = toTarget,
+          toTargetChecked = toTargetChecked,
           matchedAssetPostings = matchedAssetPostings,
           activeComms = activeComms,
           feePostings = feePostings,
           stampDutyPostings = stampDutyPostings,
           totalFees = totalFees,
           totalStampDuty = totalStampDuty,
+          chargeWarnings = chargeWarnings,
           isIncomeOrEquity = isIncomeOrEquity,
           isSplit = isSplit,
           spinOffPricesByParent = spinOffPricesByParent
@@ -578,9 +650,11 @@ classifyCommodityLeg ::
   TxnContext ->
   Map CommoditySymbol Quantity ->
   CommoditySymbol ->
-  (Map CommoditySymbol Quantity, Maybe PendingLeg)
+  (Map CommoditySymbol Quantity, Maybe PendingLeg, [JournalWarning])
 classifyCommodityLeg ctx bals comm =
-  let commPostings =
+  let txnDate = tdate ctx.txn
+      desc = tdescription ctx.txn
+      commPostings =
         filter (any (amountHasCommodity comm) . postingAmounts) ctx.matchedAssetPostings
       commAmounts =
         [ amt
@@ -592,6 +666,10 @@ classifyCommodityLeg ctx bals comm =
       currentBal = Map.findWithDefault 0 comm bals
       newBal = currentBal + netChange
       mSpinParent = detectSpinOffParent ctx.isSplit ctx.txn commPostings comm
+      costAmountOf amt = case acost amt of
+        Just (TotalCost costAmt) -> Just costAmt
+        Just (UnitCost costAmt) -> Just costAmt
+        Nothing -> Nothing
       signedAmountCost amt = do
         cost <- acost amt
         pure $ case cost of
@@ -600,6 +678,12 @@ classifyCommodityLeg ctx bals comm =
       valueFromCost
         | null commAmounts = Nothing
         | otherwise = abs . sum <$> traverse signedAmountCost commAmounts
+      costWarnings =
+        [ MissingPriceWarning txnDate sym ctx.targetCurrency desc
+        | amt <- commAmounts,
+          Just costAmt <- [costAmountOf amt],
+          Left sym <- [ctx.toTargetChecked costAmt]
+        ]
       balancingPostings =
         [ p
         | p <- tpostings ctx.txn,
@@ -607,30 +691,43 @@ classifyCommodityLeg ctx bals comm =
           p `notElem` ctx.feePostings,
           p `notElem` ctx.stampDutyPostings
         ]
+      balancingAmts = concatMap postingAmounts balancingPostings
       valueFromBalancingPostings =
-        abs $ sum $ map ctx.toTarget (concatMap postingAmounts balancingPostings)
+        abs $ sum $ map ctx.toTarget balancingAmts
+      balancingWarnings =
+        [ MissingPriceWarning txnDate sym ctx.targetCurrency desc
+        | amt <- balancingAmts,
+          isCurrencyCommodity ctx.targetCurrency (acommodity amt),
+          Left sym <- [ctx.toTargetChecked amt]
+        ]
       totalValue = fromMaybe valueFromBalancingPostings valueFromCost
-      mLeg =
+      (mLeg, legWarns) =
         case mSpinParent of
           Just parentComm ->
             let (pPrice, cMap) =
                   Map.findWithDefault (0, Map.empty) parentComm ctx.spinOffPricesByParent
                 cPrice = Map.findWithDefault 0 comm cMap
-             in Just (PendingSpinOff comm parentComm netChange cPrice pPrice newBal)
+             in (Just (PendingSpinOff comm parentComm netChange cPrice pPrice newBal), [])
           Nothing
-            | ctx.isSplit -> Just (PendingRestruct comm currentBal newBal)
+            | ctx.isSplit -> (Just (PendingRestruct comm currentBal newBal), [])
             | netChange > 0 && isNothing valueFromCost && totalValue < 0.01 && ctx.isIncomeOrEquity ->
-                let mktPrice = getMarketValue ctx.oracle (tdate ctx.txn) comm ctx.targetCurrency
-                    grossAmount = mktPrice * netChange
-                 in Just (PendingGrant comm netChange mktPrice grossAmount newBal)
+                case lookupMarketValue ctx.oracle txnDate comm ctx.targetCurrency of
+                  Just mktPrice ->
+                    (Just (PendingGrant comm netChange mktPrice (mktPrice * netChange) newBal), [])
+                  Nothing ->
+                    ( Just (PendingGrant comm netChange 0 0 newBal),
+                      [MissingPriceWarning txnDate comm ctx.targetCurrency desc]
+                    )
             | netChange > 0 ->
-                Just (PendingBuy comm netChange valueFromCost totalValue newBal)
+                let tradeWarns = if isJust valueFromCost then costWarnings else balancingWarnings
+                 in (Just (PendingBuy comm netChange valueFromCost totalValue newBal), tradeWarns)
             | netChange < 0 ->
-                Just (PendingSell comm (abs netChange) valueFromCost totalValue newBal)
-            | otherwise -> Nothing
+                let tradeWarns = if isJust valueFromCost then costWarnings else balancingWarnings
+                 in (Just (PendingSell comm (abs netChange) valueFromCost totalValue newBal), tradeWarns)
+            | otherwise -> (Nothing, [])
    in case mLeg of
-        Nothing -> (bals, Nothing)
-        Just leg -> (Map.insert comm newBal bals, Just leg)
+        Nothing -> (bals, Nothing, legWarns)
+        Just leg -> (Map.insert comm newBal bals, Just leg, legWarns)
 
 attachTxnCharges :: Quantity -> Quantity -> [PendingLeg] -> [(PendingLeg, Quantity, Quantity)]
 attachTxnCharges totalFees totalStampDuty pendingLegs =
@@ -734,6 +831,27 @@ finalizePendingLeg txn (leg, legFees, legTax) =
                     notes = desc
                   }
 
+-- | Process a single @hledger@ 'Transaction', returning updated running share balances,
+-- newly emitted 'CgtRow's, and any 'JournalWarning's for this transaction.
+processTxnStepWithWarnings ::
+  PriceOracle ->
+  Options ->
+  Map CommoditySymbol Quantity ->
+  Transaction ->
+  (Map CommoditySymbol Quantity, [CgtRow], [JournalWarning])
+processTxnStepWithWarnings oracle opts balMap txn =
+  let ctx = buildTxnContext oracle opts txn
+      step (bs, revLegs, revWarns) comm =
+        let (bs', mLeg, legWarns) = classifyCommodityLeg ctx bs comm
+         in (bs', maybe revLegs (: revLegs) mLeg, reverse legWarns ++ revWarns)
+      (finalBals, revPendingLegs, revLegWarns) = foldl' step (balMap, [], []) ctx.activeComms
+      pendingLegs = reverse revPendingLegs
+      chargedLegs = attachTxnCharges ctx.totalFees ctx.totalStampDuty pendingLegs
+   in ( finalBals,
+        map (finalizePendingLeg txn) chargedLegs,
+        ctx.chargeWarnings ++ reverse revLegWarns
+      )
+
 -- | Process a single @hledger@ 'Transaction', returning updated running share balances
 -- and any newly emitted 'CgtRow's for this transaction.
 processTxnStep ::
@@ -743,14 +861,8 @@ processTxnStep ::
   Transaction ->
   (Map CommoditySymbol Quantity, [CgtRow])
 processTxnStep oracle opts balMap txn =
-  let ctx = buildTxnContext oracle opts txn
-      step (bs, revLegs) comm =
-        let (bs', mLeg) = classifyCommodityLeg ctx bs comm
-         in (bs', maybe revLegs (: revLegs) mLeg)
-      (finalBals, revPendingLegs) = foldl' step (balMap, []) ctx.activeComms
-      pendingLegs = reverse revPendingLegs
-      chargedLegs = attachTxnCharges ctx.totalFees ctx.totalStampDuty pendingLegs
-   in (finalBals, map (finalizePendingLeg txn) chargedLegs)
+  let (bals, rows, _) = processTxnStepWithWarnings oracle opts balMap txn
+   in (bals, rows)
 
 -- | Fold-friendly wrapper around 'processTxnStep' appending newly extracted rows.
 processTxn ::

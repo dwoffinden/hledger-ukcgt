@@ -48,6 +48,7 @@ import Hledger.Ukcgt.Printf ()
 import Hledger.Ukcgt.Types
   ( CgtRow (..),
     CommodityMeta (..),
+    Market (..),
     RestructuringRow (..),
     SpinOffRow (..),
     TradeRow (..),
@@ -56,6 +57,7 @@ import Hledger.Ukcgt.Types
     isSpinOffRow,
     restructuringFactor,
     rowInvolvedCommodities,
+    unIsin,
   )
 import System.Directory (findExecutable)
 import System.Exit (ExitCode (..), die, exitWith)
@@ -409,8 +411,8 @@ rowToLine = rowToLineWithCurrency "£"
 kapjiMarketCode :: Map CommoditySymbol CommodityMeta -> CommoditySymbol -> Maybe Text
 kapjiMarketCode metaMap sym =
   case Map.lookup sym metaMap >>= (.market) of
-    Just "LSE" -> Just "LSE"
-    Just "US" -> Just "US"
+    Just MarketLse -> Just "LSE"
+    Just MarketUs -> Just "US"
     _ -> Nothing
 
 -- | Format the full @cgt-calc@ RAW CSV (header + rows), appending the optional @Market@
@@ -479,9 +481,9 @@ formatKapjiIsinTranslationCsv metaMap rows
     byIsin =
       Map.fromListWith
         (++)
-        [ (isinCode, [sym])
+        [ (unIsin isinVal, [sym])
         | sym <- Set.toAscList activeSyms,
-          Just isinCode <- [Map.lookup sym metaMap >>= (.isin)]
+          Just isinVal <- [Map.lookup sym metaMap >>= (.isin)]
         ]
 
 -- | Build @cgt-calc@'s @--spin-offs-file@ CSV (@dst,src@) when any 'SpinOff' rows are present.

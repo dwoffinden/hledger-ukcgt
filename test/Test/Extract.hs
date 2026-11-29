@@ -19,6 +19,7 @@ import Hledger.Read (readJournal'')
 import Hledger.Ukcgt (CgtRow (..))
 import qualified Hledger.Ukcgt as Lib
 import qualified Hledger.Ukcgt.Calc as Calc
+import Hledger.Ukcgt.Types (Market (..), mkIsin)
 import System.Environment (setEnv, unsetEnv)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
@@ -567,11 +568,11 @@ testMultiCommodityDiscovery =
         assertEqual
           "Extracts normalized ISIN and market tags while omitting untagged commodities"
           ( Map.fromList
-              [ ("WLDS", Lib.CommodityMeta {Lib.isin = Just "IE00BF4RFH31", Lib.market = Just "LSE"}),
-                ("VANGMSI", Lib.CommodityMeta {Lib.isin = Just "IE00B3X1LS57", Lib.market = Nothing}),
-                ("BT.A", Lib.CommodityMeta {Lib.isin = Just "GB0030913577", Lib.market = Just "LSE"}),
-                ("GOOG", Lib.CommodityMeta {Lib.isin = Nothing, Lib.market = Just "US"}),
-                ("SAP", Lib.CommodityMeta {Lib.isin = Just "DE0007164600", Lib.market = Just "XETRA"})
+              [ ("WLDS", Lib.CommodityMeta {Lib.isin = mkIsin "IE00BF4RFH31", Lib.market = Just MarketLse}),
+                ("VANGMSI", Lib.CommodityMeta {Lib.isin = mkIsin "IE00B3X1LS57", Lib.market = Nothing}),
+                ("BT.A", Lib.CommodityMeta {Lib.isin = mkIsin "GB0030913577", Lib.market = Just MarketLse}),
+                ("GOOG", Lib.CommodityMeta {Lib.isin = Nothing, Lib.market = Just MarketUs}),
+                ("SAP", Lib.CommodityMeta {Lib.isin = mkIsin "DE0007164600", Lib.market = Just (MarketOther "XETRA")})
               ]
           )
           meta

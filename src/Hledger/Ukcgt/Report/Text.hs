@@ -1,6 +1,7 @@
 -- | Plain-text UK Capital Gains Tax report rendering (@-o text@).
 module Hledger.Ukcgt.Report.Text
-  ( renderPortfolioTextReportWithIncome,
+  ( renderPortfolioTextReportWithIncomeAndWarnings,
+    renderPortfolioTextReportWithIncome,
     renderPortfolioTextReportWithDetails,
     renderPortfolioTextReportWithPrices,
     renderPortfolioTextReport,
@@ -57,7 +58,7 @@ import Hledger.Ukcgt.TaxYear
     taxYearOf,
     taxYearStart,
   )
-import Hledger.Ukcgt.Types (CgtRow)
+import Hledger.Ukcgt.Types (CgtRow, JournalWarning, formatJournalWarning, unCountryCode)
 import Text.Printf (printf)
 
 formatUnitRate :: Text -> Rational -> Rational -> Text
@@ -587,7 +588,7 @@ renderIncomeSummarySection targetCurrency True entries eris =
           foreignYears =
             [ (s.taxYear, fBuckets)
             | s <- summaries,
-              let fBuckets = [(code, b) | b <- s.dividendBuckets, ForeignOrigin code <- [b.origin]],
+              let fBuckets = [(unCountryCode code, b) | b <- s.dividendBuckets, ForeignOrigin code <- [b.origin]],
               not (null fBuckets)
             ]
           formatForeignBucket (code, b) =
@@ -620,21 +621,27 @@ renderIncomeSummarySection targetCurrency True entries eris =
             | otherwise = []
        in tableLines ++ foreignSection ++ unclassNote ++ [""]
 
+renderWarningsSection :: [JournalWarning] -> [Text]
+renderWarningsSection [] = []
+renderWarningsSection warns =
+  "" : "Warnings:" : ["  - " <> formatJournalWarning w | w <- warns]
+
 -- | Render a plain-text UK CGT report across a portfolio of one or more commodities,
 -- applying any resolved offshore-fund ERI cost uplifts, displaying current market
 -- values and unrealised gains/losses on non-empty final Section 104 pools when
--- @valuations@ are available, and optionally including a per-tax-year dividend, ERI,
--- interest, and foreign withholding tax summary when @includeIncome@ is 'True'.
-renderPortfolioTextReportWithIncome ::
+-- @valuations@ are available, optionally including an income summary when
+-- @includeIncome@ is 'True', and appending any structured 'JournalWarning's.
+renderPortfolioTextReportWithIncomeAndWarnings ::
   [Text] ->
   Text ->
   Map Text MarketValuation ->
   [ResolvedEri] ->
   Bool ->
   [IncomeEntry] ->
+  [JournalWarning] ->
   [CgtRow] ->
   Either String [Text]
-renderPortfolioTextReportWithIncome requestedComms targetCurrency valuations eris includeIncome incomeEntries rows =
+renderPortfolioTextReportWithIncomeAndWarnings requestedComms targetCurrency valuations eris includeIncome incomeEntries warns rows =
   case calculatePortfolioCgtWithEri requestedComms eris rows of
     Left err -> Left (formatCalcError err)
     Right report
@@ -642,13 +649,15 @@ renderPortfolioTextReportWithIncome requestedComms targetCurrency valuations eri
           let title = "UK Capital Gains Tax Report"
               underline = T.replicate (T.length title) "="
               incomeSection = renderIncomeSummarySection targetCurrency includeIncome incomeEntries report.eriEvents
+              warningsSection = renderWarningsSection warns
            in Right $
                 [ title,
                   underline,
                   "",
                   "No non-currency commodities found in matched accounts."
                 ]
-                  ++ if null incomeSection then [] else "" : incomeSection
+                  ++ (if null incomeSection then [] else "" : incomeSection)
+                  ++ warningsSection
       | otherwise ->
           let headerLines =
                 case report.commodities of
@@ -692,7 +701,21 @@ renderPortfolioTextReportWithIncome requestedComms targetCurrency valuations eri
                       ++ orphanErisSection
                       ++ incomeSection
               footerLines = renderFinalPoolsSection targetCurrency valuations report.finalPools
-           in Right (headerLines ++ [""] ++ body ++ footerLines)
+              warningsSection = renderWarningsSection warns
+           in Right (headerLines ++ [""] ++ body ++ footerLines ++ warningsSection)
+
+-- | Render a plain-text UK CGT report with optional income summary (without warnings).
+renderPortfolioTextReportWithIncome ::
+  [Text] ->
+  Text ->
+  Map Text MarketValuation ->
+  [ResolvedEri] ->
+  Bool ->
+  [IncomeEntry] ->
+  [CgtRow] ->
+  Either String [Text]
+renderPortfolioTextReportWithIncome requestedComms targetCurrency valuations eris includeIncome incomeEntries =
+  renderPortfolioTextReportWithIncomeAndWarnings requestedComms targetCurrency valuations eris includeIncome incomeEntries []
 
 -- | Render a plain-text UK CGT report across a portfolio of one or more commodities,
 -- applying any resolved offshore-fund ERI cost uplifts and displaying current market

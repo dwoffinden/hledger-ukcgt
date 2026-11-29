@@ -195,9 +195,9 @@ testEriCalculation =
         journal <-
           readJournal'' $
             T.unlines
-              [ "commodity 1,000.00 FUND_A  ; isin: IE0000000001",
-                "commodity 1,000.00 FUND_B  ; isin: IE0000000002",
-                "commodity 1,000.00 FUND_C  ; isin: IE0000000003",
+              [ "commodity 1,000.00 FUND_A  ; isin: IE00BF4RFH31",
+                "commodity 1,000.00 FUND_B  ; isin: IE00B3X1LS57",
+                "commodity 1,000.00 FUND_C  ; isin: IE00B3XXRP09",
                 "",
                 "; FUND_A: bought ON period end -> held at end of day -> gets ERI",
                 "2023-06-30 Buy on period end",
@@ -225,9 +225,9 @@ testEriCalculation =
                 "  assets:cash     -£1150"
               ]
         let eris =
-              [ Lib.EriRecord "IE0000000001" (fromGregorian 2023 6 30) "GBP" (1 / 2),
-                Lib.EriRecord "IE0000000002" (fromGregorian 2023 6 30) "GBP" (1 / 2),
-                Lib.EriRecord "IE0000000003" (fromGregorian 2023 6 30) "GBP" (1 / 2)
+              [ Lib.EriRecord "IE00BF4RFH31" (fromGregorian 2023 6 30) "GBP" (1 / 2),
+                Lib.EriRecord "IE00B3X1LS57" (fromGregorian 2023 6 30) "GBP" (1 / 2),
+                Lib.EriRecord "IE00B3XXRP09" (fromGregorian 2023 6 30) "GBP" (1 / 2)
               ]
             ep = Lib.extractJournalPortfolioWithEri defaultOptions eris journal
         case Calc.calculatePortfolioCgtWithEri ep.resolvedCommodities ep.resolvedEris ep.rows of

@@ -25,6 +25,7 @@ import Hledger.Ukcgt.Export
     formatKapjiSpinOffsCsv,
     withPricesInput,
   )
+import Hledger.Ukcgt.Types (Market (..), mkIsin)
 import Options.Applicative (ParserResult (..), defaultPrefs, execParserPure)
 import System.FilePath (takeFileName)
 import System.IO.Temp (withSystemTempDirectory)
@@ -668,11 +669,11 @@ testExecHelpers =
             buyGoog = mkTradeRow (fromGregorian 2023 4 10) Lib.Buy "GOOG" 2 200 0
             meta =
               Map.fromList
-                [ ("WLDS", Lib.CommodityMeta {Lib.isin = Just "IE00BF4RFH31", Lib.market = Just "LSE"}),
-                  ("VANGMSI", Lib.CommodityMeta {Lib.isin = Just "IE00B3X1LS57", Lib.market = Nothing}),
-                  ("GOOG", Lib.CommodityMeta {Lib.isin = Nothing, Lib.market = Just "US"}),
-                  ("ASML", Lib.CommodityMeta {Lib.isin = Just "NL0010273215", Lib.market = Just "AMS"}),
-                  ("UNUSED", Lib.CommodityMeta {Lib.isin = Just "IE00BK5BQT80", Lib.market = Just "LSE"})
+                [ ("WLDS", Lib.CommodityMeta {Lib.isin = mkIsin "IE00BF4RFH31", Lib.market = Just MarketLse}),
+                  ("VANGMSI", Lib.CommodityMeta {Lib.isin = mkIsin "IE00B3X1LS57", Lib.market = Nothing}),
+                  ("GOOG", Lib.CommodityMeta {Lib.isin = Nothing, Lib.market = Just MarketUs}),
+                  ("ASML", Lib.CommodityMeta {Lib.isin = mkIsin "NL0010273215", Lib.market = Just (MarketOther "AMS")}),
+                  ("UNUSED", Lib.CommodityMeta {Lib.isin = mkIsin "IE00BK5BQT80", Lib.market = Just MarketLse})
                 ]
         assertEqual
           "ISIN-only (and non-LSE/US market) omits Market column while still producing ISIN CSV"
@@ -718,8 +719,8 @@ testExecHelpers =
           (formatKapjiIsinTranslationCsv meta [buyWlds, buyVang])
         let dualMeta =
               Map.fromList
-                [ ("VWRL", Lib.CommodityMeta {Lib.isin = Just "IE00B3RBWM25", Lib.market = Just "LSE"}),
-                  ("VWRD", Lib.CommodityMeta {Lib.isin = Just "IE00B3RBWM25", Lib.market = Just "LSE"})
+                [ ("VWRL", Lib.CommodityMeta {Lib.isin = mkIsin "IE00B3RBWM25", Lib.market = Just MarketLse}),
+                  ("VWRD", Lib.CommodityMeta {Lib.isin = mkIsin "IE00B3RBWM25", Lib.market = Just MarketLse})
                 ]
             dualRows =
               [ mkTradeRow (fromGregorian 2023 1 10) Lib.Buy "VWRL" 10 900 0,

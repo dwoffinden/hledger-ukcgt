@@ -131,6 +131,7 @@ data Options = Options
     dividendsAcctRegex :: Regexp,
     interestAcctRegex :: Regexp,
     withholdingTaxAcctRegex :: Regexp,
+    strictMode :: Bool,
     outputFormat :: OutputFormat,
     execExternal :: Bool,
     execArgs :: [String]
@@ -151,6 +152,7 @@ defaultOptions =
       dividendsAcctRegex = defaultDividendsRegex,
       interestAcctRegex = defaultInterestRegex,
       withholdingTaxAcctRegex = defaultWithholdingTaxRegex,
+      strictMode = False,
       outputFormat = OutputText,
       execExternal = False,
       execArgs = []
@@ -212,6 +214,7 @@ optionsParser =
         mDivRe
         mIntRe
         mWhtRe
+        strictFlag
         outFmt
         execExt
         exArgs =
@@ -227,6 +230,7 @@ optionsParser =
               dividendsAcctRegex = fromMaybe defaultDividendsRegex mDivRe,
               interestAcctRegex = fromMaybe defaultInterestRegex mIntRe,
               withholdingTaxAcctRegex = fromMaybe defaultWithholdingTaxRegex mWhtRe,
+              strictMode = strictFlag,
               outputFormat = outFmt,
               execExternal = execExt,
               execArgs = exArgs
@@ -334,6 +338,10 @@ optionsParser =
                       )
                     <> metavar "WHT_REGEX"
                 )
+            )
+          <*> switch
+            ( long "strict"
+                <> help "Enable strict journal hygiene checks (missing commodity ISINs, offshore ISINs absent from ERI tables) and exit non-zero if any warnings are emitted"
             )
           <*> option
             outputFormatReader
