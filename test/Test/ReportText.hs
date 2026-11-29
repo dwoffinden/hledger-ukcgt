@@ -4,14 +4,18 @@ module Test.ReportText (testReportText) where
 
 import Control.Monad.Trans.Except (runExceptT)
 import qualified Data.ByteString.Lazy as BL
+import Data.Containers.ListUtils (nubOrd)
 import Data.IORef (readIORef)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time (fromGregorian)
+import Hledger.Data.Journal (journalPostingsAddAccountTags)
+import Hledger.Data.Valuation (journalPriceOracle)
 import Hledger.Read (readJournal'', readJournalFile)
 import Hledger.Read.InputOptions (definputopts)
 import qualified Hledger.Ukcgt as Lib
 import qualified Hledger.Ukcgt.Calc as Calc
+import Hledger.Ukcgt.Income (extractIncomeEntriesWithWarnings)
 import qualified Hledger.Ukcgt.Report.Text as ReportText
 import Test.Helpers (defaultOptions, mkRestructuringRow, mkTradeRow, withMockedOutput)
 import Test.Tasty (TestTree, testGroup)
@@ -230,17 +234,28 @@ goldenText name goldenPath action =
 renderFixtureForGolden :: FilePath -> Lib.Options -> [Lib.EriRecord] -> IO T.Text
 renderFixtureForGolden path opts eriRecords = do
   jRes <- runExceptT (readJournalFile definputopts path)
-  journal <- either fail pure jRes
-  let ep = Lib.extractJournalPortfolioWithEri opts eriRecords journal
+  rawJournal <- either fail pure jRes
+  let ep = Lib.extractJournalPortfolioWithEri opts eriRecords rawJournal
+  (incEntries, incWarns) <-
+    if opts.includeIncome
+      then do
+        let journal = journalPostingsAddAccountTags rawJournal
+            oracle = journalPriceOracle False journal
+        either fail pure (extractIncomeEntriesWithWarnings oracle opts ep.commodityMeta journal)
+      else pure ([], [])
+  let allWarns = nubOrd (ep.warnings ++ incWarns)
   ls <-
     either
       fail
       pure
-      ( ReportText.renderPortfolioTextReportWithDetails
+      ( ReportText.renderPortfolioTextReportWithIncomeAndWarnings
           ep.resolvedCommodities
           opts.targetCurrency
           ep.valuations
           ep.resolvedEris
+          opts.includeIncome
+          incEntries
+          allWarns
           ep.rows
       )
   pure (T.unlines ls)
@@ -266,5 +281,13 @@ testReportGolden =
             [ Lib.EriRecord "IE00BF4RFH31" (fromGregorian 2023 6 30) "USD" (1129 / 10000),
               Lib.EriRecord "IE00B3X1LS57" (fromGregorian 2023 12 31) "GBP" (5217 / 100000)
             ]
+        ),
+      goldenText
+        "Income summary (UK/foreign dividends, ERI, WHT, interest) and journal warnings"
+        "test/golden/income-and-warnings.txt.golden"
+        ( renderFixtureForGolden
+            "test/fixtures/income-and-warnings.journal"
+            defaultOptions {Lib.includeIncome = True}
+            [Lib.EriRecord "IE00B3XXRP09" (fromGregorian 2024 6 30) "USD" (325 / 10000)]
         )
     ]

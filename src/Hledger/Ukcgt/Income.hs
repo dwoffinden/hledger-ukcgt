@@ -14,7 +14,7 @@ module Hledger.Ukcgt.Income
   )
 where
 
-import Data.List (foldl', sortOn)
+import Data.List (sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isNothing, listToMaybe)

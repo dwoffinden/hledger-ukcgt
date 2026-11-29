@@ -549,12 +549,6 @@ amountToTargetCurrencyChecked oracle txnDate targetCurr = go
                     Just (UnitCost costAmt) -> (* aquantity amt) . abs <$> go costAmt
                     Nothing -> Left (acommodity amt)
 
--- | Convert a posting 'Amount' to @targetCurr@ on @txnDate@ using the price oracle
--- or explicit @\@@ / @\@\@@ cost annotations (defaulting to @0@ if unpriced).
-amountToTargetCurrency :: PriceOracle -> Day -> CommoditySymbol -> Amount -> Quantity
-amountToTargetCurrency oracle txnDate targetCurr amt =
-  fromRight 0 (amountToTargetCurrencyChecked oracle txnDate targetCurr amt)
-
 lookupMarketValue :: PriceOracle -> Day -> CommoditySymbol -> CommoditySymbol -> Maybe Quantity
 lookupMarketValue oracle d comm target =
   snd <$> oracle (d, comm, Just target)

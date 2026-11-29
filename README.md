@@ -93,12 +93,10 @@ or outputs trade data compatible with external calculators:
   - Stock splits and consolidations are identified via `^equity:splits`, and
     unpriced grants/vests via an `^income` or `^equity` counter-posting without
     `@`/`@@` (explicit `@@ £0` stays £0).
-  - Opt-in `--income` summaries match `^income:dividends` and `^income:interest`
-    (excluding transactions whose asset postings belong only to wrappers
-    filtered out by `--account`), pair foreign withholding tax via
-    `^expenses:(taxes:withholding|government:deductible)`, and classify UK
-    (`SA100`) vs. foreign (`SA106`) dividends from transaction tags or declared
-    commodity ISINs (see
+  - With `--income`, dividend (`^income:dividends`) and interest
+    (`^income:interest`) transactions are included when their asset posting
+    matches `--account`, with any same-transaction withholding tax
+    (`--withholding-tax`) paired automatically (see
     [Dividends & Foreign Withholding Tax](#dividends--foreign-withholding-tax)).
 - **UK calendar dates**: `hledger` transactions carry dates without timestamps,
   so same-day ([`s.105`](https://legislation.gov.uk/ukpga/1992/12/section/105)),
@@ -124,6 +122,17 @@ or outputs trade data compatible with external calculators:
 The application is run with the `hledger-ukcgt` command, followed by options. It
 will look for a journal file in the `LEDGER_FILE` environment variable or at
 `~/.hledger.journal` if the `--file` option is not provided.
+
+If you have Nix with flakes enabled, you can run it directly without cloning the
+repository:
+
+```shell
+# Latest main (includes bundled offshore-fund ERI tables)
+nix run github:dwoffinden/hledger-ukcgt -- -f my.journal
+
+# Or pin to a specific release tag
+nix run github:dwoffinden/hledger-ukcgt/v0.6.0.1 -- -f my.journal
+```
 
 ### Options
 

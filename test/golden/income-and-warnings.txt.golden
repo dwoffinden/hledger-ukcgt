@@ -1,0 +1,51 @@
+UK Capital Gains Tax Report
+===========================
+Commodities (2): VESTCO, VUSA
+
+=== Tax Year 2024/25 (2024-04-06 to 2025-04-05) ===
+Summary:
+  Disposals:            1
+  Disposal proceeds:    £4,000.00
+  Allowable costs:      £3,501.28
+  Total gains:          £498.72
+    to 29 Oct 2024:     £0.00 (pre-Budget rate period)
+    from 30 Oct 2024:   £498.72 (post-Budget rate period)
+  Total losses:         £0.00
+  Net gain/loss:        £498.72
+  Annual Exempt Amount: £3,000.00
+  Taxable gain*:        £0.00
+  Closing S104 pools:
+    - 5 VESTCO (cost £0.00) [@ £0.00/share]
+    - 150 VUSA (cost £10,503.84) [@ £70.03/share]
+  (* assuming no other chargeable disposals or losses)
+
+Excess Reported Income (taxable as income in 2024/25):
+  - 2024-12-30 (period end 2024-06-30): VUSA (IE00B3XXRP09) 200 units @ USD 0.0325 -> £0.02559055/unit -> +£5.12 S104 cost (£14,000.00 -> £14,005.12)
+  Total ERI for 2024/25: £5.12
+
+Disposals:
+  1. 2025-02-10: Sold 50 VUSA for £4,000.00 [@ £80.00/share]
+     Matched:
+       - Section 104 pool: 50 VUSA (cost £3,501.28) [@ £70.03/share]
+     Allowable cost: £3,501.28 | Gain: £498.72
+     S104 pool after: 150 VUSA (cost £10,503.84) [@ £70.03/share]
+
+Income Summary (Dividends, ERI & Interest):
+  Tax Year   UK Divs   Foreign Divs     ERI   Other Divs   Total Divs   Foreign WHT   Interest
+  --------   -------   ------------   -----   ----------   ----------   -----------   --------
+  2024/25     £50.00         £57.70   £5.12       £12.50      £125.32         £2.36      £8.40
+
+  Foreign Dividends & ERI by Country (SA106):
+    2024/25:
+      IE: £42.00 cash + £5.12 ERI = £47.12
+      US: £15.70 cash (WHT: £2.36)
+  (Tip: tag dividend rows with '; isin:...' or '; country:...' to classify UK vs. foreign SA106)
+
+Final Section 104 pools:
+  - 5 VESTCO (cost £0.00) [@ £0.00/share]
+  - 150 VUSA (cost £10,503.84) [@ £70.03/share]
+
+Warnings:
+  - Malformed isin tag 'IE00BF4RFH30' on commodity BADISIN (expected 12-character ISO 6166 ISIN with valid check digit).
+  - 2024-11-15 Missing P price directive for VESTCO -> £ on 'Unpriced vest without P directive' (defaulted to £0).
+  - 2024-10-01 Unclassified dividend 'Untagged dividend' (income:dividends:taxable): add '; isin:...', '; ticker:...', or '; country:...' for UK/foreign SA106 classification.

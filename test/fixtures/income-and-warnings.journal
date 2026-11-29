@@ -1,0 +1,49 @@
+; Synthetic fixture exercising --income (UK/foreign dividends, offshore ERI,
+; foreign withholding tax, unclassified dividend, taxable interest, ISA exclusion)
+; together with structured JournalWarnings rendered at the bottom of -o text.
+
+commodity 1,000. VUSA    ; isin: IE00B3XXRP09, market: LSE
+commodity 1,000. "BT.A"  ; isin: GB0030913577, market: LSE
+commodity 1,000. GOOG    ; isin: US02079K1079, market: US
+commodity 1,000. BADISIN ; isin: IE00BF4RFH30
+commodity 1,000. VESTCO
+
+P 2024-06-17 $ £0.7850
+P 2024-12-30 $ £0.787401575
+
+2024-04-10 Buy VUSA
+  assets:broker:gia        200 VUSA @ £70.00
+  assets:broker:gia     -£14,000.00
+
+2024-06-17 GOOG dividend  ; isin:US02079K1079, ticker:GOOG
+  assets:broker:gia              $17.00
+  expenses:taxes:withholding:us   $3.00
+  income:dividends:taxable      -$20.00
+
+2024-08-15 BT Group dividend  ; isin:GB0030913577, ticker:BT.A
+  assets:broker:gia              £50.00
+  income:dividends:taxable      -£50.00
+
+2024-09-20 VUSA dividend  ; ticker:VUSA
+  assets:broker:gia              £42.00
+  income:dividends:taxable      -£42.00
+
+2024-10-01 Untagged dividend
+  assets:broker:gia              £12.50
+  income:dividends:taxable      -£12.50
+
+2024-11-01 GIA cash interest
+  assets:broker:gia               £8.40
+  income:interest:taxable        -£8.40
+
+2024-11-02 ISA cash interest (excluded by --account)
+  assets:broker:isa              £25.00
+  income:interest:tax-exempt    -£25.00
+
+2024-11-15 Unpriced vest without P directive
+  assets:broker:gia           5 VESTCO
+  income:salary
+
+2025-02-10 Sell 50 VUSA
+  assets:broker:gia        -50 VUSA @ £80.00
+  assets:broker:gia       £4,000.00
