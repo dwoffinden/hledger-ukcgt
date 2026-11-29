@@ -3,6 +3,24 @@
 All notable changes to `hledger-ukcgt` will be documented in this file.
 This project adheres to the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/).
 
+<a id="v0.7.0"></a>
+
+## [0.7.0](https://github.com/dwoffinden/hledger-ukcgt/compare/v0.6.0.1...v0.7.0) — 2026-11-29
+
+### Features
+
+- **Opt-in tax-year dividend, ERI, interest & foreign withholding tax reporting (`--income`)**:
+  - Adds `--income`, `--dividends` (default `^income:dividends`), `--interest` (default `^income:interest`), and `--withholding-tax` (default `^expenses:(taxes:withholding|government:deductible)`), respecting `--account` wrapper filtering and converting foreign-currency payments via `P` directives on the payment date.
+  - Combines cash dividends with offshore reporting fund ERI per UK tax year (including current tax year YTD) and classifies UK (`SA100`) vs. foreign dividends by country (`SA106`, with paired withholding tax for FTCR) via `; country:` / `; isin:` / `; ticker:` tags.
+  - Updates Freetrade, Trading 212, Vanguard, and MSSB broker examples to tag dividend transactions with `; isin:` and `; ticker:`.
+- **Structured journal warnings & `--strict` mode**:
+  - Surfaces validation warnings (malformed `; isin:` / `; country:` tags, missing `P` FX/market prices on foreign trades or unpriced vests instead of silently defaulting to `£0`, and unclassified dividends under `--income`) in a `Warnings:` block at the bottom of `-o text` reports and on `stderr` for piped external calculator exports.
+  - Adds `--strict` to enable extra hygiene checks (active commodities missing `; isin:`, offshore `IE`/`LU` ISINs absent from loaded ERI tables) and exit non-zero when warnings are emitted.
+
+### Breaking Changes
+
+- Validated domain types (`Isin` with ISO 6166 12-character + Luhn check-digit validation, `CountryCode`, and `Market`) replace raw `Text` fields on `CommodityMeta` and `IncomeOrigin`; `Options` and `ExtractedPortfolio` gain new fields for `--income`, `--strict`, and structured `JournalWarning`s.
+
 <a id="v0.6.0.1"></a>
 
 ## [0.6.0.1](https://github.com/dwoffinden/hledger-ukcgt/compare/v0.6.0...v0.6.0.1) — 2026-11-28
