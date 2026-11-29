@@ -13,9 +13,13 @@ module Hledger.Ukcgt.Cli
     defaultStampDutyRegex,
     defaultSplitsRegex,
     defaultIncomeOrEquityRegex,
+    defaultDividendsRegex,
+    defaultInterestRegex,
+    defaultWithholdingTaxRegex,
   )
 where
 
+import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Time (fromGregorian)
@@ -101,6 +105,19 @@ defaultSplitsRegex = toRegexCI' "^equity:splits"
 defaultIncomeOrEquityRegex :: Regexp
 defaultIncomeOrEquityRegex = toRegexCI' "^(income|equity)(:|$)"
 
+-- | Default case-insensitive regex matching dividend income accounts (@^income:dividends@).
+defaultDividendsRegex :: Regexp
+defaultDividendsRegex = toRegexCI' "^income:dividends"
+
+-- | Default case-insensitive regex matching interest income accounts (@^income:interest@).
+defaultInterestRegex :: Regexp
+defaultInterestRegex = toRegexCI' "^income:interest"
+
+-- | Default case-insensitive regex matching foreign withholding tax accounts
+-- (@^expenses:(taxes:withholding|government:deductible)@).
+defaultWithholdingTaxRegex :: Regexp
+defaultWithholdingTaxRegex = toRegexCI' "^expenses:(taxes:withholding|government:deductible)"
+
 -- | Runtime configuration parsed from CLI flags (or constructed programmatically).
 data Options = Options
   { journalFile :: Maybe FilePath,
@@ -110,6 +127,10 @@ data Options = Options
     feesAcctRegex :: Regexp,
     stampDutyAcctRegex :: Regexp,
     eriFiles :: [FilePath],
+    includeIncome :: Bool,
+    dividendsAcctRegex :: Regexp,
+    interestAcctRegex :: Regexp,
+    withholdingTaxAcctRegex :: Regexp,
     outputFormat :: OutputFormat,
     execExternal :: Bool,
     execArgs :: [String]
@@ -126,6 +147,10 @@ defaultOptions =
       feesAcctRegex = defaultFeesRegex,
       stampDutyAcctRegex = defaultStampDutyRegex,
       eriFiles = [],
+      includeIncome = False,
+      dividendsAcctRegex = defaultDividendsRegex,
+      interestAcctRegex = defaultInterestRegex,
+      withholdingTaxAcctRegex = defaultWithholdingTaxRegex,
       outputFormat = OutputText,
       execExternal = False,
       execArgs = []
@@ -175,7 +200,38 @@ optionsParser =
   let eriFileHelp =
         "Path to Excess Reported Income (ERI) CSV file or directory (cgt-calc format; repeatable)"
           ++ maybe "" (\p -> " (default: " ++ p ++ ")") defaultEriDir
-   in ( Options
+      buildOptions
+        jFile
+        comms
+        tCurr
+        acctQ
+        feesRe
+        stampRe
+        eriFs
+        incFlag
+        mDivRe
+        mIntRe
+        mWhtRe
+        outFmt
+        execExt
+        exArgs =
+          Options
+            { journalFile = jFile,
+              commodities = comms,
+              targetCurrency = tCurr,
+              accountQuery = acctQ,
+              feesAcctRegex = feesRe,
+              stampDutyAcctRegex = stampRe,
+              eriFiles = eriFs,
+              includeIncome = incFlag || isJust mDivRe || isJust mIntRe || isJust mWhtRe,
+              dividendsAcctRegex = fromMaybe defaultDividendsRegex mDivRe,
+              interestAcctRegex = fromMaybe defaultInterestRegex mIntRe,
+              withholdingTaxAcctRegex = fromMaybe defaultWithholdingTaxRegex mWhtRe,
+              outputFormat = outFmt,
+              execExternal = execExt,
+              execArgs = exArgs
+            }
+   in ( buildOptions
           <$> optional
             ( strOption
                 ( long "file"
@@ -239,6 +295,46 @@ optionsParser =
                         <> help "Disable built-in default Excess Reported Income (ERI) data"
                     )
               )
+          <*> switch
+            ( long "income"
+                <> help "Include per-tax-year dividend, ERI, interest, and foreign withholding tax summaries in -o text output"
+            )
+          <*> optional
+            ( option
+                regexpReader
+                ( long "dividends"
+                    <> help
+                      ( "Regex for taxable dividend income accounts (implies --income; default: "
+                          ++ T.unpack (reString defaultDividendsRegex)
+                          ++ ")"
+                      )
+                    <> metavar "DIVIDENDS_REGEX"
+                )
+            )
+          <*> optional
+            ( option
+                regexpReader
+                ( long "interest"
+                    <> help
+                      ( "Regex for taxable interest income accounts (implies --income; default: "
+                          ++ T.unpack (reString defaultInterestRegex)
+                          ++ ")"
+                      )
+                    <> metavar "INTEREST_REGEX"
+                )
+            )
+          <*> optional
+            ( option
+                regexpReader
+                ( long "withholding-tax"
+                    <> help
+                      ( "Regex for foreign withholding tax accounts paired with dividends/interest (implies --income; default: "
+                          ++ T.unpack (reString defaultWithholdingTaxRegex)
+                          ++ ")"
+                      )
+                    <> metavar "WHT_REGEX"
+                )
+            )
           <*> option
             outputFormatReader
             ( long "output"

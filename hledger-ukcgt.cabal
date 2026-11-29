@@ -84,6 +84,7 @@ library hledger-ukcgt-lib
     Hledger.Ukcgt.Eri
     Hledger.Ukcgt.Export
     Hledger.Ukcgt.Extract
+    Hledger.Ukcgt.Income
     Hledger.Ukcgt.Report.Text
     Hledger.Ukcgt.TaxYear
     Hledger.Ukcgt.Types
@@ -134,6 +135,7 @@ test-suite hledger-ukcgt-test
     Test.Export
     Test.Extract
     Test.Helpers
+    Test.Income
     Test.ReportText
     Test.SpinOff
 

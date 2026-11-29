@@ -4,6 +4,7 @@ import Test.Calc (testCalc)
 import Test.Eri (testEri)
 import Test.Export (testExport)
 import Test.Extract (testExtract)
+import Test.Income (testIncome)
 import Test.ReportText (testReportText)
 import Test.SpinOff (testSpinOffs)
 import Test.Tasty (TestTree, defaultMain, localOption, testGroup)
@@ -19,6 +20,7 @@ tests =
     [ testExtract,
       testSpinOffs,
       testEri,
+      testIncome,
       testCalc,
       testReportText,
       testExport

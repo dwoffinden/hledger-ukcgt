@@ -106,7 +106,7 @@ import Hledger.Ukcgt.Extract
     readJournalRows,
     resolveCommodities,
   )
-import Hledger.Ukcgt.Report.Text (renderPortfolioTextReportWithDetails)
+import Hledger.Ukcgt.Report.Text (renderPortfolioTextReportWithIncome)
 import Hledger.Ukcgt.Types
   ( CgtRow (..),
     CommodityMeta (..),
@@ -135,6 +135,7 @@ runApp outputFn opts = do
       valuations = extracted.valuations
       commodityMeta = extracted.commodityMeta
       resolvedEris = extracted.resolvedEris
+      incomeEntries = extracted.incomeEntries
       resolvedSet = Set.fromList resolvedComms
       keepResolved row = null resolvedComms || Set.member (cgtRowCommodity row) resolvedSet
       formatRow = rowToLineWithCurrency opts.targetCurrency opts.outputFormat
@@ -143,11 +144,13 @@ runApp outputFn opts = do
       either
         die
         pure
-        ( renderPortfolioTextReportWithDetails
+        ( renderPortfolioTextReportWithIncome
             resolvedComms
             opts.targetCurrency
             valuations
             resolvedEris
+            opts.includeIncome
+            incomeEntries
             chronologicalRows
         )
     OutputWebCgtCalculator -> do

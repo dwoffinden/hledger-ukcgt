@@ -161,6 +161,13 @@ assert_contains "Native text: VUSA 2024/25 ERI £5.12" "Total ERI for 2024/25: �
 assert_contains "Native text: closing VGLS80A pool 19.6863 (£4,960.48)" "- 19.6863 VGLS80A (cost £4,960.48)" "$text_out"
 assert_contains "Native text: closing VUSA pool 170 (£12,159.35)" "- 170 VUSA (cost £12,159.35)" "$text_out"
 
+inc_out="$("${HLEDGER_UKCGT[@]}" -f "$top_journal" "${eri_args[@]}" --income -o text)"
+assert_contains "Native text --income: renders Income Summary table" "Income Summary (Dividends, ERI & Interest):" "$inc_out"
+assert_contains "Native text --income: 2023/24 IE VUSA dividend £42.00 + GIA interest £0.85" "2023/24 £0.00 £42.00 £0.00 £42.00 £0.85" "$inc_out"
+assert_contains "Native text --income: 2024/25 IE VUSA ERI £5.12" "2024/25 £0.00 £0.00 £5.12 £5.12 £0.00" "$inc_out"
+assert_contains "Native text --income: SA106 country breakdown for IE cash & ERI" "IE: £42.00 cash" "$inc_out"
+assert_contains "Native text --income: SA106 country breakdown for IE ERI" "IE: £5.12 ERI" "$inc_out"
+
 # ── 6. cgtcalc verification on non-ERI OEIC (VGLS80A) ───────────────
 
 echo "=== Vanguard Step 6: hledger-ukcgt -o cgtcalc -x (VGLS80A) ==="

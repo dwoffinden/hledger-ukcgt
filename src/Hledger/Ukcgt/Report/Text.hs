@@ -1,6 +1,7 @@
 -- | Plain-text UK Capital Gains Tax report rendering (@-o text@).
 module Hledger.Ukcgt.Report.Text
-  ( renderPortfolioTextReportWithDetails,
+  ( renderPortfolioTextReportWithIncome,
+    renderPortfolioTextReportWithDetails,
     renderPortfolioTextReportWithPrices,
     renderPortfolioTextReport,
     renderTextReport,
@@ -42,6 +43,13 @@ import Hledger.Ukcgt.Calc.Types
   )
 import Hledger.Ukcgt.Currency (isSterling, targetCurrencyIsoCode)
 import Hledger.Ukcgt.Eri (ResolvedEri)
+import Hledger.Ukcgt.Income
+  ( IncomeBucket (..),
+    IncomeEntry,
+    IncomeOrigin (..),
+    TaxYearIncomeSummary (..),
+    aggregateTaxYearIncome,
+  )
 import Hledger.Ukcgt.TaxYear
   ( TaxYear (..),
     formatTaxYear,
@@ -544,30 +552,103 @@ renderOrphanErisSection targetCurrency orphanEris =
    in ("Excess Reported Income (in tax years without disposals):" : concatMap renderGroup grouped)
         ++ [""]
 
+renderIncomeSummarySection :: Text -> Bool -> [IncomeEntry] -> [EriDetails] -> [Text]
+renderIncomeSummarySection _ False _ _ = []
+renderIncomeSummarySection targetCurrency True entries eris =
+  case aggregateTaxYearIncome entries eris of
+    [] ->
+      [ "Income Summary (Dividends, ERI & Interest):",
+        "  No matched dividend, ERI, or interest income recorded.",
+        ""
+      ]
+    summaries ->
+      let hasUnclass = any (\s -> roundToPence s.totalUnclassifiedDividends /= 0) summaries
+          hasWht = any (\s -> roundToPence s.totalWithholdingTax /= 0) summaries
+          headers =
+            ["Tax Year", "UK Divs", "Foreign Divs", "ERI"]
+              ++ ["Other Divs" | hasUnclass]
+              ++ ["Total Divs"]
+              ++ ["Foreign WHT" | hasWht]
+              ++ ["Interest"]
+          aligns = False : replicate (length headers - 1) True
+          mkRow s =
+            [ formatTaxYear s.taxYear,
+              formatMoney targetCurrency s.totalUkDividends,
+              formatMoney targetCurrency s.totalForeignDividendsCash,
+              formatMoney targetCurrency s.totalForeignDividendsEri
+            ]
+              ++ [formatMoney targetCurrency s.totalUnclassifiedDividends | hasUnclass]
+              ++ [formatMoney targetCurrency s.totalDividends]
+              ++ [formatMoney targetCurrency s.totalWithholdingTax | hasWht]
+              ++ [formatMoney targetCurrency s.totalInterest]
+          tableLines =
+            "Income Summary (Dividends, ERI & Interest):"
+              : renderAlignedTable aligns headers (map mkRow summaries) Nothing
+          foreignYears =
+            [ (s.taxYear, fBuckets)
+            | s <- summaries,
+              let fBuckets = [(code, b) | b <- s.dividendBuckets, ForeignOrigin code <- [b.origin]],
+              not (null fBuckets)
+            ]
+          formatForeignBucket (code, b) =
+            let parts =
+                  [formatMoney targetCurrency b.cashAmount <> " cash" | roundToPence b.cashAmount /= 0]
+                    ++ [formatMoney targetCurrency b.eriAmount <> " ERI" | roundToPence b.eriAmount /= 0]
+                bodyText = case parts of
+                  [single] -> single
+                  manyParts ->
+                    T.intercalate " + " manyParts
+                      <> " = "
+                      <> formatMoney targetCurrency (b.cashAmount + b.eriAmount)
+                whtSuffix
+                  | roundToPence b.withholdingTax /= 0 =
+                      " (WHT: " <> formatMoney targetCurrency b.withholdingTax <> ")"
+                  | otherwise = ""
+             in "      " <> code <> ": " <> bodyText <> whtSuffix
+          foreignSection
+            | null foreignYears = []
+            | otherwise =
+                ["", "  Foreign Dividends & ERI by Country (SA106):"]
+                  ++ concat
+                    [ ("    " <> formatTaxYear ty <> ":") : map formatForeignBucket fBuckets
+                    | (ty, fBuckets) <- foreignYears
+                    ]
+          unclassNote
+            | hasUnclass =
+                [ "  (Tip: tag dividend rows with '; isin:...' or '; country:...' to classify UK vs. foreign SA106)"
+                ]
+            | otherwise = []
+       in tableLines ++ foreignSection ++ unclassNote ++ [""]
+
 -- | Render a plain-text UK CGT report across a portfolio of one or more commodities,
--- applying any resolved offshore-fund ERI cost uplifts and displaying current market
+-- applying any resolved offshore-fund ERI cost uplifts, displaying current market
 -- values and unrealised gains/losses on non-empty final Section 104 pools when
--- @valuations@ are available.
-renderPortfolioTextReportWithDetails ::
+-- @valuations@ are available, and optionally including a per-tax-year dividend, ERI,
+-- interest, and foreign withholding tax summary when @includeIncome@ is 'True'.
+renderPortfolioTextReportWithIncome ::
   [Text] ->
   Text ->
   Map Text MarketValuation ->
   [ResolvedEri] ->
+  Bool ->
+  [IncomeEntry] ->
   [CgtRow] ->
   Either String [Text]
-renderPortfolioTextReportWithDetails requestedComms targetCurrency valuations eris rows =
+renderPortfolioTextReportWithIncome requestedComms targetCurrency valuations eris includeIncome incomeEntries rows =
   case calculatePortfolioCgtWithEri requestedComms eris rows of
     Left err -> Left (formatCalcError err)
     Right report
       | null report.commodities ->
           let title = "UK Capital Gains Tax Report"
               underline = T.replicate (T.length title) "="
-           in Right
+              incomeSection = renderIncomeSummarySection targetCurrency includeIncome incomeEntries report.eriEvents
+           in Right $
                 [ title,
                   underline,
                   "",
                   "No non-currency commodities found in matched accounts."
                 ]
+                  ++ if null incomeSection then [] else "" : incomeSection
       | otherwise ->
           let headerLines =
                 case report.commodities of
@@ -598,9 +679,10 @@ renderPortfolioTextReportWithDetails requestedComms targetCurrency valuations er
                   taxYearOf e.distributionDate `notElem` disposalYears
                 ]
               orphanErisSection = renderOrphanErisSection targetCurrency orphanEris
+              incomeSection = renderIncomeSummarySection targetCurrency includeIncome incomeEntries report.eriEvents
               body
                 | null report.taxYears =
-                    ["No disposals recorded.", ""] ++ orphanActionsSection ++ orphanErisSection
+                    ["No disposals recorded.", ""] ++ orphanActionsSection ++ orphanErisSection ++ incomeSection
                 | otherwise =
                     overviewSection
                       ++ concatMap
@@ -608,8 +690,23 @@ renderPortfolioTextReportWithDetails requestedComms targetCurrency valuations er
                         report.taxYears
                       ++ orphanActionsSection
                       ++ orphanErisSection
+                      ++ incomeSection
               footerLines = renderFinalPoolsSection targetCurrency valuations report.finalPools
            in Right (headerLines ++ [""] ++ body ++ footerLines)
+
+-- | Render a plain-text UK CGT report across a portfolio of one or more commodities,
+-- applying any resolved offshore-fund ERI cost uplifts and displaying current market
+-- values and unrealised gains/losses on non-empty final Section 104 pools when
+-- @valuations@ are available.
+renderPortfolioTextReportWithDetails ::
+  [Text] ->
+  Text ->
+  Map Text MarketValuation ->
+  [ResolvedEri] ->
+  [CgtRow] ->
+  Either String [Text]
+renderPortfolioTextReportWithDetails requestedComms targetCurrency valuations eris =
+  renderPortfolioTextReportWithIncome requestedComms targetCurrency valuations eris False []
 
 -- | Render a plain-text UK CGT report across a portfolio of one or more commodities,
 -- displaying current market values and unrealised gains/losses on non-empty final

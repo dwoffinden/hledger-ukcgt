@@ -79,6 +79,7 @@ import Hledger.Ukcgt.Eri
     loadEriFiles,
     resolveEriRecords,
   )
+import Hledger.Ukcgt.Income (IncomeEntry, extractIncomeEntries)
 import Hledger.Ukcgt.Types
   ( CgtRow (..),
     CommodityMeta (..),
@@ -96,7 +97,8 @@ data ExtractedPortfolio = ExtractedPortfolio
     rows :: [CgtRow],
     valuations :: Map CommoditySymbol MarketValuation,
     commodityMeta :: Map CommoditySymbol CommodityMeta,
-    resolvedEris :: [ResolvedEri]
+    resolvedEris :: [ResolvedEri],
+    incomeEntries :: [IncomeEntry]
   }
   deriving (Eq, Show)
 
@@ -341,7 +343,8 @@ extractJournalPortfolioWithEri opts eriRecords rawJournal =
           rows = rows,
           valuations = valuations,
           commodityMeta = commodityMeta,
-          resolvedEris = resolvedEris
+          resolvedEris = resolvedEris,
+          incomeEntries = []
         }
 
 -- | Extract resolved target commodities, chronological 'CgtRow's, latest @P@-directive
@@ -383,7 +386,16 @@ readJournalPortfolioData journalPath opts = do
     Left err -> pure (Left err)
     Right eriRecords -> do
       jRes <- runExceptT $ readJournalFile definputopts journalPath
-      pure $ fmap (extractJournalPortfolioWithEri opts eriRecords) jRes
+      pure $ do
+        rawJournal <- jRes
+        let basePortfolio = extractJournalPortfolioWithEri opts eriRecords rawJournal
+        if opts.includeIncome
+          then do
+            let journal = journalPostingsAddAccountTags rawJournal
+                oracle = journalPriceOracle False journal
+            incEntries <- extractIncomeEntries oracle opts basePortfolio.commodityMeta journal
+            Right basePortfolio {incomeEntries = incEntries}
+          else Right basePortfolio
 
 -- | Read a journal file from disk and extract resolved commodities, chronological 'CgtRow's,
 -- and latest @P@-directive 'MarketValuation's.

@@ -93,6 +93,13 @@ or outputs trade data compatible with external calculators:
   - Stock splits and consolidations are identified via `^equity:splits`, and
     unpriced grants/vests via an `^income` or `^equity` counter-posting without
     `@`/`@@` (explicit `@@ £0` stays £0).
+  - Opt-in `--income` summaries match `^income:dividends` and `^income:interest`
+    (excluding transactions whose asset postings belong only to wrappers
+    filtered out by `--account`), pair foreign withholding tax via
+    `^expenses:(taxes:withholding|government:deductible)`, and classify UK
+    (`SA100`) vs. foreign (`SA106`) dividends from transaction tags or declared
+    commodity ISINs (see
+    [Dividends & Foreign Withholding Tax](#dividends--foreign-withholding-tax)).
 - **UK calendar dates**: `hledger` transactions carry dates without timestamps,
   so same-day ([`s.105`](https://legislation.gov.uk/ukpga/1992/12/section/105)),
   [30-day B&B](https://legislation.gov.uk/ukpga/1992/12/section/106A), and
@@ -170,6 +177,34 @@ will look for a journal file in the `LEDGER_FILE` environment variable or at
 - `--no-eri`
   - Disable the compile-time default ERI directory (can still be combined with
     explicit `--eri-file` flags to load only your own ERI CSVs).
+- `--income`
+  - Opt-in per-tax-year **Income Summary** in `-o text` reports covering taxable
+    dividends (combined with offshore fund ERI), foreign withholding tax, and
+    interest across all tax years with activity (including the current tax year
+    YTD), respecting `--account` to exclude ISA/LISA/JISA/SIPP wrappers and
+    converting foreign-currency payments via `P` directives on the payment date.
+  - Classifies UK (`SA100`) vs. foreign dividends by country (`SA106`) using
+    the first matching source in order (see
+    [example](#dividends--foreign-withholding-tax)):
+    1. `; country:` tag on the transaction or posting (e.g. `GB`/`UK` vs. `US`),
+    1. `; isin:` tag on the transaction or posting (2-letter ISO 6166 domicile
+       prefix, e.g. `GB` for UK vs. `IE`/`JE`/`US`/`DE`),
+    1. `; ticker:` or `; commodity:` tag, looking up the `; isin:` declared on
+       that security's `commodity` directive,
+    1. leaf subaccount name (`:uk` / `:gb` as UK; otherwise shown as
+       unclassified).
+- `--dividends DIVIDENDS_REGEX`
+  - Case-insensitive regex for dividend income accounts (implies `--income`;
+    tax-exempt wrappers are excluded via `--account`).
+  - Default: `^income:dividends`
+- `--interest INTEREST_REGEX`
+  - Case-insensitive regex for interest income accounts (implies `--income`;
+    tax-exempt wrappers are excluded via `--account`).
+  - Default: `^income:interest`
+- `--withholding-tax WHT_REGEX`
+  - Case-insensitive regex for foreign withholding tax accounts paired with
+    dividend/interest transactions (implies `--income`).
+  - Default: `^expenses:(taxes:withholding|government:deductible)`
 - `-V, --version`
   - Show version information.
 - `-o, --output FORMAT`
@@ -367,6 +402,27 @@ commodity 1,000. WLDS  ; isin: IE00BF4RFH31, market: LSE
 commodity 1,000.00 VANGMSI
   ; Global Small-Cap Index Fund - Income
   ; isin: IE00B3X1LS57
+```
+
+#### Dividends & Foreign Withholding Tax
+
+When using `--income`, tag dividend transactions with `; isin:` (or `; ticker:`
+pointing to a `commodity` directive with `; isin:`, or `; country:` to override)
+so `hledger-ukcgt` splits UK (`SA100`) vs. foreign (`SA106`) dividends by
+country. Foreign-currency dividends and paired withholding tax postings are
+converted using `P` FX directives on the payment date:
+
+```journal
+; UK dividend (GB ISIN prefix -> SA100)
+2024-08-15 BT Group dividend  ; isin:GB0030913577, ticker:BT.A
+  assets:broker:freetrade       £50.00
+  income:dividends:taxable     -£50.00
+
+; Foreign USD dividend with 15% US withholding tax (US ISIN prefix -> SA106)
+2024-06-17 GOOG dividend  ; isin:US02079K1079, ticker:GOOG
+  assets:broker:MSSB                     $1.70
+  expenses:taxes:withholding:us          $0.30
+  income:dividends:taxable              -$2.00
 ```
 
 #### Foreign Currency Transactions
