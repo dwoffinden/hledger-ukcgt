@@ -297,6 +297,7 @@ optionsParser =
                   <*> switch
                     ( long "no-eri"
                         <> help "Disable built-in default Excess Reported Income (ERI) data"
+                        <> maybe internal (const mempty) defaultEriDir
                     )
               )
           <*> switch
