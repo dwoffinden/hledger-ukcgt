@@ -99,6 +99,8 @@ EXCEL_EPOCH = date(1899, 12, 30)
 CELL_REF_RE = re.compile(r"^([A-Z]+)\d+$")
 ETF_TICKER_RE = re.compile(r"\(([A-Z0-9]{3,6})\)$")
 DIV_TICKER_RE = re.compile(r"^DIV:\s+(?P<ticker>[A-Z0-9]+)\b")
+TRADE_DETAILS_RE = re.compile(r"^(?:Bought|Sold)\s+(?P<qty>[\d,.]+)\s+(?P<name>.+)$")
+UNSETTLED_WINDOW_DAYS = 10
 
 
 def _local_tag(tag: str) -> str:
@@ -482,6 +484,19 @@ def _dividend_comment(details: str) -> str | None:
     return f"ticker:{ticker}"
 
 
+def _parse_unsettled_trade(details: str, is_buy: bool) -> tuple[FundSpec, Decimal] | None:
+    m = TRADE_DETAILS_RE.match(details)
+    if not m:
+        return None
+    qty = Decimal(m.group("qty").replace(",", ""))
+    name = m.group("name").strip()
+    try:
+        fund = lookup_fund(name)
+    except KeyError:
+        return None
+    return fund, (qty if is_buy else -qty)
+
+
 def _pair_skipped_fee_indices(cash_rows: list[CashRow]) -> set[int]:
     skipped: set[int] = set()
     by_day: dict[tuple[str, date], list[int]] = {}
@@ -523,6 +538,11 @@ def _build_events(
         inv_by_acct.setdefault(inv.account, []).append(inv)
     used_inv: dict[str, set[int]] = {acct: set() for acct in inv_by_acct}
 
+    max_date = max(
+        [r.date for r in cash_rows] + [r.date for r in inv_rows],
+        default=date.min,
+    )
+
     events: list[_JournalEvent] = []
     for idx, c in enumerate(cash_rows):
         if idx in skipped_fees:
@@ -546,13 +566,47 @@ def _build_events(
                     continue
                 if (inv.quantity > 0) != is_buy:
                     continue
-                if abs((inv.date - c.date).days) > 10:
+                if abs((inv.date - c.date).days) > UNSETTLED_WINDOW_DAYS:
                     continue
                 best_j = j
                 break
 
             if best_j is None:
-                raise ValueError(f"No matching Investment Transaction for Cash row: {c}")
+                # UCITS ETFs appear in Cash Transactions on trade date, before settling
+                # (T+2) into Investment Transactions. Emit a best-effort entry for recent
+                # tail rows instead of crashing on a valid Vanguard export.
+                if (max_date - c.date).days > UNSETTLED_WINDOW_DAYS:
+                    raise ValueError(f"No matching Investment Transaction for Cash row: {c}")
+                parsed = _parse_unsettled_trade(details_stripped, is_buy)
+                if parsed is not None:
+                    fund, unit_delta = parsed
+                    events.append(
+                        _JournalEvent(
+                            primary_date=c.date,
+                            secondary_date=None,
+                            account=acct,
+                            cash_index=idx,
+                            description=details_stripped,
+                            cash_delta=c.amount,
+                            fund=fund,
+                            unit_delta=unit_delta,
+                            comment="unsettled",
+                        )
+                    )
+                else:
+                    events.append(
+                        _JournalEvent(
+                            primary_date=c.date,
+                            secondary_date=None,
+                            account=acct,
+                            cash_index=idx,
+                            description=details_stripped,
+                            cash_delta=c.amount,
+                            counterparty=cfg.transfers_account,
+                            comment="unsettled",
+                        )
+                    )
+                continue
             used.add(best_j)
             inv = candidates[best_j]
             if abs(abs(c.amount) - abs(inv.cost)) >= Decimal(10):
@@ -615,7 +669,11 @@ def _build_events(
         )
 
     for acct, candidates in inv_by_acct.items():
-        leftover = [inv for j, inv in enumerate(candidates) if j not in used_inv[acct]]
+        leftover = [
+            inv
+            for j, inv in enumerate(candidates)
+            if j not in used_inv[acct] and (max_date - inv.date).days > UNSETTLED_WINDOW_DAYS
+        ]
         if leftover:
             raise ValueError(f"Unmatched Investment Transactions in {acct}: {leftover}")
 
