@@ -28,11 +28,13 @@ import Hledger.Ukcgt.Types
   ( CommodityMeta (..),
     JournalWarning (..),
     Market (..),
+    formatHmrcCountry,
     isUkCountry,
     isinCountry,
     mkCountryCode,
     mkIsin,
     mkMarket,
+    toHmrcCountryCode,
     unCountryCode,
     unIsin,
   )
@@ -58,9 +60,15 @@ testDomainNewtypes =
     assertEqual "Rejects bad Luhn check digit" Nothing (mkIsin "IE00BF4RFH30")
     assertEqual "Rejects short ISIN" Nothing (mkIsin "IE00BF4RFH3")
     assertEqual "Rejects numeric country prefix" Nothing (mkIsin "1200BF4RFH31")
-    -- CountryCode
+    -- CountryCode & HMRC SA106 3-letter mapping
     assertEqual "Normalizes uk -> GB" (Just "GB") (unCountryCode <$> mkCountryCode " uk ")
     assertEqual "Normalizes us -> US" (Just "US") (unCountryCode <$> mkCountryCode "us")
+    assertEqual "Maps IE -> IRL" (Just "IRL") (toHmrcCountryCode <$> mkCountryCode "IE")
+    assertEqual "Maps US -> USA" (Just "USA") (toHmrcCountryCode <$> mkCountryCode "US")
+    assertEqual "Maps LU -> LUX" (Just "LUX") (toHmrcCountryCode <$> mkCountryCode "LU")
+    assertEqual "Maps DE -> DEU" (Just "DEU") (toHmrcCountryCode <$> mkCountryCode "DE")
+    assertEqual "Maps JE -> JEY" (Just "JEY") (toHmrcCountryCode <$> mkCountryCode "JE")
+    assertEqual "Maps XS (Euroclear) -> ZZZ" (Just "ZZZ (XS)") (formatHmrcCountry <$> mkCountryCode "XS")
     assertEqual "Rejects 3-letter code" Nothing (mkCountryCode "USA")
     assertEqual "Rejects digits" Nothing (mkCountryCode "U1")
     -- Market
@@ -295,12 +303,66 @@ testRenderIncomeAndEri =
     incOut <-
       either assertFailure pure $
         renderPortfolioTextReportWithIncome [] "£" Map.empty [] True [cashEntry] []
+    let incNorm = T.unwords (T.words (T.unlines incOut))
     assertBool
       "Opt-in --income renders Income Summary"
       (any ("Income Summary (Dividends, ERI & Interest):" `T.isInfixOf`) incOut)
     assertBool
-      "Opt-in --income renders SA106 country breakdown"
-      (any ("IE: £42.00 cash" `T.isInfixOf`) incOut)
+      "Opt-in --income renders SA106 Page F2 table with 3-letter HMRC country code IRL (IE)"
+      ("2024/25 IRL (IE) £42.00 £0.00 £42.00 £0.00" `T.isInfixOf` incNorm)
+    assertBool
+      "Notes SA100 TR3 Box 6 shortcut when foreign divs <= £500 with £0 WHT"
+      ("SA100 TR3 Box 6" `T.isInfixOf` incNorm)
+
+    -- Foreign interest split + >15% WHT DTA treaty-cap reminder (vs 15% US WHT tolerance)
+    let ukIntEntry =
+          cashEntry
+            { kind = InterestIncome,
+              origin = UkOrigin,
+              account = "income:interest:uk",
+              ticker = Nothing,
+              isin = Nothing,
+              grossAmount = 120,
+              withholdingTax = 0,
+              description = "UK savings interest"
+            }
+        usIntEntry =
+          ukIntEntry
+            { origin = ForeignOrigin (fromJust (mkCountryCode "US")),
+              account = "income:interest:us",
+              grossAmount = 35,
+              description = "USD sweep interest"
+            }
+        usDiv15 =
+          cashEntry
+            { origin = ForeignOrigin (fromJust (mkCountryCode "US")),
+              grossAmount = 157 / 10,
+              withholdingTax = 236 / 100,
+              description = "US 15% W-8BEN div (£2.36 on £15.70)"
+            }
+        deDiv26 =
+          cashEntry
+            { origin = ForeignOrigin (fromJust (mkCountryCode "DE")),
+              grossAmount = 100,
+              withholdingTax = 2638 / 100,
+              description = "German 26.375% WHT div"
+            }
+    mixedOut <-
+      either assertFailure pure $
+        renderPortfolioTextReportWithIncome [] "£" Map.empty [] True [ukIntEntry, usIntEntry, usDiv15, deDiv26] []
+    let mixedNorm = T.unwords (T.words (T.unlines mixedOut))
+    assertBool
+      "Splits UK Interest and Foreign Interest columns when foreign interest exists"
+      ("UK Interest Foreign Interest" `T.isInfixOf` mixedNorm)
+    assertBool
+      "Renders Foreign Interest by Country (SA106 Page F2) table with USA (US)"
+      ("Foreign Interest by Country (SA106 Page F2):" `T.isInfixOf` mixedNorm && "2024/25 USA (US) £35.00 £0.00" `T.isInfixOf` mixedNorm)
+    assertBool
+      "Notes SA100 TR3 Box 3 shortcut for untaxed foreign interest <= £2,000"
+      ("SA100 TR3 Box 3" `T.isInfixOf` mixedNorm)
+    assertBool
+      "Flags >15% WHT DTA cap on DEU (DE) without false-triggering on 15% USA (US)"
+      ("foreign tax exceeds 15% of gross on DEU (DE)" `T.isInfixOf` mixedNorm && not ("on DEU (DE), USA (US)" `T.isInfixOf` mixedNorm))
 
 testIncomeCliFlags :: TestTree
 testIncomeCliFlags =

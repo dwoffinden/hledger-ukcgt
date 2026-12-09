@@ -165,8 +165,8 @@ inc_out="$("${HLEDGER_UKCGT[@]}" -f "$top_journal" "${eri_args[@]}" --income -o 
 assert_contains "Native text --income: renders Income Summary table" "Income Summary (Dividends, ERI & Interest):" "$inc_out"
 assert_contains "Native text --income: 2023/24 IE VUSA dividend £42.00 + GIA interest £0.85" "2023/24 £0.00 £42.00 £0.00 £42.00 £0.85" "$inc_out"
 assert_contains "Native text --income: 2024/25 IE VUSA ERI £5.12" "2024/25 £0.00 £0.00 £5.12 £5.12 £0.00" "$inc_out"
-assert_contains "Native text --income: SA106 country breakdown for IE cash & ERI" "IE: £42.00 cash" "$inc_out"
-assert_contains "Native text --income: SA106 country breakdown for IE ERI" "IE: £5.12 ERI" "$inc_out"
+assert_contains "Native text --income: SA106 country breakdown for IE cash & ERI" "2023/24 IRL (IE) £42.00 £0.00 £42.00 £0.00" "$inc_out"
+assert_contains "Native text --income: SA106 country breakdown for IE ERI" "2024/25 IRL (IE) £0.00 £5.12 £5.12 £0.00" "$inc_out"
 
 # ── 6. cgtcalc verification on non-ERI OEIC (VGLS80A) ───────────────
 

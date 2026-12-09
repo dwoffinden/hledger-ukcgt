@@ -10,6 +10,7 @@ module Hledger.Ukcgt.Report.Text
 where
 
 import Data.Char (isAlpha)
+import Data.Containers.ListUtils (nubOrd)
 import Data.Function (on)
 import Data.List (groupBy, sortOn, transpose)
 import Data.Map.Strict (Map)
@@ -61,7 +62,7 @@ import Hledger.Ukcgt.TaxYear
     taxYearOf,
     taxYearStart,
   )
-import Hledger.Ukcgt.Types (CgtRow, JournalWarning, formatJournalWarning, unCountryCode)
+import Hledger.Ukcgt.Types (CgtRow, JournalWarning, formatHmrcCountry, formatJournalWarning)
 import Text.Printf (printf)
 
 formatUnitRate :: Text -> Rational -> Rational -> Text
@@ -186,21 +187,24 @@ formatEriEvent indent targetCurrency e =
         <> formatMoney targetCurrency e.poolCostAfter
         <> ")"
 
-renderAlignedTable :: [Bool] -> [Text] -> [[Text]] -> Maybe [Text] -> [Text]
-renderAlignedTable aligns headers rows mFooterRow =
+renderAlignedTableWithIndent :: Text -> [Bool] -> [Text] -> [[Text]] -> Maybe [Text] -> [Text]
+renderAlignedTableWithIndent indent aligns headers rows mFooterRow =
   let allRows = headers : rows ++ maybeToList mFooterRow
       colWidths = map (foldl' max 0 . map T.length) (transpose allRows)
       padCell isRight w txt =
         let pad = T.replicate (max 0 (w - T.length txt)) " "
          in if isRight then pad <> txt else txt <> pad
       formatRow cells =
-        T.stripEnd $ "  " <> T.intercalate "   " (zipWith3 padCell aligns colWidths cells)
+        T.stripEnd $ indent <> T.intercalate "   " (zipWith3 padCell aligns colWidths cells)
       sepRow =
-        "  " <> T.intercalate "   " [T.replicate w "-" | w <- colWidths]
+        indent <> T.intercalate "   " [T.replicate w "-" | w <- colWidths]
       footerLines = case mFooterRow of
         Nothing -> []
         Just fRow -> [sepRow, formatRow fRow]
    in [formatRow headers, sepRow] ++ map formatRow rows ++ footerLines
+
+renderAlignedTable :: [Bool] -> [Text] -> [[Text]] -> Maybe [Text] -> [Text]
+renderAlignedTable = renderAlignedTableWithIndent "  "
 
 renderPortfolioOverviewTable :: Text -> [PortfolioTaxYearSummary] -> [Text]
 renderPortfolioOverviewTable targetCurrency summaries =
@@ -638,14 +642,33 @@ renderIncomeSummarySection targetCurrency True entries eris =
         ""
       ]
     summaries ->
-      let hasUnclass = any (\s -> roundToPence s.totalUnclassifiedDividends /= 0) summaries
+      let sterling = isSterling targetCurrency
+          hasUnclass = any (\s -> roundToPence s.totalUnclassifiedDividends /= 0) summaries
           hasWht = any (\s -> roundToPence s.totalWithholdingTax /= 0) summaries
+          hasUkInt = any (\s -> roundToPence s.totalUkInterest /= 0) summaries
+          hasForeignInt = any (\s -> roundToPence s.totalForeignInterest /= 0) summaries
+          hasUnclassInt = any (\s -> roundToPence s.totalUnclassifiedInterest /= 0) summaries
+          splitInterestCols = hasForeignInt || (hasUkInt && hasUnclassInt)
+          interestHeaders
+            | splitInterestCols =
+                ["UK Interest" | hasUkInt || hasForeignInt]
+                  ++ ["Foreign Interest" | hasForeignInt]
+                  ++ ["Other Interest" | hasUnclassInt]
+            | hasUkInt && not hasUnclassInt = ["UK Interest"]
+            | otherwise = ["Interest"]
+          interestCells s
+            | splitInterestCols =
+                [formatMoney targetCurrency s.totalUkInterest | hasUkInt || hasForeignInt]
+                  ++ [formatMoney targetCurrency s.totalForeignInterest | hasForeignInt]
+                  ++ [formatMoney targetCurrency s.totalUnclassifiedInterest | hasUnclassInt]
+            | hasUkInt && not hasUnclassInt = [formatMoney targetCurrency s.totalUkInterest]
+            | otherwise = [formatMoney targetCurrency s.totalInterest]
           headers =
             ["Tax Year", "UK Divs", "Foreign Divs", "ERI"]
               ++ ["Other Divs" | hasUnclass]
               ++ ["Total Divs"]
               ++ ["Foreign WHT" | hasWht]
-              ++ ["Interest"]
+              ++ interestHeaders
           aligns = False : replicate (length headers - 1) True
           mkRow s =
             [ formatTaxYear s.taxYear,
@@ -656,45 +679,110 @@ renderIncomeSummarySection targetCurrency True entries eris =
               ++ [formatMoney targetCurrency s.totalUnclassifiedDividends | hasUnclass]
               ++ [formatMoney targetCurrency s.totalDividends]
               ++ [formatMoney targetCurrency s.totalWithholdingTax | hasWht]
-              ++ [formatMoney targetCurrency s.totalInterest]
+              ++ interestCells s
           tableLines =
             "Income Summary (Dividends, ERI & Interest):"
               : renderAlignedTable aligns headers (map mkRow summaries) Nothing
-          foreignYears =
-            [ (s.taxYear, fBuckets)
+          hasAnyUkDiv = any (\s -> roundToPence s.totalUkDividends /= 0) summaries
+          hasAnyDomesticInt =
+            any (\s -> roundToPence (s.totalUkInterest + s.totalUnclassifiedInterest) /= 0) summaries
+          tr3DomesticNote
+            | sterling && (hasAnyUkDiv || hasAnyDomesticInt) =
+                ["  (SA100 TR3: UK Divs -> Box 4 shares / Box 5 AUTs & OEICs; untaxed UK interest -> Box 2)"]
+            | otherwise = []
+          eligibleBox6 s =
+            let forDivGross = s.totalForeignDividendsCash + s.totalForeignDividendsEri
+                divWht = sum [roundToPence b.withholdingTax | b <- s.dividendBuckets]
+             in roundToPence forDivGross > 0 && forDivGross <= 500 && divWht == 0
+          tr3Box6Note
+            | sterling && any eligibleBox6 summaries =
+                ["  (Note: foreign dividends <= £500 with no WHT can go in SA100 TR3 Box 6 if SA106 is not otherwise needed)"]
+            | otherwise = []
+          foreignDivRows =
+            [ (s.taxYear, code, b)
             | s <- summaries,
-              let fBuckets = [(unCountryCode code, b) | b <- s.dividendBuckets, ForeignOrigin code <- [b.origin]],
-              not (null fBuckets)
+              b <- s.dividendBuckets,
+              ForeignOrigin code <- [b.origin]
             ]
-          formatForeignBucket (code, b) =
-            let parts =
-                  [formatMoney targetCurrency b.cashAmount <> " cash" | roundToPence b.cashAmount /= 0]
-                    ++ [formatMoney targetCurrency b.eriAmount <> " ERI" | roundToPence b.eriAmount /= 0]
-                bodyText = case parts of
-                  [single] -> single
-                  manyParts ->
-                    T.intercalate " + " manyParts
-                      <> " = "
-                      <> formatMoney targetCurrency (b.cashAmount + b.eriAmount)
-                whtSuffix
-                  | roundToPence b.withholdingTax /= 0 =
-                      " (WHT: " <> formatMoney targetCurrency b.withholdingTax <> ")"
-                  | otherwise = ""
-             in "      " <> code <> ": " <> bodyText <> whtSuffix
-          foreignSection
-            | null foreignYears = []
+          foreignDivSection
+            | null foreignDivRows = []
             | otherwise =
-                ["", "  Foreign Dividends & ERI by Country (SA106):"]
-                  ++ concat
-                    [ ("    " <> formatTaxYear ty <> ":") : map formatForeignBucket fBuckets
-                    | (ty, fBuckets) <- foreignYears
+                [ "",
+                  "  Foreign Dividends & ERI by Country (SA106 Page F2):"
+                ]
+                  ++ renderAlignedTableWithIndent
+                    "    "
+                    [False, False, True, True, True, True]
+                    ["Tax Year", "Country (Col A)", "Cash Divs", "ERI", "Gross (Col B)", "Foreign Tax (Col C)"]
+                    [ [ formatTaxYear ty,
+                        formatHmrcCountry code,
+                        formatMoney targetCurrency b.cashAmount,
+                        formatMoney targetCurrency b.eriAmount,
+                        formatMoney targetCurrency (b.cashAmount + b.eriAmount),
+                        formatMoney targetCurrency b.withholdingTax
+                      ]
+                    | (ty, code, b) <- foreignDivRows
                     ]
+                    Nothing
+          foreignIntRows =
+            [ (s.taxYear, code, b)
+            | s <- summaries,
+              b <- s.interestBuckets,
+              ForeignOrigin code <- [b.origin]
+            ]
+          eligibleBox3 s =
+            let intWht = sum [roundToPence b.withholdingTax | b <- s.interestBuckets]
+             in roundToPence s.totalForeignInterest > 0 && s.totalForeignInterest <= 2000 && intWht == 0
+          foreignIntSection
+            | null foreignIntRows = []
+            | otherwise =
+                [ "",
+                  "  Foreign Interest by Country (SA106 Page F2):"
+                ]
+                  ++ renderAlignedTableWithIndent
+                    "    "
+                    [False, False, True, True]
+                    ["Tax Year", "Country (Col A)", "Gross (Col B)", "Foreign Tax (Col C)"]
+                    [ [ formatTaxYear ty,
+                        formatHmrcCountry code,
+                        formatMoney targetCurrency b.cashAmount,
+                        formatMoney targetCurrency b.withholdingTax
+                      ]
+                    | (ty, code, b) <- foreignIntRows
+                    ]
+                    Nothing
+                  ++ [ "  (Note: untaxed foreign interest <= £2,000 can go in SA100 TR3 Box 3 if SA106 is not otherwise needed)"
+                     | sterling && any eligibleBox3 summaries
+                     ]
+          exceeds15Pct b =
+            let gross = b.cashAmount + b.eriAmount
+             in gross > 0 && roundToPence b.withholdingTax > roundToPence (gross * (15 / 100)) + (1 / 100)
+          highWhtCountries =
+            nubOrd
+              [ formatHmrcCountry code
+              | (_, code, b) <- foreignDivRows ++ foreignIntRows,
+                exceeds15Pct b
+              ]
+          highWhtNote
+            | null highWhtCountries = []
+            | otherwise =
+                [ "  (Note: foreign tax exceeds 15% of gross on "
+                    <> T.intercalate ", " highWhtCountries
+                    <> " — FTCR on SA106 is capped at the UK DTA treaty rate)"
+                ]
           unclassNote
             | hasUnclass =
                 [ "  (Tip: tag dividend rows with '; isin:...' or '; country:...' to classify UK vs. foreign SA106)"
                 ]
             | otherwise = []
-       in tableLines ++ foreignSection ++ unclassNote ++ [""]
+       in tableLines
+            ++ tr3DomesticNote
+            ++ tr3Box6Note
+            ++ foreignDivSection
+            ++ foreignIntSection
+            ++ highWhtNote
+            ++ unclassNote
+            ++ [""]
 
 renderWarningsSection :: [JournalWarning] -> [Text]
 renderWarningsSection [] = []

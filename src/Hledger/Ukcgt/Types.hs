@@ -4,6 +4,8 @@ module Hledger.Ukcgt.Types
     unCountryCode,
     mkCountryCode,
     isUkCountry,
+    toHmrcCountryCode,
+    formatHmrcCountry,
     Isin,
     unIsin,
     mkIsin,
@@ -27,6 +29,7 @@ module Hledger.Ukcgt.Types
   )
 where
 
+import qualified Country
 import Data.Char (digitToInt, isAsciiUpper, isDigit, ord)
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -55,6 +58,23 @@ mkCountryCode raw =
 -- | Whether a 'CountryCode' represents the United Kingdom (@"GB"@).
 isUkCountry :: CountryCode -> Bool
 isUkCountry (CountryCode c) = c == "GB"
+
+-- | Map a 2-letter ISO 3166-1 alpha-2 'CountryCode' to HMRC's 3-letter @SA106@
+-- country/territory code via @country@ ('Country.decodeAlphaTwo' / 'Country.alphaThreeUpper'),
+-- falling back to @"XKX"@ for Kosovo and @"ZZZ"@ (@"None of the above"@) for supranational
+-- ISIN prefixes such as Euroclear @"XS"@.
+toHmrcCountryCode :: CountryCode -> Text
+toHmrcCountryCode (CountryCode c) =
+  case Country.decodeAlphaTwo c of
+    Just country -> Country.alphaThreeUpper country
+    Nothing
+      | c == "XK" -> "XKX"
+      | otherwise -> "ZZZ"
+
+-- | Render a 'CountryCode' for @SA106@ tables as @"AAA (AA)"@ (e.g. @"IRL (IE)"@, @"USA (US)"@).
+formatHmrcCountry :: CountryCode -> Text
+formatHmrcCountry cc =
+  toHmrcCountryCode cc <> " (" <> unCountryCode cc <> ")"
 
 -- | Validated 12-character ISO 6166 International Securities Identification Number (ISIN)
 -- with verified Luhn check digit (e.g. @"IE00BF4RFH31"@).
