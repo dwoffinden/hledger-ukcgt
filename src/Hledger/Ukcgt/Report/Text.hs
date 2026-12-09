@@ -1,6 +1,8 @@
--- | Plain-text UK Capital Gains Tax report rendering (@-o text@).
+-- | Plain-text and subtly ANSI-styled UK Capital Gains Tax report rendering (@-o text@).
 module Hledger.Ukcgt.Report.Text
-  ( renderPortfolioTextReportWithIncomeAndWarnings,
+  ( TextStyle (..),
+    renderPortfolioTextReportStyled,
+    renderPortfolioTextReportWithIncomeAndWarnings,
     renderPortfolioTextReportWithIncome,
     renderPortfolioTextReportWithDetails,
     renderPortfolioTextReportWithPrices,
@@ -19,6 +21,8 @@ import Data.Maybe (isJust, maybeToList)
 import Data.Ratio (denominator, numerator)
 import Data.Text (Text)
 import qualified Data.Text as T
+import qualified Data.Text.Lazy as TL
+import qualified Data.Text.Lazy.Builder as TB
 import Hledger.Ukcgt.Calc (calculatePortfolioCgtWithEri)
 import Hledger.Ukcgt.Calc.Types
   ( CommodityYearPool (..),
@@ -63,29 +67,126 @@ import Hledger.Ukcgt.TaxYear
     taxYearStart,
   )
 import Hledger.Ukcgt.Types (CgtRow, JournalWarning, formatHmrcCountry, formatJournalWarning)
+import Prettyprinter
+  ( Doc,
+    LayoutOptions (..),
+    PageWidth (..),
+    SimpleDocStream (..),
+    annotate,
+    layoutPretty,
+    pretty,
+  )
+import qualified Prettyprinter.Render.Text as RenderText
+import System.Console.ANSI
+  ( Color (..),
+    ColorIntensity (..),
+    ConsoleIntensity (..),
+    ConsoleLayer (..),
+    SGR (..),
+    setSGRCode,
+  )
 import Text.Printf (printf)
 
-formatUnitRate :: Text -> Rational -> Rational -> Text
-formatUnitRate targetCurrency totalAmount qty
-  | qty <= 0 = ""
-  | otherwise = " [@ " <> formatMoney targetCurrency (totalAmount / qty) <> "/share]"
+-- | Semantic terminal styling annotations for @-o text@ reports.
+-- Kept deliberately subtle and strictly within standard 16-colour + intensity attributes
+-- (including theme-safe 'FaintIntensity' dim) so light and dark terminal themes remain legible.
+--
+-- TODO: Switch from our custom 'renderAnsiStrict' 'SimpleDocStream' interpreter to
+-- @prettyprinter-ansi-terminal@ once upstream @AnsiStyle@ supports @FaintIntensity@ (@SGR 2@).
+data TextStyle
+  = StyleBold
+  | StyleDim
+  | StyleGain
+  | StyleLoss
+  | StyleWarning
+  deriving (Eq, Show)
+
+styleToSgr :: TextStyle -> [SGR]
+styleToSgr StyleBold = [SetConsoleIntensity BoldIntensity]
+styleToSgr StyleDim = [SetConsoleIntensity FaintIntensity]
+styleToSgr StyleGain = [SetColor Foreground Dull Green]
+styleToSgr StyleLoss = [SetColor Foreground Dull Red]
+styleToSgr StyleWarning = [SetConsoleIntensity BoldIntensity, SetColor Foreground Dull Yellow]
+
+renderDocLine :: Bool -> Doc TextStyle -> Text
+renderDocLine False = RenderText.renderStrict . layoutPretty (LayoutOptions Unbounded)
+renderDocLine True = renderAnsiStrict . layoutPretty (LayoutOptions Unbounded)
+
+renderAnsiStrict :: SimpleDocStream TextStyle -> Text
+renderAnsiStrict = TL.toStrict . TB.toLazyText . go []
+  where
+    sgrForStack [] = TB.fromString (setSGRCode [Reset])
+    sgrForStack stk =
+      TB.fromString (setSGRCode (Reset : concatMap styleToSgr (reverse stk)))
+
+    go _ SFail = mempty
+    go _ SEmpty = mempty
+    go stk (SChar c rest) = TB.singleton c <> go stk rest
+    go stk (SText _ t rest) = TB.fromText t <> go stk rest
+    go stk (SLine i rest) = TB.singleton '\n' <> TB.fromText (T.replicate i " ") <> go stk rest
+    go stk (SAnnPush st rest) =
+      TB.fromString (setSGRCode (styleToSgr st)) <> go (st : stk) rest
+    go stk (SAnnPop rest) =
+      let stk' = drop 1 stk
+       in sgrForStack stk' <> go stk' rest
+
+plain :: Text -> Doc TextStyle
+plain = pretty
+
+styledText :: Maybe TextStyle -> Text -> Doc TextStyle
+styledText Nothing t = pretty t
+styledText (Just st) t
+  | T.null t = mempty
+  | otherwise = annotate st (pretty t)
+
+boldDoc :: Text -> Doc TextStyle
+boldDoc = styledText (Just StyleBold)
+
+dimDoc :: Text -> Doc TextStyle
+dimDoc = styledText (Just StyleDim)
+
+warnDoc :: Text -> Doc TextStyle
+warnDoc = styledText (Just StyleWarning)
+
+gainStyle :: Rational -> Maybe TextStyle
+gainStyle amt
+  | roundToPence amt > 0 = Just StyleGain
+  | otherwise = Nothing
+
+lossStyle :: Rational -> Maybe TextStyle
+lossStyle amt
+  | roundToPence amt > 0 = Just StyleLoss
+  | otherwise = Nothing
+
+signedStyle :: Rational -> Maybe TextStyle
+signedStyle amt
+  | roundToPence amt > 0 = Just StyleGain
+  | roundToPence amt < 0 = Just StyleLoss
+  | otherwise = Nothing
+
+formatUnitRateDoc :: Text -> Rational -> Rational -> Doc TextStyle
+formatUnitRateDoc targetCurrency totalAmount qty
+  | qty <= 0 = mempty
+  | otherwise = dimDoc (" [@ " <> formatMoney targetCurrency (totalAmount / qty) <> "/share]")
 
 formatSignedMoney :: Text -> Rational -> Text
 formatSignedMoney targetCurrency amount
   | roundToPence amount > 0 = "+" <> formatMoney targetCurrency amount
   | otherwise = formatMoney targetCurrency amount
 
-formatPool :: Text -> Text -> S104Pool -> Text
-formatPool commodity targetCurrency pool =
-  formatShareQty pool.qty
-    <> " "
-    <> commodity
-    <> " (cost "
-    <> formatMoney targetCurrency pool.cost
-    <> ")"
-    <> formatUnitRate targetCurrency pool.cost pool.qty
+formatPoolDoc :: Text -> Text -> S104Pool -> Doc TextStyle
+formatPoolDoc commodity targetCurrency pool =
+  plain
+    ( formatShareQty pool.qty
+        <> " "
+        <> commodity
+        <> " (cost "
+        <> formatMoney targetCurrency pool.cost
+        <> ")"
+    )
+    <> formatUnitRateDoc targetCurrency pool.cost pool.qty
 
-formatCorporateAction :: Text -> CorporateAction -> Text
+formatCorporateAction :: Text -> CorporateAction -> Doc TextStyle
 formatCorporateAction targetCurrency (RestructuringAction r) =
   let ratio = r.newQty / r.oldQty
       n = numerator ratio
@@ -94,23 +195,25 @@ formatCorporateAction targetCurrency (RestructuringAction r) =
         | ratio > 1 = "split"
         | ratio < 1 = "consolidation"
         | otherwise = "restructuring"
-   in "  - "
-        <> T.pack (show r.date)
-        <> ": "
-        <> T.pack (show n)
-        <> ":"
-        <> T.pack (show d)
-        <> " "
-        <> kindLabel
-        <> " (S104 pool: "
-        <> formatShareQty r.oldPoolQty
-        <> " -> "
-        <> formatShareQty r.newPoolQty
-        <> " "
-        <> r.commodity
-        <> ", cost "
-        <> formatMoney targetCurrency r.poolCost
-        <> " unchanged)"
+   in plain
+        ( "  - "
+            <> T.pack (show r.date)
+            <> ": "
+            <> T.pack (show n)
+            <> ":"
+            <> T.pack (show d)
+            <> " "
+            <> kindLabel
+            <> " (S104 pool: "
+            <> formatShareQty r.oldPoolQty
+            <> " -> "
+            <> formatShareQty r.newPoolQty
+            <> " "
+            <> r.commodity
+            <> ", cost "
+            <> formatMoney targetCurrency r.poolCost
+            <> " unchanged)"
+        )
 formatCorporateAction targetCurrency (SpinOffAction s) =
   let childPct :: Double
       childPct
@@ -121,29 +224,31 @@ formatCorporateAction targetCurrency (SpinOffAction s) =
         | s.parentOldCost > 0 = fromRational ((s.parentNewCost / s.parentOldCost) * 100)
         | otherwise = 100
       pctText = T.pack (printf "%.2f%% / %.2f%%" parentPct childPct)
-   in "  - "
-        <> T.pack (show s.date)
-        <> ": Spin-off "
-        <> formatShareQty s.qty
-        <> " "
-        <> s.commodity
-        <> " from "
-        <> formatShareQty s.parentQty
-        <> " "
-        <> s.parentCommodity
-        <> " (cost "
-        <> formatMoney targetCurrency s.parentOldCost
-        <> " -> "
-        <> formatMoney targetCurrency s.parentNewCost
-        <> " "
-        <> s.parentCommodity
-        <> " + "
-        <> formatMoney targetCurrency s.apportionedCost
-        <> " "
-        <> s.commodity
-        <> ", "
-        <> pctText
-        <> ")"
+   in plain
+        ( "  - "
+            <> T.pack (show s.date)
+            <> ": Spin-off "
+            <> formatShareQty s.qty
+            <> " "
+            <> s.commodity
+            <> " from "
+            <> formatShareQty s.parentQty
+            <> " "
+            <> s.parentCommodity
+            <> " (cost "
+            <> formatMoney targetCurrency s.parentOldCost
+            <> " -> "
+            <> formatMoney targetCurrency s.parentNewCost
+            <> " "
+            <> s.parentCommodity
+            <> " + "
+            <> formatMoney targetCurrency s.apportionedCost
+            <> " "
+            <> s.commodity
+            <> ", "
+            <> pctText
+            <> ")"
+        )
 
 formatMatchRule :: MatchRule -> Text
 formatMatchRule SameDay = "Same-day (s.105)"
@@ -157,7 +262,7 @@ formatCurrencyRate curr rate =
         | otherwise = curr
    in prefix <> formatShareQty rate
 
-formatEriEvent :: Text -> Text -> EriDetails -> Text
+formatEriEvent :: Text -> Text -> EriDetails -> Doc TextStyle
 formatEriEvent indent targetCurrency e =
   let rateText
         | e.originalCurrency == targetCurrencyIsoCode targetCurrency =
@@ -166,47 +271,86 @@ formatEriEvent indent targetCurrency e =
             formatCurrencyRate e.originalCurrency e.eriPerUnitOriginal
               <> " -> "
               <> formatCurrencyRate targetCurrency e.eriPerUnitTarget
-   in indent
-        <> "- "
-        <> T.pack (show e.distributionDate)
-        <> " (period end "
-        <> T.pack (show e.reportingPeriodEnd)
-        <> "): "
-        <> e.commodity
-        <> " ("
-        <> e.isin
-        <> ") "
-        <> formatShareQty e.unitsHeld
-        <> " units @ "
-        <> rateText
-        <> "/unit -> +"
-        <> formatMoney targetCurrency e.totalEri
-        <> " S104 cost ("
-        <> formatMoney targetCurrency e.poolCostBefore
-        <> " -> "
-        <> formatMoney targetCurrency e.poolCostAfter
-        <> ")"
+   in plain
+        ( indent
+            <> "- "
+            <> T.pack (show e.distributionDate)
+            <> " (period end "
+            <> T.pack (show e.reportingPeriodEnd)
+            <> "): "
+            <> e.commodity
+            <> " ("
+            <> e.isin
+            <> ") "
+            <> formatShareQty e.unitsHeld
+            <> " units @ "
+            <> rateText
+            <> "/unit -> +"
+            <> formatMoney targetCurrency e.totalEri
+            <> " S104 cost ("
+            <> formatMoney targetCurrency e.poolCostBefore
+            <> " -> "
+            <> formatMoney targetCurrency e.poolCostAfter
+            <> ")"
+        )
 
-renderAlignedTableWithIndent :: Text -> [Bool] -> [Text] -> [[Text]] -> Maybe [Text] -> [Text]
+data StyledCell = StyledCell
+  { text :: Text,
+    style :: Maybe TextStyle
+  }
+
+plainCell :: Text -> StyledCell
+plainCell t = StyledCell {text = t, style = Nothing}
+
+styledCell :: Maybe TextStyle -> Text -> StyledCell
+styledCell st t = StyledCell {text = t, style = st}
+
+joinWithGap :: [Doc TextStyle] -> Doc TextStyle
+joinWithGap [] = mempty
+joinWithGap (d : ds) = foldl' (\acc x -> acc <> plain "   " <> x) d ds
+
+renderAlignedTableWithIndent ::
+  Text ->
+  [Bool] ->
+  [Text] ->
+  [[StyledCell]] ->
+  Maybe [StyledCell] ->
+  [Doc TextStyle]
 renderAlignedTableWithIndent indent aligns headers rows mFooterRow =
-  let allRows = headers : rows ++ maybeToList mFooterRow
-      colWidths = map (foldl' max 0 . map T.length) (transpose allRows)
-      padCell isRight w txt =
-        let pad = T.replicate (max 0 (w - T.length txt)) " "
-         in if isRight then pad <> txt else txt <> pad
-      formatRow cells =
-        T.stripEnd $ indent <> T.intercalate "   " (zipWith3 padCell aligns colWidths cells)
-      sepRow =
-        indent <> T.intercalate "   " [T.replicate w "-" | w <- colWidths]
-      footerLines = case mFooterRow of
+  let headerCells = map plainCell headers
+      allRows = headerCells : rows ++ maybeToList mFooterRow
+      colWidths = map (foldl' max 0 . map (T.length . (.text))) (transpose allRows)
+      totalRuleWidth
+        | null colWidths = 0
+        | otherwise = sum colWidths + 3 * (length colWidths - 1)
+      sepRow = plain indent <> dimDoc (T.replicate totalRuleWidth "─")
+      formatRow wrapRow cells =
+        let indexed = zip [1 :: Int ..] (zip3 aligns colWidths cells)
+            nonEmptyIdxs = [idx | (idx, (_, _, c)) <- indexed, not (T.null c.text)]
+         in case nonEmptyIdxs of
+              [] -> mempty
+              _ ->
+                let lastIdx = foldl' max 0 nonEmptyIdxs
+                    active = take lastIdx indexed
+                    renderCol (idx, (isRight, w, c))
+                      | isRight = pad <> body
+                      | idx == lastIdx = body
+                      | otherwise = body <> pad
+                      where
+                        pad = plain (T.replicate (max 0 (w - T.length c.text)) " ")
+                        body = styledText c.style c.text
+                 in plain indent <> wrapRow (joinWithGap (map renderCol active))
+      footerDocs = case mFooterRow of
         Nothing -> []
-        Just fRow -> [sepRow, formatRow fRow]
-   in [formatRow headers, sepRow] ++ map formatRow rows ++ footerLines
+        Just fRow -> [sepRow, formatRow (annotate StyleBold) fRow]
+   in [formatRow (annotate StyleBold) headerCells, sepRow]
+        ++ map (formatRow id) rows
+        ++ footerDocs
 
-renderAlignedTable :: [Bool] -> [Text] -> [[Text]] -> Maybe [Text] -> [Text]
+renderAlignedTable :: [Bool] -> [Text] -> [[StyledCell]] -> Maybe [StyledCell] -> [Doc TextStyle]
 renderAlignedTable = renderAlignedTableWithIndent "  "
 
-renderPortfolioOverviewTable :: Text -> [PortfolioTaxYearSummary] -> [Text]
+renderPortfolioOverviewTable :: Text -> [PortfolioTaxYearSummary] -> [Doc TextStyle]
 renderPortfolioOverviewTable targetCurrency summaries =
   let aligns = [False, True, True, True, True, True, True, True]
       headers =
@@ -221,64 +365,75 @@ renderPortfolioOverviewTable targetCurrency summaries =
         ]
       mkRow ptys =
         let taxableCell
-              | not (isSterling targetCurrency) = "n/a"
+              | not (isSterling targetCurrency) = styledCell (Just StyleDim) "n/a"
               | otherwise =
-                  maybe "unknown" (formatMoney targetCurrency) ptys.taxableGain
-         in [ formatTaxYear ptys.taxYear,
-              T.pack (show ptys.disposalCount),
-              formatMoney targetCurrency ptys.grossProceeds,
-              formatMoney targetCurrency ptys.allowableCosts,
-              formatMoney targetCurrency ptys.totalGains,
-              formatMoney targetCurrency ptys.totalLosses,
-              formatMoney targetCurrency ptys.netGain,
+                  maybe
+                    (styledCell (Just StyleDim) "unknown")
+                    (plainCell . formatMoney targetCurrency)
+                    ptys.taxableGain
+         in [ plainCell (formatTaxYear ptys.taxYear),
+              plainCell (T.pack (show ptys.disposalCount)),
+              plainCell (formatMoney targetCurrency ptys.grossProceeds),
+              plainCell (formatMoney targetCurrency ptys.allowableCosts),
+              styledCell (gainStyle ptys.totalGains) (formatMoney targetCurrency ptys.totalGains),
+              styledCell (lossStyle ptys.totalLosses) (formatMoney targetCurrency ptys.totalLosses),
+              styledCell (signedStyle ptys.netGain) (formatMoney targetCurrency ptys.netGain),
               taxableCell
             ]
-   in ("Overview Across Tax Years:" : renderAlignedTable aligns headers (map mkRow summaries) Nothing)
-        ++ [""]
+   in (boldDoc "Overview Across Tax Years:" : renderAlignedTable aligns headers (map mkRow summaries) Nothing)
+        ++ [mempty]
 
-renderDisposal :: Text -> (Int, MatchedDisposal) -> [Text]
+renderDisposal :: Text -> (Int, MatchedDisposal) -> [Doc TextStyle]
 renderDisposal targetCurrency (idx, disp) =
   let dispCostsSuffix
         | roundToPence disp.disposalCosts == 0 = ""
         | otherwise = " (disposal costs: " <> formatMoney targetCurrency disp.disposalCosts <> ")"
       headerLine =
-        "  "
-          <> T.pack (show idx)
-          <> ". "
-          <> T.pack (show disp.date)
-          <> ": Sold "
-          <> formatShareQty disp.qty
-          <> " "
-          <> disp.commodity
-          <> " for "
-          <> formatMoney targetCurrency disp.grossProceeds
-          <> dispCostsSuffix
-          <> formatUnitRate targetCurrency disp.grossProceeds disp.qty
+        plain
+          ( "  "
+              <> T.pack (show idx)
+              <> ". "
+              <> T.pack (show disp.date)
+              <> ": Sold "
+              <> formatShareQty disp.qty
+              <> " "
+              <> disp.commodity
+              <> " for "
+              <> formatMoney targetCurrency disp.grossProceeds
+              <> dispCostsSuffix
+          )
+          <> formatUnitRateDoc targetCurrency disp.grossProceeds disp.qty
       matchLines =
-        [ "       - "
-            <> formatMatchRule piece.rule
-            <> ": "
-            <> formatShareQty piece.qty
-            <> " "
-            <> disp.commodity
-            <> " (cost "
-            <> formatMoney targetCurrency piece.acquisitionCost
-            <> ")"
-            <> formatUnitRate targetCurrency piece.acquisitionCost piece.qty
+        [ plain
+            ( "       - "
+                <> formatMatchRule piece.rule
+                <> ": "
+                <> formatShareQty piece.qty
+                <> " "
+                <> disp.commodity
+                <> " (cost "
+                <> formatMoney targetCurrency piece.acquisitionCost
+                <> ")"
+            )
+            <> formatUnitRateDoc targetCurrency piece.acquisitionCost piece.qty
         | piece <- disp.matches
         ]
       gl = disposalGainLoss disp
-      glText
-        | roundToPence gl < 0 = "Loss: " <> formatMoney targetCurrency (negate gl)
-        | otherwise = "Gain: " <> formatMoney targetCurrency gl
+      glDoc
+        | roundToPence gl < 0 =
+            styledText (Just StyleLoss) ("Loss: " <> formatMoney targetCurrency (negate gl))
+        | otherwise =
+            styledText (gainStyle gl) ("Gain: " <> formatMoney targetCurrency gl)
       costGainLine =
-        "     Allowable cost: "
-          <> formatMoney targetCurrency (disposalAllowableCost disp)
-          <> " | "
-          <> glText
+        plain
+          ( "     Allowable cost: "
+              <> formatMoney targetCurrency (disposalAllowableCost disp)
+              <> " | "
+          )
+          <> glDoc
       poolAfterLine =
-        "     S104 pool after: " <> formatPool disp.commodity targetCurrency disp.poolAfter
-   in [headerLine, "     Matched:"] ++ matchLines ++ [costGainLine, poolAfterLine]
+        plain "     S104 pool after: " <> formatPoolDoc disp.commodity targetCurrency disp.poolAfter
+   in [headerLine, plain "     Matched:"] ++ matchLines ++ [costGainLine, poolAfterLine]
 
 hasPortfolioPennyRoundingDrift :: PortfolioTaxYearSummary -> Bool
 hasPortfolioPennyRoundingDrift ptys =
@@ -292,27 +447,29 @@ hasPortfolioPennyRoundingDrift ptys =
         || rGains /= roundToPence ptys.totalGains
         || rLosses /= roundToPence ptys.totalLosses
 
-formatCrossYearBnbNote :: Text -> TaxYear -> CommodityYearPool -> [Text]
+formatCrossYearBnbNote :: Text -> TaxYear -> CommodityYearPool -> [Doc TextStyle]
 formatCrossYearBnbNote indent ty cyp
   | cyp.physicalClosingQty /= cyp.closingPool.qty =
       let diff = abs (cyp.closingPool.qty - cyp.physicalClosingQty)
           endDayText = T.pack (show (taxYearEnd ty))
-       in [ indent
-              <> "(held on "
-              <> endDayText
-              <> ": "
-              <> formatShareQty cyp.physicalClosingQty
-              <> " "
-              <> cyp.commodity
-              <> "; "
-              <> formatShareQty diff
-              <> " "
-              <> cyp.commodity
-              <> " matched via B&B after 5 April)"
+       in [ plain indent
+              <> dimDoc
+                ( "(held on "
+                    <> endDayText
+                    <> ": "
+                    <> formatShareQty cyp.physicalClosingQty
+                    <> " "
+                    <> cyp.commodity
+                    <> "; "
+                    <> formatShareQty diff
+                    <> " "
+                    <> cyp.commodity
+                    <> " matched via B&B after 5 April)"
+                )
           ]
   | otherwise = []
 
-renderAllowanceInfo :: Text -> PortfolioTaxYearSummary -> (Text, Text, [Text])
+renderAllowanceInfo :: Text -> PortfolioTaxYearSummary -> (Text, Text, [Doc TextStyle])
 renderAllowanceInfo targetCurrency ptys
   | not (isSterling targetCurrency) =
       ( "n/a (target currency is not GBP/£)",
@@ -324,7 +481,7 @@ renderAllowanceInfo targetCurrency ptys
         (Just aea, Just taxable) ->
           ( formatMoney targetCurrency aea,
             formatMoney targetCurrency taxable,
-            ["  (* assuming no other chargeable disposals or losses)"]
+            [plain "  " <> dimDoc "(* assuming no other chargeable disposals or losses)"]
           )
         _ ->
           ( "unknown (outside 2008/09-2026/27)",
@@ -332,9 +489,9 @@ renderAllowanceInfo targetCurrency ptys
             []
           )
 
-renderClosingPools :: Text -> TaxYear -> [CommodityYearPool] -> [Text]
+renderClosingPools :: Text -> TaxYear -> [CommodityYearPool] -> [Doc TextStyle]
 renderClosingPools targetCurrency ty [cyp] =
-  ("  Closing S104 pool:    " <> formatPool cyp.commodity targetCurrency cyp.closingPool)
+  (plain "  Closing S104 pool:    " <> formatPoolDoc cyp.commodity targetCurrency cyp.closingPool)
     : formatCrossYearBnbNote "                        " ty cyp
 renderClosingPools targetCurrency ty manyPools =
   let relevantPools =
@@ -346,21 +503,26 @@ renderClosingPools targetCurrency ty manyPools =
         ]
       shown = if null relevantPools then manyPools else relevantPools
       renderOnePool cyp =
-        ("    - " <> formatPool cyp.commodity targetCurrency cyp.closingPool)
+        (plain "    - " <> formatPoolDoc cyp.commodity targetCurrency cyp.closingPool)
           : formatCrossYearBnbNote "      " ty cyp
-   in "  Closing S104 pools:" : concatMap renderOnePool shown
+   in plain "  Closing S104 pools:" : concatMap renderOnePool shown
 
-renderPortfolioTaxYear :: Text -> [CorporateAction] -> [EriDetails] -> PortfolioTaxYearSummary -> [Text]
+dimNoteLine :: Text -> Doc TextStyle
+dimNoteLine msg = plain "  " <> dimDoc msg
+
+renderPortfolioTaxYear :: Text -> [CorporateAction] -> [EriDetails] -> PortfolioTaxYearSummary -> [Doc TextStyle]
 renderPortfolioTaxYear targetCurrency allActions allEris ptys =
   let sterling = isSterling targetCurrency
       yearHeader =
-        "=== Tax Year "
-          <> formatTaxYear ptys.taxYear
-          <> " ("
-          <> T.pack (show (taxYearStart ptys.taxYear))
-          <> " to "
-          <> T.pack (show (taxYearEnd ptys.taxYear))
-          <> ") ==="
+        boldDoc
+          ( "=== Tax Year "
+              <> formatTaxYear ptys.taxYear
+              <> " ("
+              <> T.pack (show (taxYearStart ptys.taxYear))
+              <> " to "
+              <> T.pack (show (taxYearEnd ptys.taxYear))
+              <> ") ==="
+          )
       (aeaText, taxableText, footnoteLines) = renderAllowanceInfo targetCurrency ptys
       hasKnownAea = sterling && isJust ptys.annualExemptAmount
       disposalsVal = T.pack (show ptys.disposalCount)
@@ -385,41 +547,42 @@ renderPortfolioTaxYear targetCurrency allActions allEris ptys =
                   ++ (if ptys.taxYear == TaxYear 2024 && ptys.totalLosses > 0 then [preLossVal, postLossVal] else [])
               )
           )
-      padVal v = T.replicate (max 0 (valWidth - T.length v)) " " <> v
-      fmtField label val mTag =
+      padVal mStyle v =
+        plain (T.replicate (max 0 (valWidth - T.length v)) " ") <> styledText mStyle v
+      fmtField label mValStyle val mTag =
         let labelPad = label <> T.replicate (max 1 (22 - T.length label)) " "
-            tagSuffix = case mTag of
-              Just tag | sterling && not (T.null tag) -> "   " <> tag
-              _ -> ""
-         in "  " <> labelPad <> padVal val <> tagSuffix
+            tagDoc = case mTag of
+              Just tag | sterling && not (T.null tag) -> plain "   " <> dimDoc tag
+              _ -> mempty
+         in plain ("  " <> labelPad) <> padVal mValStyle val <> tagDoc
       fmtProseField label prose =
         let labelPad = label <> T.replicate (max 1 (22 - T.length label)) " "
-         in "  " <> labelPad <> prose
+         in plain ("  " <> labelPad) <> dimDoc prose
       postBudgetNote
         | sterling = "(post-Budget rate period) [Box 51]"
         | otherwise = "(post-Budget rate period)"
-      fmtSubField label val note =
+      fmtSubField label mValStyle val note =
         let labelPad = label <> T.replicate (max 1 (20 - T.length label)) " "
-         in "    " <> labelPad <> padVal val <> "   " <> note
+         in plain ("    " <> labelPad) <> padVal mValStyle val <> plain "   " <> dimDoc note
       budgetSplitLines
         | ptys.taxYear == TaxYear 2024 && ptys.totalGains > 0 =
-            [ fmtSubField "to 29 Oct 2024:" preGainVal "(pre-Budget rate period)",
-              fmtSubField "from 30 Oct 2024:" postGainVal postBudgetNote
+            [ fmtSubField "to 29 Oct 2024:" Nothing preGainVal "(pre-Budget rate period)",
+              fmtSubField "from 30 Oct 2024:" Nothing postGainVal postBudgetNote
             ]
         | otherwise = []
       budgetLossSplitLines
         | ptys.taxYear == TaxYear 2024 && ptys.totalLosses > 0 =
-            [ fmtSubField "to 29 Oct 2024:" preLossVal "(pre-Budget rate period)",
-              fmtSubField "from 30 Oct 2024:" postLossVal postBudgetNote
+            [ fmtSubField "to 29 Oct 2024:" Nothing preLossVal "(pre-Budget rate period)",
+              fmtSubField "from 30 Oct 2024:" Nothing postLossVal postBudgetNote
             ]
         | otherwise = []
       sa108Heading
-        | sterling = "SA108 Summary:"
-        | otherwise = "Capital Gains Summary:"
-      sa108NoteLines
-        | sterling =
-            ["  (Boxes 23-27: listed shares & securities; whole £: round proceeds/gains down, costs/losses up)"]
-        | otherwise = []
+        | sterling = boldDoc "SA108 Summary:"
+        | otherwise = boldDoc "Capital Gains Summary:"
+      sa108NoteLines =
+        [ dimNoteLine "(Boxes 23-27: listed shares & securities; whole £: round proceeds/gains down, costs/losses up)"
+        | sterling
+        ]
       proceedsThresholdLines =
         case (sterling, ptys.taxableGain, sa108ProceedsThreshold ptys.taxYear) of
           (True, Just 0, Just thresh)
@@ -427,46 +590,49 @@ renderPortfolioTaxYear targetCurrency allActions allEris ptys =
                 let threshDesc
                       | ptys.taxYear >= TaxYear 2023 = formatMoney targetCurrency thresh
                       | otherwise = formatMoney targetCurrency thresh <> " (4x AEA)"
-                 in [ "  (Note: SA108 still required if in Self Assessment — disposal proceeds exceed "
-                        <> threshDesc
-                        <> ")"
+                 in [ dimNoteLine
+                        ( "(Note: SA108 still required if in Self Assessment — disposal proceeds exceed "
+                            <> threshDesc
+                            <> ")"
+                        )
                     ]
           _ -> []
       closingPoolsLines = renderClosingPools targetCurrency ptys.taxYear ptys.closingPools
-      lossNoteLines
-        | roundToPence ptys.netGain < 0 =
-            [ "  (Net loss of "
+      lossNoteLines =
+        [ dimNoteLine
+            ( "(Net loss of "
                 <> formatMoney targetCurrency (negate ptys.netGain)
                 <> " available to claim/carry forward; prior-year losses are not deducted above)"
-            ]
-        | otherwise = []
-      roundingNoteLines
-        | hasPortfolioPennyRoundingDrift ptys =
-            ["  (Note: year totals sum exact unrounded figures before rounding to pence)"]
-        | otherwise = []
+            )
+        | roundToPence ptys.netGain < 0
+        ]
+      roundingNoteLines =
+        [ dimNoteLine "(Note: year totals sum exact unrounded figures before rounding to pence)"
+        | hasPortfolioPennyRoundingDrift ptys
+        ]
       aeaLine
-        | hasKnownAea = fmtField "Annual Exempt Amount:" aeaText Nothing
+        | hasKnownAea = fmtField "Annual Exempt Amount:" Nothing aeaText Nothing
         | otherwise = fmtProseField "Annual Exempt Amount:" aeaText
       taxableLine
-        | hasKnownAea = fmtField "Taxable gain*:" taxableText Nothing
+        | hasKnownAea = fmtField "Taxable gain*:" Nothing taxableText Nothing
         | otherwise = fmtProseField "Taxable gain*:" taxableText
       summaryLines =
         [ yearHeader,
           sa108Heading,
-          fmtField "Disposals:" disposalsVal (Just "[Box 23]"),
-          fmtField "Disposal proceeds:" proceedsVal (Just "[Box 24]"),
-          fmtField "Allowable costs:" costsVal (Just "[Box 25]"),
-          fmtField "Gains before losses:" gainsVal (Just "[Box 26]")
+          fmtField "Disposals:" Nothing disposalsVal (Just "[Box 23]"),
+          fmtField "Disposal proceeds:" Nothing proceedsVal (Just "[Box 24]"),
+          fmtField "Allowable costs:" Nothing costsVal (Just "[Box 25]"),
+          fmtField "Gains before losses:" (gainStyle ptys.totalGains) gainsVal (Just "[Box 26]")
         ]
           ++ budgetSplitLines
-          ++ [fmtField "Losses in the year:" lossesVal (Just "[Box 27]")]
+          ++ [fmtField "Losses in the year:" (lossStyle ptys.totalLosses) lossesVal (Just "[Box 27]")]
           ++ budgetLossSplitLines
           ++ sa108NoteLines
           ++ proceedsThresholdLines
           ++ roundingNoteLines
-          ++ [ "",
-               "Tax Summary & Closing Pools:",
-               fmtField "Net gain/loss:" netVal Nothing,
+          ++ [ mempty,
+               boldDoc "Tax Summary & Closing Pools:",
+               fmtField "Net gain/loss:" (signedStyle ptys.netGain) netVal Nothing,
                aeaLine,
                taxableLine
              ]
@@ -477,31 +643,33 @@ renderPortfolioTaxYear targetCurrency allActions allEris ptys =
       corporateActionSection
         | null yearActions = []
         | otherwise =
-            ["", "Corporate actions:"]
+            [mempty, boldDoc "Corporate actions:"]
               ++ map (formatCorporateAction targetCurrency) yearActions
       yearEris = [e | e <- allEris, taxYearOf e.distributionDate == ptys.taxYear]
       eriSection
         | null yearEris = []
         | otherwise =
-            [ "",
-              "Excess Reported Income (taxable as income in " <> formatTaxYear ptys.taxYear <> "):"
+            [ mempty,
+              boldDoc ("Excess Reported Income (taxable as income in " <> formatTaxYear ptys.taxYear <> "):")
             ]
               ++ map (formatEriEvent "  " targetCurrency) yearEris
-              ++ [ "  Total ERI for "
-                     <> formatTaxYear ptys.taxYear
-                     <> ": "
-                     <> formatMoney targetCurrency (sum [e.totalEri | e <- yearEris])
+              ++ [ plain
+                     ( "  Total ERI for "
+                         <> formatTaxYear ptys.taxYear
+                         <> ": "
+                         <> formatMoney targetCurrency (sum [e.totalEri | e <- yearEris])
+                     )
                  ]
       disposalBlocks =
         concatMap (renderDisposal targetCurrency) (zip [1 :: Int ..] ptys.disposals)
    in summaryLines
         ++ corporateActionSection
         ++ eriSection
-        ++ ["", "Disposals:"]
+        ++ [mempty, boldDoc "Disposals:"]
         ++ disposalBlocks
-        ++ [""]
+        ++ [mempty]
 
-wrapCommodityHeader :: [Text] -> [Text]
+wrapCommodityHeader :: [Text] -> [Doc TextStyle]
 wrapCommodityHeader [] = []
 wrapCommodityHeader comms =
   let n = length comms
@@ -516,26 +684,28 @@ wrapCommodityHeader comms =
         | otherwise = cur : stepLines rest ("  " <> tok)
    in case tokens of
         [] -> []
-        t0 : rest -> stepLines rest (prefix <> t0)
+        t0 : rest -> map plain (stepLines rest (prefix <> t0))
 
-renderFinalPoolsSection :: Text -> Map Text MarketValuation -> [(Text, S104Pool)] -> [Text]
+renderFinalPoolsSection :: Text -> Map Text MarketValuation -> [(Text, S104Pool)] -> [Doc TextStyle]
 renderFinalPoolsSection targetCurrency valuations finalPools =
   case finalPools of
     [(comm, pool)] ->
-      let baseLine = "Final Section 104 pool: " <> formatPool comm targetCurrency pool
+      let baseLine = boldDoc "Final Section 104 pool:" <> plain " " <> formatPoolDoc comm targetCurrency pool
           mktLines = case Map.lookup comm valuations of
             Just val
               | pool.qty > 0 ->
                   let mktValue = pool.qty * val.unitPrice
                       unrealised = mktValue - pool.cost
-                   in [ "  Market value: "
-                          <> formatMoney targetCurrency mktValue
-                          <> " [@ "
-                          <> formatMoney targetCurrency val.unitPrice
-                          <> "/share on "
-                          <> T.pack (show val.priceDate)
-                          <> "] | Unrealised gain/loss: "
-                          <> formatSignedMoney targetCurrency unrealised
+                   in [ plain ("  Market value: " <> formatMoney targetCurrency mktValue)
+                          <> dimDoc
+                            ( " [@ "
+                                <> formatMoney targetCurrency val.unitPrice
+                                <> "/share on "
+                                <> T.pack (show val.priceDate)
+                                <> "]"
+                            )
+                          <> plain " | Unrealised gain/loss: "
+                          <> styledText (signedStyle unrealised) (formatSignedMoney targetCurrency unrealised)
                       ]
             _ -> []
        in baseLine : mktLines
@@ -543,31 +713,32 @@ renderFinalPoolsSection targetCurrency valuations finalPools =
       let nonZeroPools = [(c, p) | (c, p) <- manyPools, p.qty > 0]
           hasAnyValuation = any (\(c, _) -> Map.member c valuations) nonZeroPools
        in if null nonZeroPools
-            then ["Final Section 104 pools: none (all holdings disposed)"]
+            then [boldDoc "Final Section 104 pools:" <> plain " none (all holdings disposed)"]
             else
               if not hasAnyValuation
                 then
-                  "Final Section 104 pools:"
-                    : [ "  - " <> formatPool comm targetCurrency pool
+                  boldDoc "Final Section 104 pools:"
+                    : [ plain "  - " <> formatPoolDoc comm targetCurrency pool
                       | (comm, pool) <- nonZeroPools
                       ]
                 else renderValuedPoolsTable targetCurrency valuations nonZeroPools
 
-renderValuedPoolsTable :: Text -> Map Text MarketValuation -> [(Text, S104Pool)] -> [Text]
+renderValuedPoolsTable :: Text -> Map Text MarketValuation -> [(Text, S104Pool)] -> [Doc TextStyle]
 renderValuedPoolsTable targetCurrency valuations nonZeroPools =
   let aligns = [False, True, True, True, True, True, True]
       headers = ["Asset", "Units", "Cost", "Avg Cost", "Value", "Price (Date)", "Unrealised"]
+      dimCell = styledCell (Just StyleDim)
       mkRow (comm, pool) =
         let avgCost = formatMoney targetCurrency (pool.cost / pool.qty)
          in case Map.lookup comm valuations of
               Nothing ->
-                [ comm,
-                  formatShareQty pool.qty,
-                  formatMoney targetCurrency pool.cost,
-                  avgCost,
-                  "n/a",
-                  "n/a",
-                  "n/a"
+                [ plainCell comm,
+                  plainCell (formatShareQty pool.qty),
+                  plainCell (formatMoney targetCurrency pool.cost),
+                  plainCell avgCost,
+                  dimCell "n/a",
+                  dimCell "n/a",
+                  dimCell "n/a"
                 ]
               Just val ->
                 let mktVal = pool.qty * val.unitPrice
@@ -577,13 +748,13 @@ renderValuedPoolsTable targetCurrency valuations nonZeroPools =
                         <> " ("
                         <> T.pack (show val.priceDate)
                         <> ")"
-                 in [ comm,
-                      formatShareQty pool.qty,
-                      formatMoney targetCurrency pool.cost,
-                      avgCost,
-                      formatMoney targetCurrency mktVal,
-                      priceWithDate,
-                      formatSignedMoney targetCurrency unreal
+                 in [ plainCell comm,
+                      plainCell (formatShareQty pool.qty),
+                      plainCell (formatMoney targetCurrency pool.cost),
+                      plainCell avgCost,
+                      plainCell (formatMoney targetCurrency mktVal),
+                      plainCell priceWithDate,
+                      styledCell (signedStyle unreal) (formatSignedMoney targetCurrency unreal)
                     ]
       totalCost = sum [p.cost | (_, p) <- nonZeroPools]
       pricedFigures =
@@ -593,27 +764,28 @@ renderValuedPoolsTable targetCurrency valuations nonZeroPools =
         ]
       unpricedComms = [c | (c, _) <- nonZeroPools, not (Map.member c valuations)]
       star = if null unpricedComms then "" else "*"
+      totalUnreal = sum (map snd pricedFigures)
       mTotalRow
         | length nonZeroPools > 1 =
             Just
-              [ "Total",
-                "",
-                formatMoney targetCurrency totalCost,
-                "",
-                formatMoney targetCurrency (sum (map fst pricedFigures)) <> star,
-                "",
-                formatSignedMoney targetCurrency (sum (map snd pricedFigures)) <> star
+              [ plainCell "Total",
+                plainCell "",
+                plainCell (formatMoney targetCurrency totalCost),
+                plainCell "",
+                plainCell (formatMoney targetCurrency (sum (map fst pricedFigures)) <> star),
+                plainCell "",
+                styledCell (signedStyle totalUnreal) (formatSignedMoney targetCurrency totalUnreal <> star)
               ]
         | otherwise = Nothing
-      footnoteLines
-        | length nonZeroPools > 1 && not (null unpricedComms) =
-            ["  (* excludes unpriced holdings: " <> T.intercalate ", " unpricedComms <> ")"]
-        | otherwise = []
-   in "Final Section 104 pools:"
+      footnoteLines =
+        [ dimNoteLine ("(* excludes unpriced holdings: " <> T.intercalate ", " unpricedComms <> ")")
+        | length nonZeroPools > 1 && not (null unpricedComms)
+        ]
+   in boldDoc "Final Section 104 pools:"
         : renderAlignedTable aligns headers (map mkRow nonZeroPools) mTotalRow
         ++ footnoteLines
 
-renderOrphanErisSection :: Text -> [EriDetails] -> [Text]
+renderOrphanErisSection :: Text -> [EriDetails] -> [Doc TextStyle]
 renderOrphanErisSection _ [] = []
 renderOrphanErisSection targetCurrency orphanEris =
   let grouped =
@@ -622,24 +794,26 @@ renderOrphanErisSection targetCurrency orphanEris =
       renderGroup [] = []
       renderGroup grp@(firstE : _) =
         let ty = taxYearOf firstE.distributionDate
-         in ("  Tax Year " <> formatTaxYear ty <> ":")
+         in plain ("  Tax Year " <> formatTaxYear ty <> ":")
               : map (formatEriEvent "    " targetCurrency) grp
-              ++ [ "    Total ERI for "
-                     <> formatTaxYear ty
-                     <> ": "
-                     <> formatMoney targetCurrency (sum [e.totalEri | e <- grp])
+              ++ [ plain
+                     ( "    Total ERI for "
+                         <> formatTaxYear ty
+                         <> ": "
+                         <> formatMoney targetCurrency (sum [e.totalEri | e <- grp])
+                     )
                  ]
-   in ("Excess Reported Income (in tax years without disposals):" : concatMap renderGroup grouped)
-        ++ [""]
+   in (boldDoc "Excess Reported Income (in tax years without disposals):" : concatMap renderGroup grouped)
+        ++ [mempty]
 
-renderIncomeSummarySection :: Text -> Bool -> [IncomeEntry] -> [EriDetails] -> [Text]
+renderIncomeSummarySection :: Text -> Bool -> [IncomeEntry] -> [EriDetails] -> [Doc TextStyle]
 renderIncomeSummarySection _ False _ _ = []
 renderIncomeSummarySection targetCurrency True entries eris =
   case aggregateTaxYearIncome entries eris of
     [] ->
-      [ "Income Summary (Dividends, ERI & Interest):",
-        "  No matched dividend, ERI, or interest income recorded.",
-        ""
+      [ boldDoc "Income Summary (Dividends, ERI & Interest):",
+        plain "  No matched dividend, ERI, or interest income recorded.",
+        mempty
       ]
     summaries ->
       let sterling = isSterling targetCurrency
@@ -658,11 +832,11 @@ renderIncomeSummarySection targetCurrency True entries eris =
             | otherwise = ["Interest"]
           interestCells s
             | splitInterestCols =
-                [formatMoney targetCurrency s.totalUkInterest | hasUkInt || hasForeignInt]
-                  ++ [formatMoney targetCurrency s.totalForeignInterest | hasForeignInt]
-                  ++ [formatMoney targetCurrency s.totalUnclassifiedInterest | hasUnclassInt]
-            | hasUkInt && not hasUnclassInt = [formatMoney targetCurrency s.totalUkInterest]
-            | otherwise = [formatMoney targetCurrency s.totalInterest]
+                [plainCell (formatMoney targetCurrency s.totalUkInterest) | hasUkInt || hasForeignInt]
+                  ++ [plainCell (formatMoney targetCurrency s.totalForeignInterest) | hasForeignInt]
+                  ++ [plainCell (formatMoney targetCurrency s.totalUnclassifiedInterest) | hasUnclassInt]
+            | hasUkInt && not hasUnclassInt = [plainCell (formatMoney targetCurrency s.totalUkInterest)]
+            | otherwise = [plainCell (formatMoney targetCurrency s.totalInterest)]
           headers =
             ["Tax Year", "UK Divs", "Foreign Divs", "ERI"]
               ++ ["Other Divs" | hasUnclass]
@@ -671,33 +845,33 @@ renderIncomeSummarySection targetCurrency True entries eris =
               ++ interestHeaders
           aligns = False : replicate (length headers - 1) True
           mkRow s =
-            [ formatTaxYear s.taxYear,
-              formatMoney targetCurrency s.totalUkDividends,
-              formatMoney targetCurrency s.totalForeignDividendsCash,
-              formatMoney targetCurrency s.totalForeignDividendsEri
+            [ plainCell (formatTaxYear s.taxYear),
+              plainCell (formatMoney targetCurrency s.totalUkDividends),
+              plainCell (formatMoney targetCurrency s.totalForeignDividendsCash),
+              plainCell (formatMoney targetCurrency s.totalForeignDividendsEri)
             ]
-              ++ [formatMoney targetCurrency s.totalUnclassifiedDividends | hasUnclass]
-              ++ [formatMoney targetCurrency s.totalDividends]
-              ++ [formatMoney targetCurrency s.totalWithholdingTax | hasWht]
+              ++ [plainCell (formatMoney targetCurrency s.totalUnclassifiedDividends) | hasUnclass]
+              ++ [plainCell (formatMoney targetCurrency s.totalDividends)]
+              ++ [plainCell (formatMoney targetCurrency s.totalWithholdingTax) | hasWht]
               ++ interestCells s
           tableLines =
-            "Income Summary (Dividends, ERI & Interest):"
+            boldDoc "Income Summary (Dividends, ERI & Interest):"
               : renderAlignedTable aligns headers (map mkRow summaries) Nothing
           hasAnyUkDiv = any (\s -> roundToPence s.totalUkDividends /= 0) summaries
           hasAnyDomesticInt =
             any (\s -> roundToPence (s.totalUkInterest + s.totalUnclassifiedInterest) /= 0) summaries
-          tr3DomesticNote
-            | sterling && (hasAnyUkDiv || hasAnyDomesticInt) =
-                ["  (SA100 TR3: UK Divs -> Box 4 shares / Box 5 AUTs & OEICs; untaxed UK interest -> Box 2)"]
-            | otherwise = []
+          tr3DomesticNote =
+            [ dimNoteLine "(SA100 TR3: UK Divs -> Box 4 shares / Box 5 AUTs & OEICs; untaxed UK interest -> Box 2)"
+            | sterling && (hasAnyUkDiv || hasAnyDomesticInt)
+            ]
           eligibleBox6 s =
             let forDivGross = s.totalForeignDividendsCash + s.totalForeignDividendsEri
                 divWht = sum [roundToPence b.withholdingTax | b <- s.dividendBuckets]
              in roundToPence forDivGross > 0 && forDivGross <= 500 && divWht == 0
-          tr3Box6Note
-            | sterling && any eligibleBox6 summaries =
-                ["  (Note: foreign dividends <= £500 with no WHT can go in SA100 TR3 Box 6 if SA106 is not otherwise needed)"]
-            | otherwise = []
+          tr3Box6Note =
+            [ dimNoteLine "(Note: foreign dividends <= £500 with no WHT can go in SA100 TR3 Box 6 if SA106 is not otherwise needed)"
+            | sterling && any eligibleBox6 summaries
+            ]
           foreignDivRows =
             [ (s.taxYear, code, b)
             | s <- summaries,
@@ -707,20 +881,22 @@ renderIncomeSummarySection targetCurrency True entries eris =
           foreignDivSection
             | null foreignDivRows = []
             | otherwise =
-                [ "",
-                  "  Foreign Dividends & ERI by Country (SA106 Page F2):"
+                [ mempty,
+                  plain "  " <> boldDoc "Foreign Dividends & ERI by Country (SA106 Page F2):"
                 ]
                   ++ renderAlignedTableWithIndent
                     "    "
                     [False, False, True, True, True, True]
                     ["Tax Year", "Country (Col A)", "Cash Divs", "ERI", "Gross (Col B)", "Foreign Tax (Col C)"]
-                    [ [ formatTaxYear ty,
-                        formatHmrcCountry code,
-                        formatMoney targetCurrency b.cashAmount,
-                        formatMoney targetCurrency b.eriAmount,
-                        formatMoney targetCurrency (b.cashAmount + b.eriAmount),
-                        formatMoney targetCurrency b.withholdingTax
-                      ]
+                    [ map
+                        plainCell
+                        [ formatTaxYear ty,
+                          formatHmrcCountry code,
+                          formatMoney targetCurrency b.cashAmount,
+                          formatMoney targetCurrency b.eriAmount,
+                          formatMoney targetCurrency (b.cashAmount + b.eriAmount),
+                          formatMoney targetCurrency b.withholdingTax
+                        ]
                     | (ty, code, b) <- foreignDivRows
                     ]
                     Nothing
@@ -736,22 +912,24 @@ renderIncomeSummarySection targetCurrency True entries eris =
           foreignIntSection
             | null foreignIntRows = []
             | otherwise =
-                [ "",
-                  "  Foreign Interest by Country (SA106 Page F2):"
+                [ mempty,
+                  plain "  " <> boldDoc "Foreign Interest by Country (SA106 Page F2):"
                 ]
                   ++ renderAlignedTableWithIndent
                     "    "
                     [False, False, True, True]
                     ["Tax Year", "Country (Col A)", "Gross (Col B)", "Foreign Tax (Col C)"]
-                    [ [ formatTaxYear ty,
-                        formatHmrcCountry code,
-                        formatMoney targetCurrency b.cashAmount,
-                        formatMoney targetCurrency b.withholdingTax
-                      ]
+                    [ map
+                        plainCell
+                        [ formatTaxYear ty,
+                          formatHmrcCountry code,
+                          formatMoney targetCurrency b.cashAmount,
+                          formatMoney targetCurrency b.withholdingTax
+                        ]
                     | (ty, code, b) <- foreignIntRows
                     ]
                     Nothing
-                  ++ [ "  (Note: untaxed foreign interest <= £2,000 can go in SA100 TR3 Box 3 if SA106 is not otherwise needed)"
+                  ++ [ dimNoteLine "(Note: untaxed foreign interest <= £2,000 can go in SA100 TR3 Box 3 if SA106 is not otherwise needed)"
                      | sterling && any eligibleBox3 summaries
                      ]
           exceeds15Pct b =
@@ -766,15 +944,16 @@ renderIncomeSummarySection targetCurrency True entries eris =
           highWhtNote
             | null highWhtCountries = []
             | otherwise =
-                [ "  (Note: foreign tax exceeds 15% of gross on "
-                    <> T.intercalate ", " highWhtCountries
-                    <> " — FTCR on SA106 is capped at the UK DTA treaty rate)"
+                [ dimNoteLine
+                    ( "(Note: foreign tax exceeds 15% of gross on "
+                        <> T.intercalate ", " highWhtCountries
+                        <> " — FTCR on SA106 is capped at the UK DTA treaty rate)"
+                    )
                 ]
-          unclassNote
-            | hasUnclass =
-                [ "  (Tip: tag dividend rows with '; isin:...' or '; country:...' to classify UK vs. foreign SA106)"
-                ]
-            | otherwise = []
+          unclassNote =
+            [ dimNoteLine "(Tip: tag dividend rows with '; isin:...' or '; country:...' to classify UK vs. foreign SA106)"
+            | hasUnclass
+            ]
        in tableLines
             ++ tr3DomesticNote
             ++ tr3Box6Note
@@ -782,12 +961,104 @@ renderIncomeSummarySection targetCurrency True entries eris =
             ++ foreignIntSection
             ++ highWhtNote
             ++ unclassNote
-            ++ [""]
+            ++ [mempty]
 
-renderWarningsSection :: [JournalWarning] -> [Text]
+renderWarningsSection :: [JournalWarning] -> [Doc TextStyle]
 renderWarningsSection [] = []
 renderWarningsSection warns =
-  "" : "Warnings:" : ["  - " <> formatJournalWarning w | w <- warns]
+  mempty
+    : warnDoc "Warnings:"
+    : [plain "  " <> warnDoc "-" <> plain (" " <> formatJournalWarning w) | w <- warns]
+
+-- | Render a UK CGT report across a portfolio of one or more commodities, optionally
+-- emitting subtle ANSI terminal styling (@useColor = True@) for interactive terminal viewing.
+renderPortfolioTextReportStyled ::
+  Bool ->
+  [Text] ->
+  Text ->
+  Map Text MarketValuation ->
+  [ResolvedEri] ->
+  Bool ->
+  [IncomeEntry] ->
+  [JournalWarning] ->
+  [CgtRow] ->
+  Either String [Text]
+renderPortfolioTextReportStyled useColor requestedComms targetCurrency valuations eris includeIncome incomeEntries warns rows =
+  map (renderDocLine useColor)
+    <$> buildPortfolioTextReportDocs requestedComms targetCurrency valuations eris includeIncome incomeEntries warns rows
+
+buildPortfolioTextReportDocs ::
+  [Text] ->
+  Text ->
+  Map Text MarketValuation ->
+  [ResolvedEri] ->
+  Bool ->
+  [IncomeEntry] ->
+  [JournalWarning] ->
+  [CgtRow] ->
+  Either String [Doc TextStyle]
+buildPortfolioTextReportDocs requestedComms targetCurrency valuations eris includeIncome incomeEntries warns rows =
+  case calculatePortfolioCgtWithEri requestedComms eris rows of
+    Left err -> Left (formatCalcError err)
+    Right report
+      | null report.commodities ->
+          let title = "UK Capital Gains Tax Report"
+              underline = dimDoc (T.replicate (T.length title) "=")
+              incomeSection = renderIncomeSummarySection targetCurrency includeIncome incomeEntries report.eriEvents
+              warningsSection = renderWarningsSection warns
+           in Right $
+                [ boldDoc title,
+                  underline,
+                  mempty,
+                  plain "No non-currency commodities found in matched accounts."
+                ]
+                  ++ (if null incomeSection then [] else mempty : incomeSection)
+                  ++ warningsSection
+      | otherwise ->
+          let headerLines =
+                case report.commodities of
+                  [singleComm] ->
+                    let title = "UK Capital Gains Tax Report: " <> singleComm
+                     in [boldDoc title, dimDoc (T.replicate (T.length title) "=")]
+                  manyComms ->
+                    let title = "UK Capital Gains Tax Report"
+                     in [boldDoc title, dimDoc (T.replicate (T.length title) "=")] ++ wrapCommodityHeader manyComms
+              overviewSection
+                | length report.taxYears > 1 = renderPortfolioOverviewTable targetCurrency report.taxYears
+                | otherwise = []
+              disposalYears = [ptys.taxYear | ptys <- report.taxYears]
+              orphanActions =
+                [ ca
+                | ca <- report.corporateActions,
+                  taxYearOf (corporateActionDate ca) `notElem` disposalYears
+                ]
+              orphanActionsSection
+                | null orphanActions = []
+                | otherwise =
+                    [boldDoc "Corporate actions (in tax years without disposals):"]
+                      ++ map (formatCorporateAction targetCurrency) orphanActions
+                      ++ [mempty]
+              orphanEris =
+                [ e
+                | e <- report.eriEvents,
+                  taxYearOf e.distributionDate `notElem` disposalYears
+                ]
+              orphanErisSection = renderOrphanErisSection targetCurrency orphanEris
+              incomeSection = renderIncomeSummarySection targetCurrency includeIncome incomeEntries report.eriEvents
+              body
+                | null report.taxYears =
+                    [plain "No disposals recorded.", mempty] ++ orphanActionsSection ++ orphanErisSection ++ incomeSection
+                | otherwise =
+                    overviewSection
+                      ++ concatMap
+                        (renderPortfolioTaxYear targetCurrency report.corporateActions report.eriEvents)
+                        report.taxYears
+                      ++ orphanActionsSection
+                      ++ orphanErisSection
+                      ++ incomeSection
+              footerLines = renderFinalPoolsSection targetCurrency valuations report.finalPools
+              warningsSection = renderWarningsSection warns
+           in Right (headerLines ++ [mempty] ++ body ++ footerLines ++ warningsSection)
 
 -- | Render a plain-text UK CGT report across a portfolio of one or more commodities,
 -- applying any resolved offshore-fund ERI cost uplifts, displaying current market
@@ -804,68 +1075,8 @@ renderPortfolioTextReportWithIncomeAndWarnings ::
   [JournalWarning] ->
   [CgtRow] ->
   Either String [Text]
-renderPortfolioTextReportWithIncomeAndWarnings requestedComms targetCurrency valuations eris includeIncome incomeEntries warns rows =
-  case calculatePortfolioCgtWithEri requestedComms eris rows of
-    Left err -> Left (formatCalcError err)
-    Right report
-      | null report.commodities ->
-          let title = "UK Capital Gains Tax Report"
-              underline = T.replicate (T.length title) "="
-              incomeSection = renderIncomeSummarySection targetCurrency includeIncome incomeEntries report.eriEvents
-              warningsSection = renderWarningsSection warns
-           in Right $
-                [ title,
-                  underline,
-                  "",
-                  "No non-currency commodities found in matched accounts."
-                ]
-                  ++ (if null incomeSection then [] else "" : incomeSection)
-                  ++ warningsSection
-      | otherwise ->
-          let headerLines =
-                case report.commodities of
-                  [singleComm] ->
-                    let title = "UK Capital Gains Tax Report: " <> singleComm
-                     in [title, T.replicate (T.length title) "="]
-                  manyComms ->
-                    let title = "UK Capital Gains Tax Report"
-                     in [title, T.replicate (T.length title) "="] ++ wrapCommodityHeader manyComms
-              overviewSection
-                | length report.taxYears > 1 = renderPortfolioOverviewTable targetCurrency report.taxYears
-                | otherwise = []
-              disposalYears = [ptys.taxYear | ptys <- report.taxYears]
-              orphanActions =
-                [ ca
-                | ca <- report.corporateActions,
-                  taxYearOf (corporateActionDate ca) `notElem` disposalYears
-                ]
-              orphanActionsSection
-                | null orphanActions = []
-                | otherwise =
-                    ["Corporate actions (in tax years without disposals):"]
-                      ++ map (formatCorporateAction targetCurrency) orphanActions
-                      ++ [""]
-              orphanEris =
-                [ e
-                | e <- report.eriEvents,
-                  taxYearOf e.distributionDate `notElem` disposalYears
-                ]
-              orphanErisSection = renderOrphanErisSection targetCurrency orphanEris
-              incomeSection = renderIncomeSummarySection targetCurrency includeIncome incomeEntries report.eriEvents
-              body
-                | null report.taxYears =
-                    ["No disposals recorded.", ""] ++ orphanActionsSection ++ orphanErisSection ++ incomeSection
-                | otherwise =
-                    overviewSection
-                      ++ concatMap
-                        (renderPortfolioTaxYear targetCurrency report.corporateActions report.eriEvents)
-                        report.taxYears
-                      ++ orphanActionsSection
-                      ++ orphanErisSection
-                      ++ incomeSection
-              footerLines = renderFinalPoolsSection targetCurrency valuations report.finalPools
-              warningsSection = renderWarningsSection warns
-           in Right (headerLines ++ [""] ++ body ++ footerLines ++ warningsSection)
+renderPortfolioTextReportWithIncomeAndWarnings =
+  renderPortfolioTextReportStyled False
 
 -- | Render a plain-text UK CGT report with optional income summary (without warnings).
 renderPortfolioTextReportWithIncome ::

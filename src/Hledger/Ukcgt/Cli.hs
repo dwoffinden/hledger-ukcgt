@@ -1,6 +1,8 @@
 -- | Command-line option parsing, default account queries/regexes, and journal path resolution.
 module Hledger.Ukcgt.Cli
-  ( Options (..),
+  ( ColorMode (..),
+    resolveUseColor,
+    Options (..),
     defaultOptions,
     optionsParser,
     cliParserInfo,
@@ -62,9 +64,11 @@ import Options.Applicative
     (<|>),
   )
 import Paths_hledger_ukcgt (version)
+import System.Console.ANSI (hNowSupportsANSI)
 import System.Directory (doesFileExist, getHomeDirectory)
 import System.Environment (lookupEnv)
 import System.FilePath ((</>))
+import System.IO (Handle)
 
 -- | Default @hledger@ query selecting taxable asset accounts while excluding UK tax-exempt wrappers.
 defaultAccountQueryText :: Text
@@ -118,6 +122,25 @@ defaultInterestRegex = toRegexCI' "^income:interest"
 defaultWithholdingTaxRegex :: Regexp
 defaultWithholdingTaxRegex = toRegexCI' "^expenses:(taxes:withholding|government:deductible)"
 
+-- | When to emit ANSI terminal styling in @-o text@ output.
+data ColorMode
+  = ColorAuto
+  | ColorAlways
+  | ColorNever
+  deriving (Show, Eq)
+
+-- | Determine whether ANSI escape sequences should be emitted to the given 'Handle',
+-- honouring explicit @--color=always|never@, the @NO_COLOR@ environment standard
+-- (<https://no-color.org/>), and @ansi-terminal@'s TTY / @TERM=dumb@ / Windows VT check.
+resolveUseColor :: Handle -> ColorMode -> IO Bool
+resolveUseColor _ ColorAlways = pure True
+resolveUseColor _ ColorNever = pure False
+resolveUseColor h ColorAuto = do
+  mNoColor <- lookupEnv "NO_COLOR"
+  case mNoColor of
+    Just val | not (null val) -> pure False
+    _ -> hNowSupportsANSI h
+
 -- | Runtime configuration parsed from CLI flags (or constructed programmatically).
 data Options = Options
   { journalFile :: Maybe FilePath,
@@ -132,12 +155,14 @@ data Options = Options
     interestAcctRegex :: Regexp,
     withholdingTaxAcctRegex :: Regexp,
     strictMode :: Bool,
+    colorMode :: ColorMode,
     outputFormat :: OutputFormat,
     execExternal :: Bool,
     execArgs :: [String]
   }
 
--- | Default 'Options' equivalent to invoking @hledger-ukcgt@ with no flags.
+-- | Default programmatic 'Options' (with 'ColorNever' for deterministic library/test output;
+-- CLI invocation defaults @--color@ to 'ColorAuto').
 defaultOptions :: Options
 defaultOptions =
   Options
@@ -153,6 +178,7 @@ defaultOptions =
       interestAcctRegex = defaultInterestRegex,
       withholdingTaxAcctRegex = defaultWithholdingTaxRegex,
       strictMode = False,
+      colorMode = ColorNever,
       outputFormat = OutputText,
       execExternal = False,
       execArgs = []
@@ -186,6 +212,13 @@ outputFormatReader = eitherReader $ \s -> case s of
   "debug" -> Right OutputDebug
   _ -> Left $ "Unknown output format: " ++ s
 
+colorModeReader :: ReadM ColorMode
+colorModeReader = eitherReader $ \s -> case s of
+  "auto" -> Right ColorAuto
+  "always" -> Right ColorAlways
+  "never" -> Right ColorNever
+  _ -> Left $ "Unknown --color mode: " ++ s ++ " (expected auto, always, or never)"
+
 showRegexDefault :: Mod f Regexp
 showRegexDefault = showDefaultWith (T.unpack . reString)
 
@@ -215,6 +248,7 @@ optionsParser =
         mIntRe
         mWhtRe
         strictFlag
+        colMode
         outFmt
         execExt
         exArgs =
@@ -231,6 +265,7 @@ optionsParser =
               interestAcctRegex = fromMaybe defaultInterestRegex mIntRe,
               withholdingTaxAcctRegex = fromMaybe defaultWithholdingTaxRegex mWhtRe,
               strictMode = strictFlag,
+              colorMode = colMode,
               outputFormat = outFmt,
               execExternal = execExt,
               execArgs = exArgs
@@ -343,6 +378,14 @@ optionsParser =
           <*> switch
             ( long "strict"
                 <> help "Enable strict journal hygiene checks (missing commodity ISINs, offshore ISINs absent from ERI tables) and exit non-zero if any warnings are emitted"
+            )
+          <*> option
+            colorModeReader
+            ( long "color"
+                <> help "Colourize -o text output: auto, always, never (respects NO_COLOR)"
+                <> value ColorAuto
+                <> showDefaultWith (const "auto")
+                <> metavar "WHEN"
             )
           <*> option
             outputFormatReader

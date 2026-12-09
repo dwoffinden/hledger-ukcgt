@@ -30,6 +30,8 @@ module Hledger.Ukcgt
     resolveEriRecords,
 
     -- * CLI & Query Configuration
+    ColorMode (..),
+    resolveUseColor,
     Options (..),
     defaultOptions,
     defaultAccountQuery,
@@ -61,7 +63,8 @@ import Data.Text (Text)
 import qualified Data.Text.IO as TIO
 import Hledger.Ukcgt.Calc.Types (formatCalcError)
 import Hledger.Ukcgt.Cli
-  ( Options (..),
+  ( ColorMode (..),
+    Options (..),
     cliParserInfo,
     defaultAccountQuery,
     defaultAccountQueryText,
@@ -70,6 +73,7 @@ import Hledger.Ukcgt.Cli
     defaultStampDutyRegex,
     parseAccountQuery,
     resolveJournalPath,
+    resolveUseColor,
     validateExecOptions,
   )
 import Hledger.Ukcgt.Currency (isCurrencyCommodity)
@@ -107,7 +111,7 @@ import Hledger.Ukcgt.Extract
     readJournalRows,
     resolveCommodities,
   )
-import Hledger.Ukcgt.Report.Text (renderPortfolioTextReportWithIncomeAndWarnings)
+import Hledger.Ukcgt.Report.Text (renderPortfolioTextReportStyled)
 import Hledger.Ukcgt.Types
   ( CgtRow (..),
     CommodityMeta (..),
@@ -121,7 +125,7 @@ import Hledger.Ukcgt.Types
   )
 import Options.Applicative (execParser)
 import System.Exit (die)
-import System.IO (stderr)
+import System.IO (stderr, stdout)
 
 -- | CLI entry point parsing command-line flags and printing output to @stdout@.
 main :: IO ()
@@ -146,11 +150,13 @@ runApp outputFn opts = do
       keepResolved row = null resolvedComms || Set.member (cgtRowCommodity row) resolvedSet
       formatRow = rowToLineWithCurrency opts.targetCurrency opts.outputFormat
   outputRows <- case opts.outputFormat of
-    OutputText ->
+    OutputText -> do
+      useColor <- resolveUseColor stdout opts.colorMode
       either
         die
         pure
-        ( renderPortfolioTextReportWithIncomeAndWarnings
+        ( renderPortfolioTextReportStyled
+            useColor
             resolvedComms
             opts.targetCurrency
             valuations

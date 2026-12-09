@@ -222,6 +222,11 @@ nix run github:dwoffinden/hledger-ukcgt/v0.7.0 -- -f my.journal
     FX/market prices on foreign trades or unpriced vests, unclassified dividends
     under `--income`) are always rendered in a `Warnings:` block at the bottom
     of `-o text` reports and written to `stderr` for piped external exports.
+- `--color WHEN`
+  - Subtle ANSI terminal styling for `-o text` reports (`auto`, `always`,
+    `never`). Default: `auto` (enabled on interactive terminals, disabled when
+    piped, when `TERM=dumb`, or when [`NO_COLOR`](https://no-color.org/) is set
+    and non-empty).
 - `-V, --version`
   - Show version information.
 - `-o, --output FORMAT`

@@ -98,6 +98,7 @@ library hledger-ukcgt-lib
 
   hs-source-dirs: src
   build-depends:
+    ansi-terminal >=1.0 && <1.2,
     base >=4.20 && <4.22,
     containers >=0.6.0.1 && <0.9,
     country >=0.2 && <0.3,
@@ -106,6 +107,7 @@ library hledger-ukcgt-lib
     filepath >=1.4 && <1.6,
     hledger-lib >=1.41 && <1.53,
     optparse-applicative >=0.18 && <0.20,
+    prettyprinter >=1.7 && <1.8,
     process >=1.6 && <1.7,
     template-haskell >=2.22 && <2.24,
     temporary >=1.3 && <1.4,

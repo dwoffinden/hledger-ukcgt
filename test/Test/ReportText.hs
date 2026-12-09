@@ -2,10 +2,13 @@
 
 module Test.ReportText (testReportText) where
 
+import Control.Exception (bracket)
+import Control.Monad (void)
 import Control.Monad.Trans.Except (runExceptT)
 import qualified Data.ByteString.Lazy as BL
 import Data.Containers.ListUtils (nubOrd)
 import Data.IORef (readIORef)
+import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time (fromGregorian)
@@ -15,8 +18,13 @@ import Hledger.Read (readJournal'', readJournalFile)
 import Hledger.Read.InputOptions (definputopts)
 import qualified Hledger.Ukcgt as Lib
 import qualified Hledger.Ukcgt.Calc as Calc
+import Hledger.Ukcgt.Cli (cliParserInfo)
 import Hledger.Ukcgt.Income (extractIncomeEntriesWithWarnings)
 import qualified Hledger.Ukcgt.Report.Text as ReportText
+import Hledger.Ukcgt.Types (JournalWarning (..))
+import Options.Applicative (ParserResult (..), defaultPrefs, execParserPure)
+import System.Environment (lookupEnv, setEnv, unsetEnv)
+import System.IO (stdout)
 import Test.Helpers (defaultOptions, mkRestructuringRow, mkTradeRow, withMockedOutput)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Golden (goldenVsStringDiff)
@@ -243,8 +251,76 @@ testReportText =
             assertBool "MONZO row shows n/a for unpriced holding" (T.isInfixOf "MONZO 50 £400.00 £8.00 n/a n/a n/a" norm)
             assertBool "Total row sums total cost (£1,500) and priced value (£1,485*) / unrealised (+£385*)" (T.isInfixOf "Total £1,500.00 £1,485.00* +£385.00*" norm)
             assertBool "Footnote lists unpriced MONZO" (T.isInfixOf "(* excludes unpriced holdings: MONZO)" norm),
+      testColorAndBoxDrawing,
       testReportGolden
     ]
+
+stripAnsi :: T.Text -> T.Text
+stripAnsi txt =
+  case T.breakOn "\ESC[" txt of
+    (before, rest)
+      | T.null rest -> before
+      | otherwise ->
+          let afterCsi = T.drop 2 rest
+              afterParams = T.drop 1 (T.dropWhile (/= 'm') afterCsi)
+           in before <> stripAnsi afterParams
+
+testColorAndBoxDrawing :: TestTree
+testColorAndBoxDrawing =
+  testCase "Unicode horizontal table rules and --color=auto|always|never (respecting NO_COLOR) preserve exact column widths" $ do
+    -- CLI parser flags
+    case execParserPure defaultPrefs cliParserInfo [] of
+      Success opts -> assertEqual "CLI defaults --color to ColorAuto" Lib.ColorAuto opts.colorMode
+      other -> assertFailure $ "Expected parse success, got: " ++ show (void other)
+    case execParserPure defaultPrefs cliParserInfo ["--color", "always"] of
+      Success opts -> assertEqual "--color always" Lib.ColorAlways opts.colorMode
+      other -> assertFailure $ "Expected parse success, got: " ++ show (void other)
+    case execParserPure defaultPrefs cliParserInfo ["--color=never"] of
+      Success opts -> assertEqual "--color=never" Lib.ColorNever opts.colorMode
+      other -> assertFailure $ "Expected parse success, got: " ++ show (void other)
+    case execParserPure defaultPrefs cliParserInfo ["--color=rainbow"] of
+      Failure _ -> pure ()
+      other -> assertFailure $ "Expected parse failure on invalid --color, got: " ++ show (void other)
+
+    -- resolveUseColor honours ColorAlways, ColorNever, and NO_COLOR under ColorAuto
+    alwaysCol <- Lib.resolveUseColor stdout Lib.ColorAlways
+    neverCol <- Lib.resolveUseColor stdout Lib.ColorNever
+    assertEqual "ColorAlways -> True" True alwaysCol
+    assertEqual "ColorNever -> False" False neverCol
+    noColAuto <-
+      bracket
+        (lookupEnv "NO_COLOR")
+        (maybe (unsetEnv "NO_COLOR") (setEnv "NO_COLOR"))
+        (\_ -> setEnv "NO_COLOR" "1" >> Lib.resolveUseColor stdout Lib.ColorAuto)
+    assertEqual "NO_COLOR=1 disables ColorAuto" False noColAuto
+
+    -- Styled vs plain rendering preserves 100% identical visible text & column alignment
+    let rows =
+          [ mkTradeRow (fromGregorian 2023 5 1) Lib.Buy "GOOG" 10 1000 0,
+            mkTradeRow (fromGregorian 2023 7 1) Lib.Sell "GOOG" 4 500 0,
+            mkTradeRow (fromGregorian 2024 7 1) Lib.Sell "GOOG" 4 300 0
+          ]
+        vals = Map.singleton "GOOG" (Calc.MarketValuation (fromGregorian 2025 1 1) 125)
+        warns = [MissingCommodityIsinWarning "GOOG"]
+    plainLines <-
+      either assertFailure pure $
+        ReportText.renderPortfolioTextReportStyled False ["GOOG"] "£" vals [] False [] warns rows
+    styledLines <-
+      either assertFailure pure $
+        ReportText.renderPortfolioTextReportStyled True ["GOOG"] "£" vals [] False [] warns rows
+    let plainTxt = T.unlines plainLines
+        styledTxt = T.unlines styledLines
+    assertBool "Plain output contains zero ANSI escape codes" (not ("\ESC[" `T.isInfixOf` plainTxt))
+    assertBool "Uses continuous Unicode horizontal table rule (─)" ("──────────" `T.isInfixOf` plainTxt)
+    assertBool "Styled output includes FaintIntensity dim (SGR 2)" ("\ESC[2m" `T.isInfixOf` styledTxt)
+    assertBool "Styled output includes BoldIntensity (SGR 1)" ("\ESC[1m" `T.isInfixOf` styledTxt)
+    assertBool "Styled output includes Dull Green gain accent (SGR 32)" ("\ESC[32m" `T.isInfixOf` styledTxt)
+    assertBool "Styled output includes Dull Red loss accent (SGR 31)" ("\ESC[31m" `T.isInfixOf` styledTxt)
+    assertBool "Styled output includes Yellow Warnings heading" ("\ESC[1;33m" `T.isInfixOf` styledTxt || "\ESC[33m" `T.isInfixOf` styledTxt)
+    assertEqual
+      "Stripping ANSI codes from styled output yields character-for-character identical plain lines"
+      plainLines
+      (map stripAnsi styledLines)
 
 goldenText :: String -> FilePath -> IO T.Text -> TestTree
 goldenText name goldenPath action =

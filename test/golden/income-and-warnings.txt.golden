@@ -35,13 +35,13 @@ Disposals:
 
 Income Summary (Dividends, ERI & Interest):
   Tax Year   UK Divs   Foreign Divs     ERI   Other Divs   Total Divs   Foreign WHT   Interest
-  --------   -------   ------------   -----   ----------   ----------   -----------   --------
+  ────────────────────────────────────────────────────────────────────────────────────────────
   2024/25     £50.00         £57.70   £5.12       £12.50      £125.32         £2.36      £8.40
   (SA100 TR3: UK Divs -> Box 4 shares / Box 5 AUTs & OEICs; untaxed UK interest -> Box 2)
 
   Foreign Dividends & ERI by Country (SA106 Page F2):
     Tax Year   Country (Col A)   Cash Divs     ERI   Gross (Col B)   Foreign Tax (Col C)
-    --------   ---------------   ---------   -----   -------------   -------------------
+    ────────────────────────────────────────────────────────────────────────────────────
     2024/25    IRL (IE)             £42.00   £5.12          £47.12                 £0.00
     2024/25    USA (US)             £15.70   £0.00          £15.70                 £2.36
   (Tip: tag dividend rows with '; isin:...' or '; country:...' to classify UK vs. foreign SA106)
