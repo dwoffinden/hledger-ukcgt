@@ -40,6 +40,8 @@ import Hledger.Ukcgt.Calc.Types
     formatShareQty,
     portfolioGainsBeforeAutumnBudget2024,
     portfolioGainsFromAutumnBudget2024,
+    portfolioLossesBeforeAutumnBudget2024,
+    portfolioLossesFromAutumnBudget2024,
     roundToPence,
   )
 import Hledger.Ukcgt.Currency (isSterling, targetCurrencyIsoCode)
@@ -364,6 +366,16 @@ renderPortfolioTaxYear targetCurrency allActions allEris ptys =
                 <> " (post-Budget rate period)"
             ]
         | otherwise = []
+      budgetLossSplitLines
+        | ptys.taxYear == TaxYear 2024 && ptys.totalLosses > 0 =
+            [ "    to 29 Oct 2024:     "
+                <> formatMoney targetCurrency (portfolioLossesBeforeAutumnBudget2024 ptys)
+                <> " (pre-Budget rate period)",
+              "    from 30 Oct 2024:   "
+                <> formatMoney targetCurrency (portfolioLossesFromAutumnBudget2024 ptys)
+                <> " (post-Budget rate period)"
+            ]
+        | otherwise = []
       closingPoolsLines = renderClosingPools targetCurrency ptys.taxYear ptys.closingPools
       lossNoteLines
         | roundToPence ptys.netGain < 0 =
@@ -385,8 +397,9 @@ renderPortfolioTaxYear targetCurrency allActions allEris ptys =
           "  Total gains:          " <> formatMoney targetCurrency ptys.totalGains
         ]
           ++ budgetSplitLines
-          ++ [ "  Total losses:         " <> formatMoney targetCurrency ptys.totalLosses,
-               "  Net gain/loss:        " <> formatMoney targetCurrency ptys.netGain,
+          ++ ["  Total losses:         " <> formatMoney targetCurrency ptys.totalLosses]
+          ++ budgetLossSplitLines
+          ++ [ "  Net gain/loss:        " <> formatMoney targetCurrency ptys.netGain,
                "  Annual Exempt Amount: " <> aeaText,
                "  Taxable gain*:        " <> taxableText
              ]

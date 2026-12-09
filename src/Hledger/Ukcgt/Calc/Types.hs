@@ -19,6 +19,7 @@ module Hledger.Ukcgt.Calc.Types
     disposalAllowableCost,
     disposalGainLoss,
     disposalGainsWhere,
+    disposalLossesWhere,
 
     -- * Tax Year & Report Summaries
     DisposalYearTotals (..),
@@ -27,12 +28,16 @@ module Hledger.Ukcgt.Calc.Types
     buildTaxYearSummary,
     gainsBeforeAutumnBudget2024,
     gainsFromAutumnBudget2024,
+    lossesBeforeAutumnBudget2024,
+    lossesFromAutumnBudget2024,
     CgtReport (..),
     CommodityYearPool (..),
     PortfolioTaxYearSummary (..),
     PortfolioCgtReport (..),
     portfolioGainsBeforeAutumnBudget2024,
     portfolioGainsFromAutumnBudget2024,
+    portfolioLossesBeforeAutumnBudget2024,
+    portfolioLossesFromAutumnBudget2024,
 
     -- * Errors
     CalcError (..),
@@ -224,6 +229,17 @@ disposalGainsWhere datePred disposals =
       g > 0
     ]
 
+-- | Sum allowable losses (as a non-negative magnitude) across disposals whose date satisfies a predicate.
+disposalLossesWhere :: (Day -> Bool) -> [MatchedDisposal] -> Rational
+disposalLossesWhere datePred disposals =
+  sum
+    [ negate g
+    | disp <- disposals,
+      datePred disp.date,
+      let g = disposalGainLoss disp,
+      g < 0
+    ]
+
 -- | Shared tax-year disposal totals used by both single-commodity and portfolio summaries.
 data DisposalYearTotals = DisposalYearTotals
   { disposalCount :: Int,
@@ -297,6 +313,16 @@ gainsBeforeAutumnBudget2024 tys =
 gainsFromAutumnBudget2024 :: TaxYearSummary -> Rational
 gainsFromAutumnBudget2024 tys =
   disposalGainsWhere (>= autumnBudget2024Cutoff) tys.disposals
+
+-- | Losses (non-negative) on disposals in 'TaxYear' @2024@ before 30 October 2024 (pre-Budget rate period).
+lossesBeforeAutumnBudget2024 :: TaxYearSummary -> Rational
+lossesBeforeAutumnBudget2024 tys =
+  disposalLossesWhere (< autumnBudget2024Cutoff) tys.disposals
+
+-- | Losses (non-negative) on disposals in 'TaxYear' @2024@ on or after 30 October 2024 (post-Budget rate period).
+lossesFromAutumnBudget2024 :: TaxYearSummary -> Rational
+lossesFromAutumnBudget2024 tys =
+  disposalLossesWhere (>= autumnBudget2024Cutoff) tys.disposals
 
 -- | Build a 'TaxYearSummary' from the disposals falling in that tax year and its closing S104 pool.
 buildTaxYearSummary :: TaxYear -> [MatchedDisposal] -> S104Pool -> TaxYearSummary
@@ -378,6 +404,16 @@ portfolioGainsBeforeAutumnBudget2024 ptys =
 portfolioGainsFromAutumnBudget2024 :: PortfolioTaxYearSummary -> Rational
 portfolioGainsFromAutumnBudget2024 ptys =
   disposalGainsWhere (>= autumnBudget2024Cutoff) ptys.disposals
+
+-- | Losses (non-negative) across all portfolio disposals in 'TaxYear' @2024@ before 30 October 2024.
+portfolioLossesBeforeAutumnBudget2024 :: PortfolioTaxYearSummary -> Rational
+portfolioLossesBeforeAutumnBudget2024 ptys =
+  disposalLossesWhere (< autumnBudget2024Cutoff) ptys.disposals
+
+-- | Losses (non-negative) across all portfolio disposals in 'TaxYear' @2024@ on or after 30 October 2024.
+portfolioLossesFromAutumnBudget2024 :: PortfolioTaxYearSummary -> Rational
+portfolioLossesFromAutumnBudget2024 ptys =
+  disposalLossesWhere (>= autumnBudget2024Cutoff) ptys.disposals
 
 -- | Errors that prevent a valid UK CGT calculation.
 data CalcError

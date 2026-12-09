@@ -92,7 +92,7 @@ testReportText =
                 mkRestructuringRow (fromGregorian 2024 5 1) "GOOG" 20 10,
                 mkTradeRow (fromGregorian 2024 10 29) Lib.Sell "GOOG" 2 300 0,
                 mkTradeRow (fromGregorian 2024 10 30) Lib.Sell "GOOG" 3 600 0,
-                mkTradeRow (fromGregorian 2025 4 5) Lib.Sell "GOOG" 5 500 0
+                mkTradeRow (fromGregorian 2025 4 5) Lib.Sell "GOOG" 5 400 0
               ]
         case ReportText.renderTextReport "GOOG" "£" rows2024Split of
           Left err -> assertFailure err
@@ -100,6 +100,8 @@ testReportText =
             let txt = T.unlines ls
             assertBool "Shows pre-Budget 2024/25 gains" (T.isInfixOf "to 29 Oct 2024:     £100.00 (pre-Budget rate period)" txt)
             assertBool "Shows post-Budget 2024/25 gains" (T.isInfixOf "from 30 Oct 2024:   £300.00 (post-Budget rate period)" txt)
+            assertBool "Shows pre-Budget 2024/25 losses" (T.isInfixOf "to 29 Oct 2024:     £0.00 (pre-Budget rate period)" txt)
+            assertBool "Shows post-Budget 2024/25 losses" (T.isInfixOf "from 30 Oct 2024:   £100.00 (post-Budget rate period)" txt)
             assertBool
               "Shows in-year consolidation"
               (T.isInfixOf "2024-05-01: 1:2 consolidation (S104 pool: 20 -> 10 GOOG, cost £1,000.00 unchanged)" txt)
