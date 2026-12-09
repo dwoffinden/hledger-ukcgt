@@ -14,7 +14,7 @@ import Data.Function (on)
 import Data.List (groupBy, sortOn, transpose)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (maybeToList)
+import Data.Maybe (isJust, maybeToList)
 import Data.Ratio (denominator, numerator)
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -56,6 +56,7 @@ import Hledger.Ukcgt.Income
 import Hledger.Ukcgt.TaxYear
   ( TaxYear (..),
     formatTaxYear,
+    sa108ProceedsThreshold,
     taxYearEnd,
     taxYearOf,
     taxYearStart,
@@ -347,7 +348,8 @@ renderClosingPools targetCurrency ty manyPools =
 
 renderPortfolioTaxYear :: Text -> [CorporateAction] -> [EriDetails] -> PortfolioTaxYearSummary -> [Text]
 renderPortfolioTaxYear targetCurrency allActions allEris ptys =
-  let yearHeader =
+  let sterling = isSterling targetCurrency
+      yearHeader =
         "=== Tax Year "
           <> formatTaxYear ptys.taxYear
           <> " ("
@@ -356,26 +358,76 @@ renderPortfolioTaxYear targetCurrency allActions allEris ptys =
           <> T.pack (show (taxYearEnd ptys.taxYear))
           <> ") ==="
       (aeaText, taxableText, footnoteLines) = renderAllowanceInfo targetCurrency ptys
+      hasKnownAea = sterling && isJust ptys.annualExemptAmount
+      disposalsVal = T.pack (show ptys.disposalCount)
+      proceedsVal = formatMoney targetCurrency ptys.grossProceeds
+      costsVal = formatMoney targetCurrency ptys.allowableCosts
+      gainsVal = formatMoney targetCurrency ptys.totalGains
+      lossesVal = formatMoney targetCurrency ptys.totalLosses
+      netVal = formatMoney targetCurrency ptys.netGain
+      preGainVal = formatMoney targetCurrency (portfolioGainsBeforeAutumnBudget2024 ptys)
+      postGainVal = formatMoney targetCurrency (portfolioGainsFromAutumnBudget2024 ptys)
+      preLossVal = formatMoney targetCurrency (portfolioLossesBeforeAutumnBudget2024 ptys)
+      postLossVal = formatMoney targetCurrency (portfolioLossesFromAutumnBudget2024 ptys)
+      valWidth =
+        foldl'
+          max
+          9
+          ( map
+              T.length
+              ( [disposalsVal, proceedsVal, costsVal, gainsVal, lossesVal, netVal]
+                  ++ (if hasKnownAea then [aeaText, taxableText] else [])
+                  ++ (if ptys.taxYear == TaxYear 2024 && ptys.totalGains > 0 then [preGainVal, postGainVal] else [])
+                  ++ (if ptys.taxYear == TaxYear 2024 && ptys.totalLosses > 0 then [preLossVal, postLossVal] else [])
+              )
+          )
+      padVal v = T.replicate (max 0 (valWidth - T.length v)) " " <> v
+      fmtField label val mTag =
+        let labelPad = label <> T.replicate (max 1 (22 - T.length label)) " "
+            tagSuffix = case mTag of
+              Just tag | sterling && not (T.null tag) -> "   " <> tag
+              _ -> ""
+         in "  " <> labelPad <> padVal val <> tagSuffix
+      fmtProseField label prose =
+        let labelPad = label <> T.replicate (max 1 (22 - T.length label)) " "
+         in "  " <> labelPad <> prose
+      postBudgetNote
+        | sterling = "(post-Budget rate period) [Box 51]"
+        | otherwise = "(post-Budget rate period)"
+      fmtSubField label val note =
+        let labelPad = label <> T.replicate (max 1 (20 - T.length label)) " "
+         in "    " <> labelPad <> padVal val <> "   " <> note
       budgetSplitLines
         | ptys.taxYear == TaxYear 2024 && ptys.totalGains > 0 =
-            [ "    to 29 Oct 2024:     "
-                <> formatMoney targetCurrency (portfolioGainsBeforeAutumnBudget2024 ptys)
-                <> " (pre-Budget rate period)",
-              "    from 30 Oct 2024:   "
-                <> formatMoney targetCurrency (portfolioGainsFromAutumnBudget2024 ptys)
-                <> " (post-Budget rate period)"
+            [ fmtSubField "to 29 Oct 2024:" preGainVal "(pre-Budget rate period)",
+              fmtSubField "from 30 Oct 2024:" postGainVal postBudgetNote
             ]
         | otherwise = []
       budgetLossSplitLines
         | ptys.taxYear == TaxYear 2024 && ptys.totalLosses > 0 =
-            [ "    to 29 Oct 2024:     "
-                <> formatMoney targetCurrency (portfolioLossesBeforeAutumnBudget2024 ptys)
-                <> " (pre-Budget rate period)",
-              "    from 30 Oct 2024:   "
-                <> formatMoney targetCurrency (portfolioLossesFromAutumnBudget2024 ptys)
-                <> " (post-Budget rate period)"
+            [ fmtSubField "to 29 Oct 2024:" preLossVal "(pre-Budget rate period)",
+              fmtSubField "from 30 Oct 2024:" postLossVal postBudgetNote
             ]
         | otherwise = []
+      sa108Heading
+        | sterling = "SA108 Summary:"
+        | otherwise = "Capital Gains Summary:"
+      sa108NoteLines
+        | sterling =
+            ["  (Boxes 23-27: listed shares & securities; whole £: round proceeds/gains down, costs/losses up)"]
+        | otherwise = []
+      proceedsThresholdLines =
+        case (sterling, ptys.taxableGain, sa108ProceedsThreshold ptys.taxYear) of
+          (True, Just 0, Just thresh)
+            | ptys.grossProceeds > thresh ->
+                let threshDesc
+                      | ptys.taxYear >= TaxYear 2023 = formatMoney targetCurrency thresh
+                      | otherwise = formatMoney targetCurrency thresh <> " (4x AEA)"
+                 in [ "  (Note: SA108 still required if in Self Assessment — disposal proceeds exceed "
+                        <> threshDesc
+                        <> ")"
+                    ]
+          _ -> []
       closingPoolsLines = renderClosingPools targetCurrency ptys.taxYear ptys.closingPools
       lossNoteLines
         | roundToPence ptys.netGain < 0 =
@@ -388,25 +440,35 @@ renderPortfolioTaxYear targetCurrency allActions allEris ptys =
         | hasPortfolioPennyRoundingDrift ptys =
             ["  (Note: year totals sum exact unrounded figures before rounding to pence)"]
         | otherwise = []
+      aeaLine
+        | hasKnownAea = fmtField "Annual Exempt Amount:" aeaText Nothing
+        | otherwise = fmtProseField "Annual Exempt Amount:" aeaText
+      taxableLine
+        | hasKnownAea = fmtField "Taxable gain*:" taxableText Nothing
+        | otherwise = fmtProseField "Taxable gain*:" taxableText
       summaryLines =
         [ yearHeader,
-          "Summary:",
-          "  Disposals:            " <> T.pack (show ptys.disposalCount),
-          "  Disposal proceeds:    " <> formatMoney targetCurrency ptys.grossProceeds,
-          "  Allowable costs:      " <> formatMoney targetCurrency ptys.allowableCosts,
-          "  Total gains:          " <> formatMoney targetCurrency ptys.totalGains
+          sa108Heading,
+          fmtField "Disposals:" disposalsVal (Just "[Box 23]"),
+          fmtField "Disposal proceeds:" proceedsVal (Just "[Box 24]"),
+          fmtField "Allowable costs:" costsVal (Just "[Box 25]"),
+          fmtField "Gains before losses:" gainsVal (Just "[Box 26]")
         ]
           ++ budgetSplitLines
-          ++ ["  Total losses:         " <> formatMoney targetCurrency ptys.totalLosses]
+          ++ [fmtField "Losses in the year:" lossesVal (Just "[Box 27]")]
           ++ budgetLossSplitLines
-          ++ [ "  Net gain/loss:        " <> formatMoney targetCurrency ptys.netGain,
-               "  Annual Exempt Amount: " <> aeaText,
-               "  Taxable gain*:        " <> taxableText
+          ++ sa108NoteLines
+          ++ proceedsThresholdLines
+          ++ roundingNoteLines
+          ++ [ "",
+               "Tax Summary & Closing Pools:",
+               fmtField "Net gain/loss:" netVal Nothing,
+               aeaLine,
+               taxableLine
              ]
           ++ closingPoolsLines
           ++ footnoteLines
           ++ lossNoteLines
-          ++ roundingNoteLines
       yearActions = [ca | ca <- allActions, taxYearOf (corporateActionDate ca) == ptys.taxYear]
       corporateActionSection
         | null yearActions = []

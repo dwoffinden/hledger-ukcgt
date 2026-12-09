@@ -9,15 +9,18 @@ Overview Across Tax Years:
   2024/25            1   £22,000.00   £20,005.22   £1,994.78    £0.00       £1,994.78      £0.00
 
 === Tax Year 2023/24 (2023-04-06 to 2024-04-05) ===
-Summary:
-  Disposals:            1
-  Disposal proceeds:    £600.00
-  Allowable costs:      £509.01
-  Total gains:          £90.99
-  Total losses:         £0.00
-  Net gain/loss:        £90.99
+SA108 Summary:
+  Disposals:                    1   [Box 23]
+  Disposal proceeds:      £600.00   [Box 24]
+  Allowable costs:        £509.01   [Box 25]
+  Gains before losses:     £90.99   [Box 26]
+  Losses in the year:       £0.00   [Box 27]
+  (Boxes 23-27: listed shares & securities; whole £: round proceeds/gains down, costs/losses up)
+
+Tax Summary & Closing Pools:
+  Net gain/loss:           £90.99
   Annual Exempt Amount: £6,000.00
-  Taxable gain*:        £0.00
+  Taxable gain*:            £0.00
   Closing S104 pools:
     - 100 VANGMSI (cost £20,005.22) [@ £200.05/share]
     - 0 WLDS (cost £0.00)
@@ -35,17 +38,20 @@ Disposals:
      S104 pool after: 0 WLDS (cost £0.00)
 
 === Tax Year 2024/25 (2024-04-06 to 2025-04-05) ===
-Summary:
-  Disposals:            1
-  Disposal proceeds:    £22,000.00
-  Allowable costs:      £20,005.22
-  Total gains:          £1,994.78
-    to 29 Oct 2024:     £1,994.78 (pre-Budget rate period)
-    from 30 Oct 2024:   £0.00 (post-Budget rate period)
-  Total losses:         £0.00
-  Net gain/loss:        £1,994.78
-  Annual Exempt Amount: £3,000.00
-  Taxable gain*:        £0.00
+SA108 Summary:
+  Disposals:                     1   [Box 23]
+  Disposal proceeds:    £22,000.00   [Box 24]
+  Allowable costs:      £20,005.22   [Box 25]
+  Gains before losses:   £1,994.78   [Box 26]
+    to 29 Oct 2024:      £1,994.78   (pre-Budget rate period)
+    from 30 Oct 2024:        £0.00   (post-Budget rate period) [Box 51]
+  Losses in the year:        £0.00   [Box 27]
+  (Boxes 23-27: listed shares & securities; whole £: round proceeds/gains down, costs/losses up)
+
+Tax Summary & Closing Pools:
+  Net gain/loss:         £1,994.78
+  Annual Exempt Amount:  £3,000.00
+  Taxable gain*:             £0.00
   Closing S104 pools:
     - 0 VANGMSI (cost £0.00)
   (* assuming no other chargeable disposals or losses)

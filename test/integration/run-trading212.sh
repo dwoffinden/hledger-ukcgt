@@ -133,7 +133,7 @@ assert_contains "Native text: auto-discovers LLOY, NVDA, SAP, VUAG" "Commodities
 assert_contains "Native text: 4 disposals" "Disposals: 4" "$text_out"
 assert_contains "Native text: proceeds £2,680.00" "Disposal proceeds: £2,680.00" "$text_out"
 assert_contains "Native text: allowable costs £2,170.88" "Allowable costs: £2,170.88" "$text_out"
-assert_contains "Native text: total gains £509.12" "Total gains: £509.12" "$text_out"
+assert_contains "Native text: total gains £509.12" "Gains before losses: £509.12" "$text_out"
 assert_contains "Native text: pre-Budget gain £98.35" "to 29 Oct 2024: £98.35 (pre-Budget rate period)" "$text_out"
 assert_contains "Native text: post-Budget gain £410.77" "from 30 Oct 2024: £410.77 (post-Budget rate period)" "$text_out"
 assert_contains "Native text: NVDA 10:1 split corporate action" "2024-06-10: 10:1 split (S104 pool: 2 -> 20 NVDA, cost £1,442.16 unchanged)" "$text_out"

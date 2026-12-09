@@ -3,17 +3,20 @@ UK Capital Gains Tax Report
 Commodities (2): VESTCO, VUSA
 
 === Tax Year 2024/25 (2024-04-06 to 2025-04-05) ===
-Summary:
-  Disposals:            1
-  Disposal proceeds:    £4,000.00
-  Allowable costs:      £3,501.28
-  Total gains:          £498.72
-    to 29 Oct 2024:     £0.00 (pre-Budget rate period)
-    from 30 Oct 2024:   £498.72 (post-Budget rate period)
-  Total losses:         £0.00
-  Net gain/loss:        £498.72
+SA108 Summary:
+  Disposals:                    1   [Box 23]
+  Disposal proceeds:    £4,000.00   [Box 24]
+  Allowable costs:      £3,501.28   [Box 25]
+  Gains before losses:    £498.72   [Box 26]
+    to 29 Oct 2024:         £0.00   (pre-Budget rate period)
+    from 30 Oct 2024:     £498.72   (post-Budget rate period) [Box 51]
+  Losses in the year:       £0.00   [Box 27]
+  (Boxes 23-27: listed shares & securities; whole £: round proceeds/gains down, costs/losses up)
+
+Tax Summary & Closing Pools:
+  Net gain/loss:          £498.72
   Annual Exempt Amount: £3,000.00
-  Taxable gain*:        £0.00
+  Taxable gain*:            £0.00
   Closing S104 pools:
     - 5 VESTCO (cost £0.00) [@ £0.00/share]
     - 150 VUSA (cost £10,503.84) [@ £70.03/share]

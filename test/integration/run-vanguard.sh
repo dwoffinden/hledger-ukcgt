@@ -153,7 +153,7 @@ assert_contains "Native text: auto-discovers GIA-only VGLS80A & VUSA (excludes I
 assert_contains "Native text: 2 disposals" "Disposals: 2" "$text_out"
 assert_contains "Native text: proceeds £10,300.00" "Disposal proceeds: £10,300.00" "$text_out"
 assert_contains "Native text: allowable costs £8,945.29" "Allowable costs: £8,945.29" "$text_out"
-assert_contains "Native text: total gains £1,354.71" "Total gains: £1,354.71" "$text_out"
+assert_contains "Native text: total gains £1,354.71" "Gains before losses: £1,354.71" "$text_out"
 assert_contains "Native text: pre-Budget gain £760.48" "to 29 Oct 2024: £760.48 (pre-Budget rate period)" "$text_out"
 assert_contains "Native text: post-Budget gain £594.23" "from 30 Oct 2024: £594.23 (post-Budget rate period)" "$text_out"
 assert_contains "Native text: VUSA 30-day B&B match" "30-day B&B (2024-11-25): 20 VUSA (cost £1,760.00)" "$text_out"

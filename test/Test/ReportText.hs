@@ -36,6 +36,7 @@ testReportText =
         (outputRef, ()) <- withMockedOutput $ \mockPutStrLn -> Lib.runApp mockPutStrLn opts
         outputLines <- readIORef outputRef
         let fullText = T.unlines outputLines
+            normFull = T.unwords (T.words fullText)
         assertBool "Header mentions commodity" (T.isInfixOf "UK Capital Gains Tax Report: ACME" fullText)
         assertBool "Contains multi-year overview table" (T.isInfixOf "Overview Across Tax Years:" fullText)
         assertBool "Contains 2021/22 header" (T.isInfixOf "=== Tax Year 2021/22 (2021-04-06 to 2022-04-05) ===" fullText)
@@ -45,12 +46,14 @@ testReportText =
         assertBool
           "Contains B&B piece with per-share rate"
           (T.isInfixOf "30-day B&B (2022-04-07): 2000 ACME (cost £6,790.00) [@ £3.40/share]" fullText)
-        assertBool "Contains AEA £12,300" (T.isInfixOf "Annual Exempt Amount: £12,300.00" fullText)
+        assertBool "Contains SA108 Box 23-27 tags" (all (`T.isInfixOf` fullText) ["[Box 23]", "[Box 24]", "[Box 25]", "[Box 26]", "[Box 27]"])
+        assertBool "Separates SA108 Summary from Tax Summary & Closing Pools" (T.isInfixOf "SA108 Summary:" fullText && T.isInfixOf "Tax Summary & Closing Pools:" fullText)
+        assertBool "Contains AEA £12,300" (T.isInfixOf "Annual Exempt Amount: £12,300.00" normFull)
         assertBool "Contains single-commodity footnote" (T.isInfixOf "(* assuming no other chargeable disposals or losses)" fullText)
         assertBool
           "Contains final S104 pool with per-share rate"
           (T.isInfixOf "Final Section 104 pool: 300 ACME (cost £444.00) [@ £1.48/share]" fullText)
-        let (beforeSummary, _) = T.breakOn "Summary:" fullText
+        let (beforeSummary, _) = T.breakOn "SA108 Summary:" fullText
             (beforeDisposals, _) = T.breakOn "Disposals:\n  1." fullText
         assertBool "Summary precedes Disposals breakdown" (T.length beforeSummary < T.length beforeDisposals),
       testCase "formatMoney and formatShareQty handle edge cases cleanly" $ do
@@ -78,6 +81,7 @@ testReportText =
           Right ls -> do
             let txt = T.unlines ls
             assertBool "Omits multi-year overview on single tax year" (not (T.isInfixOf "Overview Across Tax Years:" txt))
+            assertBool "Uses generic Capital Gains Summary heading for non-GBP" (T.isInfixOf "Capital Gains Summary:" txt && not (T.isInfixOf "[Box " txt))
             assertBool
               "Marks AEA n/a for non-GBP currency"
               (T.isInfixOf "Annual Exempt Amount: n/a (target currency is not GBP/£)" txt)
@@ -98,10 +102,11 @@ testReportText =
           Left err -> assertFailure err
           Right ls -> do
             let txt = T.unlines ls
-            assertBool "Shows pre-Budget 2024/25 gains" (T.isInfixOf "to 29 Oct 2024:     £100.00 (pre-Budget rate period)" txt)
-            assertBool "Shows post-Budget 2024/25 gains" (T.isInfixOf "from 30 Oct 2024:   £300.00 (post-Budget rate period)" txt)
-            assertBool "Shows pre-Budget 2024/25 losses" (T.isInfixOf "to 29 Oct 2024:     £0.00 (pre-Budget rate period)" txt)
-            assertBool "Shows post-Budget 2024/25 losses" (T.isInfixOf "from 30 Oct 2024:   £100.00 (post-Budget rate period)" txt)
+                norm = T.unwords (T.words txt)
+            assertBool "Shows pre-Budget 2024/25 gains" (T.isInfixOf "to 29 Oct 2024: £100.00 (pre-Budget rate period)" norm)
+            assertBool "Shows post-Budget 2024/25 gains with Box 51" (T.isInfixOf "from 30 Oct 2024: £300.00 (post-Budget rate period) [Box 51]" norm)
+            assertBool "Shows pre-Budget 2024/25 losses" (T.isInfixOf "to 29 Oct 2024: £0.00 (pre-Budget rate period)" norm)
+            assertBool "Shows post-Budget 2024/25 losses with Box 51" (T.isInfixOf "from 30 Oct 2024: £100.00 (post-Budget rate period) [Box 51]" norm)
             assertBool
               "Shows in-year consolidation"
               (T.isInfixOf "2024-05-01: 1:2 consolidation (S104 pool: 20 -> 10 GOOG, cost £1,000.00 unchanged)" txt)
@@ -129,7 +134,23 @@ testReportText =
               (T.isInfixOf "(Note: year totals sum exact unrounded figures before rounding to pence)" txt)
             assertBool
               "Shows loss carry-forward note on net-loss year"
-              (T.isInfixOf "(Net loss of £2.33 available to claim/carry forward; prior-year losses are not deducted above)" txt),
+              (T.isInfixOf "(Net loss of £2.33 available to claim/carry forward; prior-year losses are not deducted above)" txt)
+        let rowsHighProceeds =
+              [ mkTradeRow (fromGregorian 2022 5 1) Lib.Buy "VWRP" 500 49500 0,
+                mkTradeRow (fromGregorian 2022 6 1) Lib.Sell "VWRP" 500 50000 0,
+                mkTradeRow (fromGregorian 2024 5 1) Lib.Buy "VWRP" 500 54000 0,
+                mkTradeRow (fromGregorian 2024 6 1) Lib.Sell "VWRP" 500 55000 0
+              ]
+        case ReportText.renderTextReport "VWRP" "£" rowsHighProceeds of
+          Left err -> assertFailure err
+          Right ls -> do
+            let txt = T.unlines ls
+            assertBool
+              "Notes pre-2023/24 4x AEA (£49,200) proceeds reporting threshold when taxable gain is £0"
+              (T.isInfixOf "disposal proceeds exceed £49,200.00 (4x AEA)" txt)
+            assertBool
+              "Notes 2023/24+ £50,000 proceeds reporting threshold when taxable gain is £0"
+              (T.isInfixOf "disposal proceeds exceed £50,000.00" txt),
       testCase "Cash-only journal with auto-discovery renders clean empty-portfolio message" $ do
         journal <-
           readJournal'' $

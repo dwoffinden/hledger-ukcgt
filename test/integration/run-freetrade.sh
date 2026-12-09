@@ -128,7 +128,7 @@ assert_contains "Native text: auto-discovers 3IN, AAPL, BT.A, SWDA" "Commodities
 assert_contains "Native text: 4 disposals" "Disposals: 4" "$text_out"
 assert_contains "Native text: proceeds £2,340.00" "Disposal proceeds: £2,340.00" "$text_out"
 assert_contains "Native text: allowable costs £1,902.67" "Allowable costs: £1,902.67" "$text_out"
-assert_contains "Native text: total gains £437.33" "Total gains: £437.33" "$text_out"
+assert_contains "Native text: total gains £437.33" "Gains before losses: £437.33" "$text_out"
 assert_contains "Native text: pre-Budget gain £186.20" "to 29 Oct 2024: £186.20 (pre-Budget rate period)" "$text_out"
 assert_contains "Native text: post-Budget gain £251.13" "from 30 Oct 2024: £251.13 (post-Budget rate period)" "$text_out"
 assert_contains "Native text: 3IN same-day s.105 match" "Same-day (s.105): 100 3IN (cost £340.00)" "$text_out"

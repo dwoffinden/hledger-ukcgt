@@ -3,17 +3,20 @@ UK Capital Gains Tax Report
 Commodities (3): GE, GEHC, GEV
 
 === Tax Year 2024/25 (2024-04-06 to 2025-04-05) ===
-Summary:
-  Disposals:            3
-  Disposal proceeds:    £1,120.00
-  Allowable costs:      £512.00
-  Total gains:          £608.00
-    to 29 Oct 2024:     £608.00 (pre-Budget rate period)
-    from 30 Oct 2024:   £0.00 (post-Budget rate period)
-  Total losses:         £0.00
-  Net gain/loss:        £608.00
+SA108 Summary:
+  Disposals:                    3   [Box 23]
+  Disposal proceeds:    £1,120.00   [Box 24]
+  Allowable costs:        £512.00   [Box 25]
+  Gains before losses:    £608.00   [Box 26]
+    to 29 Oct 2024:       £608.00   (pre-Budget rate period)
+    from 30 Oct 2024:       £0.00   (post-Budget rate period) [Box 51]
+  Losses in the year:       £0.00   [Box 27]
+  (Boxes 23-27: listed shares & securities; whole £: round proceeds/gains down, costs/losses up)
+
+Tax Summary & Closing Pools:
+  Net gain/loss:          £608.00
   Annual Exempt Amount: £3,000.00
-  Taxable gain*:        £0.00
+  Taxable gain*:            £0.00
   Closing S104 pools:
     - 6 GE (cost £288.00) [@ £48.00/share]
     - 0 GEHC (cost £0.00)

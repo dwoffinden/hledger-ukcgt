@@ -371,8 +371,8 @@ echo "=== CRYPTO22256 (Gulferaz) ==="
 j_c6="$FIXTURES_DIR/hmrc-crypto22256.journal"
 
 out=$("${HLEDGER_UKCGT[@]}" -f "$j_c6" -c TOKENF -o text)
-assert_contains "CRYPTO22256 text: total gains £25000" "Total gains: £25,000.00" "$out"
-assert_contains "CRYPTO22256 text: total losses £163636.36" "Total losses: £163,636.36" "$out"
+assert_contains "CRYPTO22256 text: total gains £25000" "Gains before losses: £25,000.00" "$out"
+assert_contains "CRYPTO22256 text: total losses £163636.36" "Losses in the year: £163,636.36" "$out"
 assert_contains "CRYPTO22256 text: net loss -£138636.36" "Net gain/loss: -£138,636.36" "$out"
 assert_contains "CRYPTO22256 text: costs £538636.36" "Allowable costs: £538,636.36" "$out"
 
@@ -399,8 +399,8 @@ echo "=== CRYPTO22257 (Elina - TOKENG & TOKENH) ==="
 j_c7="$FIXTURES_DIR/hmrc-crypto22257.journal"
 
 out=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -c TOKENG -o text)
-assert_contains "CRYPTO22257 TOKENG text: gains £280" "Total gains: £280.00" "$out"
-assert_contains "CRYPTO22257 TOKENG text: losses £120" "Total losses: £120.00" "$out"
+assert_contains "CRYPTO22257 TOKENG text: gains £280" "Gains before losses: £280.00" "$out"
+assert_contains "CRYPTO22257 TOKENG text: losses £120" "Losses in the year: £120.00" "$out"
 assert_contains "CRYPTO22257 TOKENG text: net gain £160" "Net gain/loss: £160.00" "$out"
 assert_contains "CRYPTO22257 TOKENG text: costs £5770" "Allowable costs: £5,770.00" "$out"
 
@@ -418,8 +418,8 @@ else
 fi
 
 out=$("${HLEDGER_UKCGT[@]}" -f "$j_c7" -c TOKENH -o text)
-assert_contains "CRYPTO22257 TOKENH text: gains £284.67" "Total gains: £284.67" "$out"
-assert_contains "CRYPTO22257 TOKENH text: losses £1416.67" "Total losses: £1,416.67" "$out"
+assert_contains "CRYPTO22257 TOKENH text: gains £284.67" "Gains before losses: £284.67" "$out"
+assert_contains "CRYPTO22257 TOKENH text: losses £1416.67" "Losses in the year: £1,416.67" "$out"
 assert_contains "CRYPTO22257 TOKENH text: net loss -£1132" "Net gain/loss: -£1,132.00" "$out"
 assert_contains "CRYPTO22257 TOKENH text: costs £6040" "Allowable costs: £6,040.00" "$out"
 
@@ -443,8 +443,8 @@ assert_contains "CRYPTO22257 multi text: header lists TOKENG, TOKENH" "Commoditi
 assert_contains "CRYPTO22257 multi text: 5 disposals" "Disposals: 5" "$out"
 assert_contains "CRYPTO22257 multi text: proceeds £10838" "Disposal proceeds: £10,838.00" "$out"
 assert_contains "CRYPTO22257 multi text: costs £11810" "Allowable costs: £11,810.00" "$out"
-assert_contains "CRYPTO22257 multi text: gains £564.67" "Total gains: £564.67" "$out"
-assert_contains "CRYPTO22257 multi text: losses £1536.67" "Total losses: £1,536.67" "$out"
+assert_contains "CRYPTO22257 multi text: gains £564.67" "Gains before losses: £564.67" "$out"
+assert_contains "CRYPTO22257 multi text: losses £1536.67" "Losses in the year: £1,536.67" "$out"
 assert_contains "CRYPTO22257 multi text: net loss -£972" "Net gain/loss: -£972.00" "$out"
 assert_contains "CRYPTO22257 multi text: final pool TOKENG" "99730 TOKENG (cost £298,890.00" "$out"
 assert_contains "CRYPTO22257 multi text: closing pool TOKENH" "0 TOKENH (cost £0.00)" "$out"
@@ -512,7 +512,7 @@ assert_contains "Spin-off text: header lists GE, GEHC, GEV" "Commodities (3): GE
 assert_contains "Spin-off text: 3 disposals" "Disposals: 3" "$out"
 assert_contains "Spin-off text: proceeds £1120" "Disposal proceeds: £1,120.00" "$out"
 assert_contains "Spin-off text: costs £512" "Allowable costs: £512.00" "$out"
-assert_contains "Spin-off text: gains £608" "Total gains: £608.00" "$out"
+assert_contains "Spin-off text: gains £608" "Gains before losses: £608.00" "$out"
 assert_contains "Spin-off text: GEHC spin-off action" "2023-01-04: Spin-off 5 GEHC from 10 GE (cost £800.00 -> £600.00 GE + £200.00 GEHC, 75.00% / 25.00%)" "$out"
 assert_contains "Spin-off text: GEV spin-off action" "2024-04-02: Spin-off 2.5 GEV from 10 GE (cost £600.00 -> £480.00 GE + £120.00 GEV, 80.00% / 20.00%)" "$out"
 assert_contains "Spin-off text: final pool 6 GE (£288 cost, £720 value, +£432 unrealised)" "GE 6 £288.00 £48.00 £720.00 £120.00 (2024-04-02) +£432.00" "$out"

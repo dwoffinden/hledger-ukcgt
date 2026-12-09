@@ -7,6 +7,7 @@ module Hledger.Ukcgt.TaxYear
     taxYearEnd,
     formatTaxYear,
     annualExemptAmount,
+    sa108ProceedsThreshold,
     autumnBudget2024Cutoff,
   )
 where
@@ -84,6 +85,15 @@ annualExemptAmountTable =
 -- Returns 'Nothing' for pre-2008/09 tax years or future years not yet legislated.
 annualExemptAmount :: TaxYear -> Maybe Rational
 annualExemptAmount ty = Map.lookup ty annualExemptAmountTable
+
+-- | Statutory UK Self Assessment (@SA108@) disposal-proceeds reporting threshold in GBP
+-- for individuals already required to file a Self Assessment return (TCGA 1992 s.8C):
+-- fixed at @£50,000@ from @2023/24@ onwards (Finance (No. 2) Act 2023 s.39), and
+-- @4 × AEA@ in @2008/09@–@2022/23@.
+sa108ProceedsThreshold :: TaxYear -> Maybe Rational
+sa108ProceedsThreshold ty
+  | ty >= TaxYear 2023 = Just 50000
+  | otherwise = (* 4) <$> annualExemptAmount ty
 
 -- | Date on which Autumn Budget 2024 increased UK CGT main rates (10%\/20% -> 18%\/24%).
 autumnBudget2024Cutoff :: Day
