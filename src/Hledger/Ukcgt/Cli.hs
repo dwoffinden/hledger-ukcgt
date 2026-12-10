@@ -130,16 +130,19 @@ data ColorMode
   deriving (Show, Eq)
 
 -- | Determine whether ANSI escape sequences should be emitted to the given 'Handle',
--- honouring explicit @--color=always|never@, the @NO_COLOR@ environment standard
--- (<https://no-color.org/>), and @ansi-terminal@'s TTY / @TERM=dumb@ / Windows VT check.
+-- honouring explicit @--colour=always|never@ (or @--color@), the @NO_COLOUR@ and
+-- @NO_COLOR@ (<https://no-color.org/>) environment variables, and
+-- @ansi-terminal@'s TTY / @TERM=dumb@ / Windows VT check.
 resolveUseColor :: Handle -> ColorMode -> IO Bool
 resolveUseColor _ ColorAlways = pure True
 resolveUseColor _ ColorNever = pure False
 resolveUseColor h ColorAuto = do
   mNoColor <- lookupEnv "NO_COLOR"
-  case mNoColor of
-    Just val | not (null val) -> pure False
-    _ -> hNowSupportsANSI h
+  mNoColour <- lookupEnv "NO_COLOUR"
+  let isNonEmpty = maybe False (not . null)
+  if isNonEmpty mNoColor || isNonEmpty mNoColour
+    then pure False
+    else hNowSupportsANSI h
 
 -- | Runtime configuration parsed from CLI flags (or constructed programmatically).
 data Options = Options
@@ -217,7 +220,7 @@ colorModeReader = eitherReader $ \s -> case s of
   "auto" -> Right ColorAuto
   "always" -> Right ColorAlways
   "never" -> Right ColorNever
-  _ -> Left $ "Unknown --color mode: " ++ s ++ " (expected auto, always, or never)"
+  _ -> Left $ "Unknown --colour mode: " ++ s ++ " (expected auto, always, or never)"
 
 showRegexDefault :: Mod f Regexp
 showRegexDefault = showDefaultWith (T.unpack . reString)
@@ -379,14 +382,19 @@ optionsParser =
             ( long "strict"
                 <> help "Enable strict journal hygiene checks (missing commodity ISINs, offshore ISINs absent from ERI tables) and exit non-zero if any warnings are emitted"
             )
-          <*> option
-            colorModeReader
-            ( long "color"
-                <> help "Colourize -o text output: auto, always, never (respects NO_COLOR)"
-                <> value ColorAuto
-                <> showDefaultWith (const "auto")
-                <> metavar "WHEN"
-            )
+          <*> ( option
+                  colorModeReader
+                  ( long "colour"
+                      <> help "Colourize -o text output: auto, always, never (respects NO_COLOUR / NO_COLOR; default: auto)"
+                      <> metavar "WHEN"
+                  )
+                  <|> option
+                    colorModeReader
+                    ( long "color"
+                        <> internal
+                    )
+                  <|> pure ColorAuto
+              )
           <*> option
             outputFormatReader
             ( long "output"

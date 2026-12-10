@@ -278,6 +278,9 @@ testColorAndBoxDrawing =
     case execParserPure defaultPrefs cliParserInfo ["--color=never"] of
       Success opts -> assertEqual "--color=never" Lib.ColorNever opts.colorMode
       other -> assertFailure $ "Expected parse success, got: " ++ show (void other)
+    case execParserPure defaultPrefs cliParserInfo ["--colour=always"] of
+      Success opts -> assertEqual "Sneaky --colour=always alias" Lib.ColorAlways opts.colorMode
+      other -> assertFailure $ "Expected parse success on --colour, got: " ++ show (void other)
     case execParserPure defaultPrefs cliParserInfo ["--color=rainbow"] of
       Failure _ -> pure ()
       other -> assertFailure $ "Expected parse failure on invalid --color, got: " ++ show (void other)
@@ -293,6 +296,12 @@ testColorAndBoxDrawing =
         (maybe (unsetEnv "NO_COLOR") (setEnv "NO_COLOR"))
         (\_ -> setEnv "NO_COLOR" "1" >> Lib.resolveUseColor stdout Lib.ColorAuto)
     assertEqual "NO_COLOR=1 disables ColorAuto" False noColAuto
+    noColourAuto <-
+      bracket
+        (lookupEnv "NO_COLOUR")
+        (maybe (unsetEnv "NO_COLOUR") (setEnv "NO_COLOUR"))
+        (\_ -> setEnv "NO_COLOUR" "1" >> Lib.resolveUseColor stdout Lib.ColorAuto)
+    assertEqual "NO_COLOUR=1 disables ColorAuto" False noColourAuto
 
     -- Styled vs plain rendering preserves 100% identical visible text & column alignment
     let rows =
