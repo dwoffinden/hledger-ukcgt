@@ -1,7 +1,28 @@
 # Changelog
 
 All notable changes to `hledger-ukcgt` will be documented in this file.
-This project adheres to the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/).
+This project adheres to the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/):
+`A.B` increments when existing CLI flags change calculation results, piped export formats, or structural report sections; `C` increments for backwards-compatible CLI features and flags; `D` increments for bug, build, or documentation fixes.
+
+<a id="v0.8.0"></a>
+
+## [0.8.0](https://github.com/dwoffinden/hledger-ukcgt/compare/v0.7.0...v0.8.0) — 2026-12-11
+
+### Features
+
+- **Self Assessment (`SA108`, `SA100 TR3` & `SA106`) report alignment**:
+  - Splits tax-year CGT summaries into an `SA108 Summary` block annotated with HMRC box numbers (`[Box 23]`–`[Box 27]` and `[Box 51]` for `2024/25`) plus whole-pound rounding guidance, and a separate `Tax Summary & Closing Pools` block (`Net gain/loss`, `Annual Exempt Amount`, `Taxable gain*`, closing pools).
+  - Splits `2024/25` `Losses in the year` into pre- and post-[30 October 2024 Autumn Budget](https://gov.uk/government/publications/changes-to-the-rates-of-capital-gains-tax) sub-lines alongside gains.
+  - Notes when `SA108` is still required despite zero taxable gain because disposal proceeds exceed HMRC's reporting threshold (`£50,000` from `2023/24` onward; `4 × AEA` in earlier tax years).
+  - Maps 2-letter ISO 3166-1 alpha-2 country codes to HMRC's 3-letter [`SA106` Foreign](https://gov.uk/government/publications/self-assessment-foreign-sa106) country codes (`IRL`, `USA`, `LUX`, `XKX`, `ZZZ`, …) via [`country`](https://hackage.haskell.org/package/country), splits `UK Interest` (`SA100 TR3 Box 2`) from `Foreign Interest` (`SA106 Page F2`), renders `SA106 Page F2` dividend and interest tables (`Col A` / `Col B` / `Col C`), adds `SA100 TR3` box hints, and flags foreign dividend buckets where withholding tax exceeds 15% (typical UK DTA treaty cap).
+- **Unicode horizontal-rule tables & subtle terminal styling (`--colour`)**:
+  - Renders `-o text` tables with continuous `─` horizontal rules via [`prettyprinter`](https://hackage.haskell.org/package/prettyprinter) and [`ansi-terminal`](https://hackage.haskell.org/package/ansi-terminal).
+  - Adds `--colour=auto|always|never` (default `auto`, with hidden `--color` alias and `NO_COLOUR` / [`NO_COLOR`](https://no-color.org/) support) for bold headings/totals, faint rules/rates/box tags/footnotes, muted green/red non-zero gains/losses, and yellow `Warnings:` headers when writing to an ANSI-capable terminal.
+
+### Fixes
+
+- Hide `--no-eri` from `--help` when built without a compile-time `DEFAULT_ERI_DIR` (still accepted as a no-op on the command line for script portability).
+- Handle unsettled Vanguard UK trades cleanly in `examples/vanguard/vanguard_import.py` without crashing.
 
 <a id="v0.7.0"></a>
 

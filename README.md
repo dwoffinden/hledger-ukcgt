@@ -131,7 +131,7 @@ repository:
 nix run github:dwoffinden/hledger-ukcgt -- -f my.journal
 
 # Or pin to a specific release tag
-nix run github:dwoffinden/hledger-ukcgt/v0.7.0 -- -f my.journal
+nix run github:dwoffinden/hledger-ukcgt/v0.8.0 -- -f my.journal
 ```
 
 ### Options
