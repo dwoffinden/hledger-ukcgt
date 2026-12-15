@@ -45,6 +45,11 @@
     assets:broker:freetrade           £4.50
     income:interest:taxable          £-4.50
 
+2024-09-15 3i Infrastructure dividend  ; isin:JE00BF5FX167, ticker:3IN
+    assets:broker:freetrade              £7.20
+    income:dividends:taxable            £-9.00
+    expenses:taxes:withholding           £1.80
+
 2024-10-10 SELL BT Group
     assets:broker:freetrade    -600.00000000 "BT.A" @@ £900.00
     assets:broker:freetrade                            £900.00

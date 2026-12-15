@@ -21,7 +21,7 @@ This directory contains a self-contained synthetic example and `hledger` CSV imp
    hledger print --infer-costs -f examples/freetrade/freetrade.csv > examples/freetrade/auto_freetrade.journal
    ```
 
-1. Verify strict account/commodity declarations and ending balances (`150 "3IN"`, `600 "BT.A"`, `5 SWDA`, `£2,424.67` cash, `0 AAPL`):
+1. Verify strict account/commodity declarations and ending balances (`150 "3IN"`, `600 "BT.A"`, `5 SWDA`, `£2,431.87` cash, `0 AAPL`):
 
    ```shell
    hledger -s -f examples/freetrade/freetrade.journal check

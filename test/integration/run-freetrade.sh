@@ -76,14 +76,14 @@ bal_out="$(hledger -s -f "$top_journal" bal assets:broker:freetrade)"
 assert_contains "Freetrade ends with 150 \"3IN\"" '150.00000000 "3IN"' "$bal_out"
 assert_contains "Freetrade ends with 600 \"BT.A\"" '600.00000000 "BT.A"' "$bal_out"
 assert_contains "Freetrade ends with 5 SWDA" "5.00000000 SWDA" "$bal_out"
-assert_contains "Freetrade ends with £2,424.67 cash" "£2,424.67 assets:broker:freetrade" "$bal_out"
+assert_contains "Freetrade ends with £2,431.87 cash" "£2,431.87 assets:broker:freetrade" "$bal_out"
 
 # ── 3. Direct Freetrade CSV -> cgt-calc --freetrade-file ────────────
 
 echo "=== Freetrade Step 3: Direct CSV -> cgt-calc --freetrade-file ==="
 if direct_out=$(cgt-calc --freetrade-file "$work_dir/freetrade/freetrade.csv" \
     --exchange-rates-file "$DUMMY_FX" --no-report --year 2024 2>&1); then
-  assert_contains "Direct cgt-calc: cash balance £2,424.67" "Freetrade: 2424.67 (GBP)" "$direct_out"
+  assert_contains "Direct cgt-calc: cash balance £2,431.87" "Freetrade: 2431.87 (GBP)" "$direct_out"
   assert_contains "Direct cgt-calc: BT.A B&B match" "Bed & breakfast match: BT.A disposed 2024-10-10, re-acquired 2024-10-20" "$direct_out"
   assert_contains "Direct cgt-calc: 4 disposals" "Disposals: 4" "$direct_out"
   assert_contains "Direct cgt-calc: proceeds £2,340.00" "Disposal proceeds: £2,340.00" "$direct_out"
@@ -136,7 +136,8 @@ assert_contains "Native text: BT.A 30-day B&B match" "30-day B&B (2024-10-20): 2
 assert_contains "Native text: AAPL disposal fee £2.03 & gain £206.89" "Allowable cost: £243.11 | Gain: £206.89" "$text_out"
 assert_contains "Native text: SWDA 2024/25 ERI £11.51" "Total ERI for 2024/25: £11.51" "$text_out"
 assert_contains "Native text: UK dividends £50.00" "£50.00" "$text_out"
-assert_contains "Native text: US foreign dividend £0.80 with £0.12 WHT" "£0.12" "$text_out"
+assert_contains "Native text: JE GBP foreign dividend £9.00 with £1.80 WHT" "£1.80" "$text_out"
+assert_contains "Native text: US USD foreign dividend £0.80 with £0.12 WHT" "£0.12" "$text_out"
 assert_contains "Native text: closing 3IN pool 150 (£450.00)" "- 150 3IN (cost £450.00)" "$text_out"
 assert_contains "Native text: closing BT.A pool 600 (£723.60)" "- 600 BT.A (cost £723.60)" "$text_out"
 assert_contains "Native text: closing SWDA pool 5 (£405.76)" "- 5 SWDA (cost £405.76)" "$text_out"
