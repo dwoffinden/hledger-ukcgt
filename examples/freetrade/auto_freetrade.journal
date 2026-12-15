@@ -36,6 +36,11 @@
     assets:broker:freetrade           £50.00
     income:dividends:taxable         £-50.00
 
+2024-08-20 Apple dividend  ; isin:US0378331005, ticker:AAPL
+    assets:broker:freetrade       £0.68 @@ $0.85
+    income:dividends:taxable              $-1.00
+    expenses:taxes:withholding             $0.15
+
 2024-09-01 Interest from cash
     assets:broker:freetrade           £4.50
     income:interest:taxable          £-4.50

@@ -48,17 +48,47 @@ if
   amount1 £%totalamount
   amount2 -£%totalamount
 
-# Note: Total Amount in Account Currency is the net GBP cash received.
-# For foreign dividends, Dividend Withheld Tax Amount is reported in the
-# instrument currency rather than GBP, so record foreign WHT separately if
-# claiming Foreign Tax Credit Relief on your Self Assessment.
+# Total Amount in Account Currency is the net GBP cash received, while
+# Dividend Gross/Net/Withheld Tax Amounts are reported in the instrument
+# currency (with Gross/Net blank for GBP dividends). When WHT is non-zero:
+#   - GBP dividends elide amount2 so hledger infers the gross GBP income.
+#   - Foreign-currency dividends book the net cash via `@@` and record gross
+#     income and WHT in the instrument currency (converted by hledger-ukcgt via
+#     P FX directives).
+# If a company's tax residency differs from its ISIN prefix (e.g. dual-resident
+# or re-domiciled stocks), add a targeted `if` block overriding `comment` with
+# `, country:XX` (optionally gated on `& %date ^...` for a re-domiciliation).
 if %type ^DIVIDEND$
   description %title dividend
   account1 assets:broker:freetrade
   account2 income:dividends:taxable
   amount1 £%totalamount
-  amount2 -£%totalamount
   comment isin:%isin, ticker:%ticker
+
+if
+%type ^DIVIDEND$
+& %dividendwhtamount [1-9]
+& %instrumentcurrency ^GBP$
+  account3 expenses:taxes:withholding
+  amount3 £%dividendwhtamount
+
+if
+%type ^DIVIDEND$
+& %dividendwhtamount [1-9]
+& %instrumentcurrency ^USD$
+  amount1 £%totalamount @@ $%dividendnetamount
+  amount2 -$%dividendgrossamount
+  account3 expenses:taxes:withholding
+  amount3 $%dividendwhtamount
+
+if
+%type ^DIVIDEND$
+& %dividendwhtamount [1-9]
+& %instrumentcurrency ^EUR$
+  amount1 £%totalamount @@ €%dividendnetamount
+  amount2 -€%dividendgrossamount
+  account3 expenses:taxes:withholding
+  amount3 €%dividendwhtamount
 
 # Share trades omit an explicit `@` unit price so hledger infers the exact GBP
 # share cost/proceeds from the net cash posting plus any broken-out stamp duty

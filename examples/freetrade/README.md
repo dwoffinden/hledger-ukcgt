@@ -21,7 +21,7 @@ This directory contains a self-contained synthetic example and `hledger` CSV imp
    hledger print --infer-costs -f examples/freetrade/freetrade.csv > examples/freetrade/auto_freetrade.journal
    ```
 
-1. Verify strict account/commodity declarations and ending balances (`150 "3IN"`, `600 "BT.A"`, `5 SWDA`, `£2,423.99` cash, `0 AAPL`):
+1. Verify strict account/commodity declarations and ending balances (`150 "3IN"`, `600 "BT.A"`, `5 SWDA`, `£2,424.67` cash, `0 AAPL`):
 
    ```shell
    hledger -s -f examples/freetrade/freetrade.journal check
@@ -49,4 +49,4 @@ This directory contains a self-contained synthetic example and `hledger` CSV imp
 - **Referral free shares (`FREESHARE_ORDER`)**: `freetrade.csv.rules` books promotional referral shares at `@@ £0.00` CGT acquisition cost (matching `cgt-calc --freetrade-file`). If you prefer to book them at market value instead, remove `@@ £0.00` and set `amount2 -£%totalamount`.
 - **Offshore reporting fund ERI (`SWDA`)**: Declaring `; isin: IE00B4L5Y983` and `; market: LSE` on `commodity ... SWDA` (plus the December USD/GBP `P` rate) enables automatic Excess Reported Income cost-basis uplifts in both native `-o text` (with `--eri-file` / Nix default) and `-o cgt-calc -x`.
 - **Skipped rows**: Non-transaction rows (`MONTHLY_STATEMENT`, `MONTHLY_SHARE_LENDING_STATEMENT`, `TAX_CERTIFICATE`) are skipped automatically.
-- **Foreign dividend withholding tax**: Freetrade's `Total Amount in Account Currency` on a `DIVIDEND` row is the net GBP cash received, while `Dividend Withheld Tax Amount` is quoted in the instrument currency. If you claim Foreign Tax Credit Relief on your Self Assessment, record the GBP-equivalent foreign tax separately.
+- **Foreign dividend withholding tax**: Freetrade's `Total Amount in Account Currency` on a `DIVIDEND` row is the net GBP cash received, while `Dividend Withheld Tax Amount` is quoted in the instrument currency. When WHT is non-zero, `freetrade.csv.rules` books WHT to `expenses:taxes:withholding` (eliding `amount2` for GBP dividends so `hledger` infers gross GBP income, and using `@@` on the cash leg for `USD`/`EUR` dividends so gross income and WHT are recorded in the instrument currency and converted by `hledger-ukcgt --income` via `P` FX directives). For dual-resident or re-domiciled stocks whose ISIN prefix differs from their tax residency, override `comment` with `, country:XX` on the relevant dividend rows.
