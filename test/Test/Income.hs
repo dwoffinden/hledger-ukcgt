@@ -121,24 +121,27 @@ testBrokerExampleIncome =
   testCase "extractIncomeEntries handles Freetrade, Trading 212, Vanguard (excluding ISA/SIPP), and MSSB USD+WHT" $ do
     let incOpts = defaultOptions {includeIncome = True}
 
-    -- Freetrade: £50 UK dividend (GB) + £4.50 interest in 2024/25
+    -- Freetrade: £50 UK dividend (GB), £9.80 foreign dividends ($1.00 US @ £0.80 + £9.00 JE)
+    -- with £1.92 withholding tax ($0.15 US @ £0.80 + £1.80 JE), and £4.50 interest in 2024/25
     ft <- Lib.readJournalPortfolioData "examples/freetrade/freetrade.journal" incOpts >>= either assertFailure pure
     assertEqual "Freetrade produces zero warnings" [] ft.warnings
     case aggregateTaxYearIncome ft.incomeEntries [] of
       [y24] -> do
         assertEqual "Freetrade tax year 2024/25" (TaxYear 2024) y24.taxYear
         assertEqual "Freetrade UK dividends £50" 50 y24.totalUkDividends
-        assertEqual "Freetrade foreign dividends £0" 0 y24.totalForeignDividendsCash
+        assertEqual "Freetrade foreign dividends £9.80" (49 / 5) y24.totalForeignDividendsCash
+        assertEqual "Freetrade withholding tax £1.92" (48 / 25) y24.totalWithholdingTax
         assertEqual "Freetrade interest £4.50" (9 / 2) y24.totalInterest
       other -> assertFailure $ "Unexpected Freetrade income summaries: " ++ show other
 
-    -- Trading 212: £6.23 German (DE) dividend + £5.40 interest in 2024/25
+    -- Trading 212: £7.33 gross German (DE) dividend (£6.23 net + €1.32 @ £0.83333333 WHT) + £5.40 interest in 2024/25
     t212 <- Lib.readJournalPortfolioData "examples/trading212/trading212.journal" incOpts >>= either assertFailure pure
     assertEqual "Trading 212 produces zero warnings" [] t212.warnings
     case aggregateTaxYearIncome t212.incomeEntries [] of
       [y24] -> do
         assertEqual "T212 tax year 2024/25" (TaxYear 2024) y24.taxYear
-        assertEqual "T212 foreign cash dividends £6.23" (623 / 100) y24.totalForeignDividendsCash
+        assertEqual "T212 foreign cash dividends £7.33" 7.33 (roundToPence y24.totalForeignDividendsCash)
+        assertEqual "T212 withholding tax £1.10" 1.10 (roundToPence y24.totalWithholdingTax)
         assertEqual "T212 interest £5.40" (54 / 10) y24.totalInterest
       other -> assertFailure $ "Unexpected T212 income summaries: " ++ show other
 
