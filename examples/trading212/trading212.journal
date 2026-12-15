@@ -4,6 +4,7 @@
 
 commodity £1,000.00
 commodity $1,000.00
+commodity €1,000.00
 
 commodity 1,000.0000000000 LLOY
   ; isin: GB0008706128
@@ -27,6 +28,7 @@ account assets:transfers
 account equity:splits
 account expenses:fees:trading212
 account expenses:taxes:stamp-duty
+account expenses:taxes:withholding
 account income:dividends:taxable
 account income:interest:taxable
 account income:referrals:trading212

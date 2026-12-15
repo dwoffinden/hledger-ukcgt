@@ -41,12 +41,38 @@ if %action ^Withdrawal$
   amount1 -£%total
   amount2 £%total
 
+# On Dividend rows, Total is net GBP cash received and Exchange rate is
+# 1 <whtcurrency> = £<fxrate>. Eliding amount2 lets hledger infer the gross GBP
+# dividend whether or not Withholding tax is present.
 if %action ^Dividend
   description %action %ticker
   account2 income:dividends:taxable
   amount1 £%total
-  amount2 -£%total
   comment isin:%isin, ticker:%ticker
+
+if
+%action ^Dividend
+& %wht [1-9]
+  account3 expenses:taxes:withholding
+  amount3 %wht %whtcurrency @ £%fxrate
+
+if
+%action ^Dividend
+& %wht [1-9]
+& %whtcurrency ^GBP$
+  amount3 £%wht
+
+if
+%action ^Dividend
+& %wht [1-9]
+& %whtcurrency ^USD$
+  amount3 $%wht @ £%fxrate
+
+if
+%action ^Dividend
+& %wht [1-9]
+& %whtcurrency ^EUR$
+  amount3 €%wht @ £%fxrate
 
 # Interest distributions from cash, share lending, or bond/MMF ETFs.
 # Must come after `^Dividend` so `Dividend (Interest)` is routed to interest.

@@ -128,7 +128,7 @@ eri_args=()
 if [[ "${HLEDGER_UKCGT[0]}" == "cabal" && -n "${CGT_CALC_ERI_DIR:-}" ]]; then
   eri_args=(--eri-file "$CGT_CALC_ERI_DIR")
 fi
-text_out="$("${HLEDGER_UKCGT[@]}" -f "$top_journal" "${eri_args[@]}" -o text)"
+text_out="$("${HLEDGER_UKCGT[@]}" -f "$top_journal" "${eri_args[@]}" --income -o text)"
 assert_contains "Native text: auto-discovers LLOY, NVDA, SAP, VUAG" "Commodities (4): LLOY, NVDA, SAP, VUAG" "$text_out"
 assert_contains "Native text: 4 disposals" "Disposals: 4" "$text_out"
 assert_contains "Native text: proceeds £2,680.00" "Disposal proceeds: £2,680.00" "$text_out"
@@ -141,6 +141,8 @@ assert_contains "Native text: SAP same-day s.105 match" "Same-day (s.105): 1 SAP
 assert_contains "Native text: LLOY 30-day B&B match" "30-day B&B (2024-11-25): 400 LLOY (cost £221.10)" "$text_out"
 assert_contains "Native text: NVDA post-split gain £277.42" "Allowable cost: £722.58 | Gain: £277.42" "$text_out"
 assert_contains "Native text: VUAG 2024/25 ERI £8.87" "Total ERI for 2024/25: £8.87" "$text_out"
+assert_contains "Native text: SAP DE foreign dividend £7.33 with £1.10 WHT" "£7.33" "$text_out"
+assert_contains "Native text: SAP DE withholding tax £1.10" "£1.10" "$text_out"
 assert_contains "Native text: closing LLOY pool 1200 (£603.00)" "- 1200 LLOY (cost £603.00)" "$text_out"
 assert_contains "Native text: closing NVDA pool 10 (£721.08)" "- 10 NVDA (cost £721.08)" "$text_out"
 assert_contains "Native text: closing SAP pool 2 (£320.48)" "- 2 SAP (cost £320.48)" "$text_out"
