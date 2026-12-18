@@ -1,3 +1,5 @@
+{-# LANGUAGE CPP #-}
+
 module Test.Extract (testExtract) where
 
 import Data.IORef (readIORef)
@@ -12,7 +14,7 @@ import Hledger.Data.Types
   ( Amount (acost),
     AmountCost (..),
     Journal (..),
-    Posting (pamount),
+    Posting (pamount, ptags),
   )
 import Hledger.Data.Valuation (journalPriceOracle)
 import Hledger.Read (readJournal'')
@@ -575,25 +577,76 @@ testMultiCommodityDiscovery =
                 ("SAP", Lib.CommodityMeta {Lib.isin = mkIsin "DE0007164600", Lib.market = Just (MarketOther "XETRA")})
               ]
           )
-          meta
+          meta,
+      testCase "Excludes type: G realised capital-gain postings from unpriced disposal balancing legs" $ do
+        let sellTxn =
+              t
+                (fromGregorian 2025 6 1)
+                "Sell AAPL with type: G gain leg and no @ price"
+                [ p "assets:broker" (-5) "AAPL",
+                  p "assets:cash" 450 "£",
+                  (p "revenue:gains" (-200) "£") {ptags = [("type", "G")]}
+                ]
+            journal = addTransaction sellTxn nulljournal
+            oracle = journalPriceOracle False journal
+            (_, rows) = Lib.processTxn oracle defaultOptions (Map.singleton "AAPL" 10, []) sellTxn
+        case rows of
+          [Trade sellRow] -> do
+            assertEqual "Sell grossAmount is £450 (not £450 - £200 = £250)" 450 sellRow.grossAmount
+            assertEqual "Sell unit price is £90" 90 sellRow.price
+          other -> assertFailure $ "Expected 1 TradeRow, got " ++ show other
     ]
+
+extraHledger2Tests :: [TestTree]
+#if MIN_VERSION_hledger_lib(2,0,0)
+extraHledger2Tests =
+  [ testCase "hledger 2 lot syntax: falls back to {...} acostbasis on opening lots and handles inferred revenue:gains" $ do
+      journal <-
+        readJournal'' $
+          T.unlines
+            [ "commodity AAPL  ; lots:",
+              "account revenue:gains  ; type: G",
+              "",
+              "2025-01-01 Opening lot with {...} cost basis only",
+              "  assets:broker              10 AAPL {£50}",
+              "  equity:opening-balances",
+              "",
+              "2025-06-01 Sell lot with {...} selector and inferred revenue:gains",
+              "  assets:broker    -5 AAPL {£50} @ £90",
+              "  assets:cash     £450",
+              "  revenue:gains"
+            ]
+      let rows = Lib.extractJournalRows defaultOptions journal
+      case rows of
+        [Trade buyRow, Trade sellRow] -> do
+          assertEqual "Opening {...} buy grossAmount is £500" 500 buyRow.grossAmount
+          assertEqual "Opening {...} buy unit price is £50" 50 buyRow.price
+          assertEqual "Disposal extracts £450 proceeds" 450 sellRow.grossAmount
+          assertEqual "Disposal unit price is £90" 90 sellRow.price
+        other -> assertFailure $ "Expected 2 TradeRows, got " ++ show other
+  ]
+#else
+extraHledger2Tests = []
+#endif
 
 testExtract :: TestTree
 testExtract =
   testGroup
     "Journal extraction & account filtering"
-    [ testBuyTransaction,
-      testExactGrossAmountRepeatingDecimal,
-      testSellTransaction,
-      testSellInferredCostWithFees,
-      testSplitTransaction,
-      testStampDutyTransaction,
-      testLedgerFileEnvVar,
-      testDefaultJournalFile,
-      testFxTransaction,
-      testVestTransaction,
-      testSaleWithTotalCost,
-      testNegativePriceSale,
-      testAccountQueryFiltering,
-      testMultiCommodityDiscovery
-    ]
+    ( [ testBuyTransaction,
+        testExactGrossAmountRepeatingDecimal,
+        testSellTransaction,
+        testSellInferredCostWithFees,
+        testSplitTransaction,
+        testStampDutyTransaction,
+        testLedgerFileEnvVar,
+        testDefaultJournalFile,
+        testFxTransaction,
+        testVestTransaction,
+        testSaleWithTotalCost,
+        testNegativePriceSale,
+        testAccountQueryFiltering,
+        testMultiCommodityDiscovery
+      ]
+        ++ extraHledger2Tests
+    )
