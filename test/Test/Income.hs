@@ -1,9 +1,15 @@
 module Test.Income (testIncome) where
 
 import Control.Monad (void)
+import Country.Identifier
+  ( germany,
+    ireland,
+    jersey,
+    unitedKingdomOfGreatBritainAndNorthernIreland,
+    unitedStatesOfAmerica,
+  )
 import Data.List (isInfixOf)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromJust)
 import qualified Data.Text as T
 import Data.Time (fromGregorian)
 import Hledger.Data.Journal (addTransaction, nulljournal)
@@ -28,14 +34,16 @@ import Hledger.Ukcgt.Types
   ( CommodityMeta (..),
     JournalWarning (..),
     Market (..),
+    countryAlpha2,
     formatHmrcCountry,
+    formatOtherHmrcCountry,
     isUkCountry,
     isinCountry,
-    mkCountryCode,
+    isinPrefix,
     mkIsin,
     mkMarket,
+    parseCountry,
     toHmrcCountryCode,
-    unCountryCode,
     unIsin,
   )
 import Options.Applicative (ParserResult (..), defaultPrefs, execParserPure)
@@ -45,32 +53,41 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 testDomainNewtypes :: TestTree
 testDomainNewtypes =
-  testCase "mkIsin, mkCountryCode, and mkMarket validate and normalize domain identifiers" $ do
+  testCase "mkIsin, parseCountry, and mkMarket validate and normalize domain identifiers" $ do
     -- Valid ISINs (ISO 6166 Luhn check digit)
     case mkIsin " ie00bf4rfh31 " of
       Just i -> do
         assertEqual "Normalized uppercase ISIN" "IE00BF4RFH31" (unIsin i)
-        assertEqual "Extracted country code IE" (Just "IE") (Just (unCountryCode (isinCountry i)))
-        assertEqual "IE is not UK" False (isUkCountry (isinCountry i))
+        assertEqual "Extracted country code IE" (Just "IE") (countryAlpha2 <$> isinCountry i)
+        assertEqual "IE is not UK" (Just False) (isUkCountry <$> isinCountry i)
       Nothing -> assertFailure "Expected valid ISIN IE00BF4RFH31"
     case mkIsin "GB0030913577" of
-      Just i -> assertEqual "GB ISIN is UK" True (isUkCountry (isinCountry i))
+      Just i -> assertEqual "GB ISIN is UK" (Just True) (isUkCountry <$> isinCountry i)
       Nothing -> assertFailure "Expected valid ISIN GB0030913577"
+    case mkIsin "XS0000000009" of
+      Just i -> do
+        assertEqual "Supranational XS ISIN prefix preserved" "XS" (isinPrefix i)
+        assertEqual "Supranational XS ISIN has no ISO 3166-1 Country" Nothing (isinCountry i)
+      Nothing -> assertFailure "Expected valid Euroclear ISIN XS0000000009"
     -- Invalid ISINs
     assertEqual "Rejects bad Luhn check digit" Nothing (mkIsin "IE00BF4RFH30")
     assertEqual "Rejects short ISIN" Nothing (mkIsin "IE00BF4RFH3")
     assertEqual "Rejects numeric country prefix" Nothing (mkIsin "1200BF4RFH31")
-    -- CountryCode & HMRC SA106 3-letter mapping
-    assertEqual "Normalizes uk -> GB" (Just "GB") (unCountryCode <$> mkCountryCode " uk ")
-    assertEqual "Normalizes us -> US" (Just "US") (unCountryCode <$> mkCountryCode "us")
-    assertEqual "Maps IE -> IRL" (Just "IRL") (toHmrcCountryCode <$> mkCountryCode "IE")
-    assertEqual "Maps US -> USA" (Just "USA") (toHmrcCountryCode <$> mkCountryCode "US")
-    assertEqual "Maps LU -> LUX" (Just "LUX") (toHmrcCountryCode <$> mkCountryCode "LU")
-    assertEqual "Maps DE -> DEU" (Just "DEU") (toHmrcCountryCode <$> mkCountryCode "DE")
-    assertEqual "Maps JE -> JEY" (Just "JEY") (toHmrcCountryCode <$> mkCountryCode "JE")
-    assertEqual "Maps XS (Euroclear) -> ZZZ" (Just "ZZZ (XS)") (formatHmrcCountry <$> mkCountryCode "XS")
-    assertEqual "Rejects 3-letter code" Nothing (mkCountryCode "USA")
-    assertEqual "Rejects digits" Nothing (mkCountryCode "U1")
+    -- Country & HMRC SA106 3-letter mapping
+    assertEqual "Normalizes uk -> United Kingdom" (Just unitedKingdomOfGreatBritainAndNorthernIreland) (parseCountry " uk ")
+    assertEqual "Normalizes us -> United States" (Just unitedStatesOfAmerica) (parseCountry "us")
+    assertEqual "Maps IE -> IRL" (Just "IRL") (toHmrcCountryCode <$> parseCountry "IE")
+    assertEqual "Maps US -> USA" (Just "USA") (toHmrcCountryCode <$> parseCountry "US")
+    assertEqual "Maps LU -> LUX" (Just "LUX") (toHmrcCountryCode <$> parseCountry "LU")
+    assertEqual "Maps DE -> DEU" (Just "DEU") (toHmrcCountryCode <$> parseCountry "DE")
+    assertEqual "Maps JE -> JEY" (Just "JEY") (toHmrcCountryCode <$> parseCountry "JE")
+    assertEqual "Formats ISO IE -> IRL (IE)" (Just "IRL (IE)") (formatHmrcCountry <$> parseCountry "IE")
+    assertEqual "Formats non-ISO XS (Euroclear) -> ZZZ (XS)" "ZZZ (XS)" (formatOtherHmrcCountry "XS")
+    assertEqual "Formats non-ISO XK (Kosovo) -> XKX (XK)" "XKX (XK)" (formatOtherHmrcCountry "XK")
+    assertEqual "Rejects non-ISO 2-letter code ZZ" Nothing (parseCountry "ZZ")
+    assertEqual "Rejects supranational XS as country: tag" Nothing (parseCountry "XS")
+    assertEqual "Rejects 3-letter code" Nothing (parseCountry "USA")
+    assertEqual "Rejects digits" Nothing (parseCountry "U1")
     -- Market
     assertEqual "Normalizes lse -> MarketLse" (Just MarketLse) (mkMarket " lse ")
     assertEqual "Normalizes US -> MarketUs" (Just MarketUs) (mkMarket "US")
@@ -86,10 +103,9 @@ testClassifyIncomeOrigin =
               ("VUSA", CommodityMeta {isin = mkIsin "IE00B3XXRP09", market = Just MarketLse}),
               ("BT.A", CommodityMeta {isin = mkIsin "GB0030913577", market = Just MarketLse})
             ]
-        cc = fromJust . mkCountryCode
     assertEqual
       "Explicit country: overrides isin:"
-      (ForeignOrigin (cc "US"))
+      (ForeignOrigin unitedStatesOfAmerica)
       (classifyIncomeOrigin meta "income:dividends:taxable" [("country", "us"), ("isin", "GB0030913577")])
     assertEqual
       "Explicit country: UK maps to UkOrigin"
@@ -97,11 +113,15 @@ testClassifyIncomeOrigin =
       (classifyIncomeOrigin meta "income:dividends:taxable" [("country", "UK")])
     assertEqual
       "Explicit isin: JE maps to ForeignOrigin JE despite LSE market"
-      (ForeignOrigin (cc "JE"))
+      (ForeignOrigin jersey)
       (classifyIncomeOrigin meta "income:dividends:taxable" [("isin", "JE00BF5FX167"), ("ticker", "3IN")])
     assertEqual
+      "Supranational Euroclear isin: XS maps to OtherForeignOrigin XS"
+      (OtherForeignOrigin "XS")
+      (classifyIncomeOrigin meta "income:dividends:taxable" [("isin", "XS0000000009")])
+    assertEqual
       "ticker: tag resolves declared commodity ISIN (IE)"
-      (ForeignOrigin (cc "IE"))
+      (ForeignOrigin ireland)
       (classifyIncomeOrigin meta "income:dividends:taxable" [("ticker", "VUSA")])
     assertEqual
       "ticker: tag resolves declared UK commodity ISIN (GB)"
@@ -203,7 +223,11 @@ testJournalWarningsAndStrict =
               "",
               "2024-08-01 Mystery dividend  ; country: USA",
               "  assets:broker         £10.00",
-              "  income:dividends     -£10.00"
+              "  income:dividends     -£10.00",
+              "",
+              "2024-08-02 Bogus 2-letter country dividend  ; country: ZZ",
+              "  assets:broker         £5.00",
+              "  income:dividends     -£5.00"
             ]
     journal <- readJournal'' journalTxt
     let ep = Lib.extractJournalPortfolioData defaultOptions journal
@@ -235,6 +259,9 @@ testJournalWarningsAndStrict =
       "Emits MalformedCountryWarning for 3-letter country: USA"
       (MalformedCountryWarning (fromGregorian 2024 8 1) "Mystery dividend" "USA" `elem` incWarns)
     assertBool
+      "Emits MalformedCountryWarning for unassigned 2-letter ISO code country: ZZ"
+      (MalformedCountryWarning (fromGregorian 2024 8 2) "Bogus 2-letter country dividend" "ZZ" `elem` incWarns)
+    assertBool
       "Emits UnclassifiedDividendWarning for untagged/invalid dividend"
       (UnclassifiedDividendWarning (fromGregorian 2024 8 1) "Mystery dividend" "income:dividends" `elem` incWarns)
 
@@ -265,7 +292,7 @@ testRenderIncomeAndEri =
           IncomeEntry
             { date = fromGregorian 2024 10 15,
               kind = DividendIncome,
-              origin = ForeignOrigin (fromJust (mkCountryCode "IE")),
+              origin = ForeignOrigin ireland,
               account = "income:dividends:taxable",
               ticker = Just "VUSA",
               isin = mkIsin "IE00B3XXRP09",
@@ -331,29 +358,40 @@ testRenderIncomeAndEri =
             }
         usIntEntry =
           ukIntEntry
-            { origin = ForeignOrigin (fromJust (mkCountryCode "US")),
+            { origin = ForeignOrigin unitedStatesOfAmerica,
               account = "income:interest:us",
               grossAmount = 35,
               description = "USD sweep interest"
             }
         usDiv15 =
           cashEntry
-            { origin = ForeignOrigin (fromJust (mkCountryCode "US")),
+            { origin = ForeignOrigin unitedStatesOfAmerica,
               grossAmount = 157 / 10,
               withholdingTax = 236 / 100,
               description = "US 15% W-8BEN div (£2.36 on £15.70)"
             }
         deDiv26 =
           cashEntry
-            { origin = ForeignOrigin (fromJust (mkCountryCode "DE")),
+            { origin = ForeignOrigin germany,
               grossAmount = 100,
               withholdingTax = 2638 / 100,
               description = "German 26.375% WHT div"
             }
+        xsDiv =
+          cashEntry
+            { origin = OtherForeignOrigin "XS",
+              isin = mkIsin "XS0000000009",
+              grossAmount = 15,
+              withholdingTax = 0,
+              description = "Euroclear ETC distribution"
+            }
     mixedOut <-
       either assertFailure pure $
-        renderPortfolioTextReportWithIncome [] "£" Map.empty [] True [ukIntEntry, usIntEntry, usDiv15, deDiv26] []
+        renderPortfolioTextReportWithIncome [] "£" Map.empty [] True [ukIntEntry, usIntEntry, usDiv15, deDiv26, xsDiv] []
     let mixedNorm = T.unwords (T.words (T.unlines mixedOut))
+    assertBool
+      "Renders supranational Euroclear XS distribution under ZZZ (XS) on SA106 Page F2"
+      ("2024/25 ZZZ (XS) £15.00 £0.00 £15.00 £0.00" `T.isInfixOf` mixedNorm)
     assertBool
       "Splits UK Interest and Foreign Interest columns when foreign interest exists"
       ("UK Interest Foreign Interest" `T.isInfixOf` mixedNorm)

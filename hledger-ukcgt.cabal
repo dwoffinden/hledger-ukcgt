@@ -147,6 +147,7 @@ test-suite hledger-ukcgt-test
     base >=4.20 && <4.22,
     bytestring >=0.11 && <0.13,
     containers >=0.6.0.1 && <0.9,
+    country >=0.2 && <0.3,
     filepath >=1.4 && <1.6,
     hledger-lib >=1.41 && <1.53,
     hledger-ukcgt-lib,

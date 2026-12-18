@@ -23,6 +23,7 @@ where
 import Control.Applicative ((<|>))
 import Control.Monad (guard)
 import Control.Monad.Trans.Except (runExceptT)
+import Country.Identifier (ireland, luxembourg)
 import Data.Bifunctor (second)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Decimal (roundTo)
@@ -92,7 +93,6 @@ import Hledger.Ukcgt.Types
     isinCountry,
     mkIsin,
     mkMarket,
-    unCountryCode,
     unIsin,
   )
 
@@ -370,7 +370,7 @@ extractJournalPortfolioWithEri opts eriRecords rawJournal =
                  | not (null eriRecords),
                    comm <- resolvedComms,
                    Just isinVal <- [Map.lookup comm commodityMeta >>= (.isin)],
-                   unCountryCode (isinCountry isinVal) `elem` ["IE", "LU"],
+                   isinCountry isinVal `elem` [Just ireland, Just luxembourg],
                    not (Set.member (unIsin isinVal) eriIsinSet)
                  ]
       allWarns = nubOrd (metaWarns ++ reverse revTxnWarns ++ strictWarns)

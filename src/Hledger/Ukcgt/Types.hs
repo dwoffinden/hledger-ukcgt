@@ -1,14 +1,16 @@
 -- | Core normalized transaction row types extracted from a @hledger@ journal.
 module Hledger.Ukcgt.Types
-  ( CountryCode,
-    unCountryCode,
-    mkCountryCode,
+  ( Country,
+    countryAlpha2,
+    parseCountry,
     isUkCountry,
     toHmrcCountryCode,
     formatHmrcCountry,
+    formatOtherHmrcCountry,
     Isin,
     unIsin,
     mkIsin,
+    isinPrefix,
     isinCountry,
     Market (..),
     mkMarket,
@@ -29,7 +31,9 @@ module Hledger.Ukcgt.Types
   )
 where
 
+import Country (Country)
 import qualified Country
+import Country.Identifier (unitedKingdomOfGreatBritainAndNorthernIreland)
 import Data.Char (digitToInt, isAsciiUpper, isDigit, ord)
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -38,43 +42,39 @@ import Hledger.Data.Types (Quantity)
 import Hledger.Ukcgt.Printf ()
 import Text.Printf (printf)
 
--- | Validated 2-letter uppercase ISO 3166-1 alpha-2 country code (with @"UK"@ normalized to @"GB"@).
-newtype CountryCode = CountryCode Text
-  deriving (Eq, Ord, Show)
+-- | Render a validated ISO 3166-1 'Country' as its uppercase 2-letter alpha-2 code (e.g. @"GB"@, @"US"@).
+countryAlpha2 :: Country -> Text
+countryAlpha2 = Country.alphaTwoUpper
 
--- | Unwrap a validated 'CountryCode' as uppercase 2-letter 'Text'.
-unCountryCode :: CountryCode -> Text
-unCountryCode (CountryCode c) = c
+-- | Parse a 2-letter ISO 3166-1 alpha-2 country code (case-insensitive,
+-- normalising @"UK"@ to 'unitedKingdomOfGreatBritainAndNorthernIreland') into a validated 'Country'.
+parseCountry :: Text -> Maybe Country
+parseCountry raw =
+  case T.toUpper (T.strip raw) of
+    "UK" -> Just unitedKingdomOfGreatBritainAndNorthernIreland
+    code -> Country.decodeAlphaTwo code
 
--- | Smart constructor for 'CountryCode': accepts 2 ASCII letters (case-insensitive)
--- and normalizes @"UK"@ to @"GB"@.
-mkCountryCode :: Text -> Maybe CountryCode
-mkCountryCode raw =
-  let code = T.toUpper (T.strip raw)
-   in if T.length code == 2 && T.all isAsciiUpper code
-        then Just (CountryCode (if code == "UK" then "GB" else code))
-        else Nothing
+-- | Whether a 'Country' represents the United Kingdom ('unitedKingdomOfGreatBritainAndNorthernIreland').
+isUkCountry :: Country -> Bool
+isUkCountry = (== unitedKingdomOfGreatBritainAndNorthernIreland)
 
--- | Whether a 'CountryCode' represents the United Kingdom (@"GB"@).
-isUkCountry :: CountryCode -> Bool
-isUkCountry (CountryCode c) = c == "GB"
+-- | Map a validated ISO 3166-1 'Country' to HMRC's 3-letter @SA106@ country code
+-- ('Country.alphaThreeUpper', e.g. @"IRL"@, @"USA"@, @"LUX"@).
+toHmrcCountryCode :: Country -> Text
+toHmrcCountryCode = Country.alphaThreeUpper
 
--- | Map a 2-letter ISO 3166-1 alpha-2 'CountryCode' to HMRC's 3-letter @SA106@
--- country/territory code via @country@ ('Country.decodeAlphaTwo' / 'Country.alphaThreeUpper'),
--- falling back to @"XKX"@ for Kosovo and @"ZZZ"@ (@"None of the above"@) for supranational
--- ISIN prefixes such as Euroclear @"XS"@.
-toHmrcCountryCode :: CountryCode -> Text
-toHmrcCountryCode (CountryCode c) =
-  case Country.decodeAlphaTwo c of
-    Just country -> Country.alphaThreeUpper country
-    Nothing
-      | c == "XK" -> "XKX"
-      | otherwise -> "ZZZ"
+-- | Render a validated 'Country' for @SA106@ tables as @"AAA (AA)"@ (e.g. @"IRL (IE)"@, @"USA (US)"@).
+formatHmrcCountry :: Country -> Text
+formatHmrcCountry c =
+  toHmrcCountryCode c <> " (" <> countryAlpha2 c <> ")"
 
--- | Render a 'CountryCode' for @SA106@ tables as @"AAA (AA)"@ (e.g. @"IRL (IE)"@, @"USA (US)"@).
-formatHmrcCountry :: CountryCode -> Text
-formatHmrcCountry cc =
-  toHmrcCountryCode cc <> " (" <> unCountryCode cc <> ")"
+-- | Render a non-ISO-3166-1 2-letter ISIN prefix (such as Euroclear @"XS"@, @"EU"@,
+-- or user-assigned Kosovo @"XK"@) for @SA106@ tables as @"XKX (XK)"@ or @"ZZZ (AA)"@.
+formatOtherHmrcCountry :: Text -> Text
+formatOtherHmrcCountry rawPrefix =
+  let prefix = T.toUpper (T.strip rawPrefix)
+      hmrc = if prefix == "XK" then "XKX" else "ZZZ"
+   in hmrc <> " (" <> prefix <> ")"
 
 -- | Validated 12-character ISO 6166 International Securities Identification Number (ISIN)
 -- with verified Luhn check digit (e.g. @"IE00BF4RFH31"@).
@@ -116,9 +116,15 @@ validIsinLuhn chars =
         | otherwise = d
    in sum (zipWith step [0 ..] digitsRev) `mod` 10 == 0
 
--- | Extract the 2-letter ISO 3166-1 alpha-2 issuer domicile 'CountryCode' from a validated 'Isin'.
-isinCountry :: Isin -> CountryCode
-isinCountry (Isin s) = CountryCode (T.take 2 s)
+-- | Extract the raw 2-letter uppercase prefix of a validated 'Isin' (e.g. @"IE"@ or @"XS"@).
+isinPrefix :: Isin -> Text
+isinPrefix (Isin s) = T.take 2 s
+
+-- | Resolve the ISO 3166-1 issuer domicile 'Country' of a validated 'Isin', returning
+-- 'Nothing' for supranational or user-assigned ISIN prefixes (such as Euroclear @"XS"@,
+-- @"EU"@, or Kosovo @"XK"@).
+isinCountry :: Isin -> Maybe Country
+isinCountry = Country.decodeAlphaTwo . isinPrefix
 
 -- | Listing exchange / market code parsed from a @; market:@ commodity directive tag.
 data Market
