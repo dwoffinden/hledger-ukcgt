@@ -49,13 +49,14 @@ import Hledger.Ukcgt.Currency (currencyCodeAliases, targetCurrencyIsoCode)
 import Hledger.Ukcgt.TaxYear (TaxYear, taxYearOf)
 import Hledger.Ukcgt.Types
   ( CommodityMeta (..),
-    CountryCode,
+    Country,
     Isin,
     JournalWarning (..),
     isUkCountry,
     isinCountry,
-    mkCountryCode,
+    isinPrefix,
     mkIsin,
+    parseCountry,
   )
 import Hledger.Utils.Regex (Regexp, toRegexCI')
 
@@ -66,11 +67,14 @@ data IncomeKind
   deriving (Show, Eq, Ord)
 
 -- | Tax domicile / origin of a dividend or interest payment for UK Self Assessment:
--- 'UkOrigin' maps to @SA100@, 'ForeignOrigin' maps to @SA106@ by validated 'CountryCode',
--- and 'UnclassifiedOrigin' preserves the matched account when no domicile metadata is present.
+-- 'UkOrigin' maps to @SA100@, 'ForeignOrigin' maps to @SA106@ by validated ISO 3166-1
+-- 'Country', 'OtherForeignOrigin' maps supranational or user-assigned ISIN prefixes
+-- (such as Euroclear @"XS"@ or Kosovo @"XK"@) to @SA106@ (@"ZZZ"@ / @"XKX"@), and
+-- 'UnclassifiedOrigin' preserves the matched account when no domicile metadata is present.
 data IncomeOrigin
   = UkOrigin
-  | ForeignOrigin CountryCode
+  | ForeignOrigin Country
+  | OtherForeignOrigin Text
   | UnclassifiedOrigin Text
   deriving (Show, Eq, Ord)
 
@@ -119,14 +123,19 @@ data TaxYearIncomeSummary = TaxYearIncomeSummary
 assetsAcctRegex :: Regexp
 assetsAcctRegex = toRegexCI' "^assets(:|$)"
 
-countryToOrigin :: CountryCode -> IncomeOrigin
-countryToOrigin cc
-  | isUkCountry cc = UkOrigin
-  | otherwise = ForeignOrigin cc
+countryToOrigin :: Country -> IncomeOrigin
+countryToOrigin c
+  | isUkCountry c = UkOrigin
+  | otherwise = ForeignOrigin c
 
--- | Derive UK vs. foreign 'IncomeOrigin' from a validated 'Isin'.
+-- | Derive UK vs. foreign 'IncomeOrigin' from a validated 'Isin', falling back to
+-- 'OtherForeignOrigin' for supranational or user-assigned 2-letter ISIN prefixes
+-- (such as Euroclear @"XS"@ or Kosovo @"XK"@).
 isinToOrigin :: Isin -> IncomeOrigin
-isinToOrigin = countryToOrigin . isinCountry
+isinToOrigin i =
+  case isinCountry i of
+    Just c -> countryToOrigin c
+    Nothing -> OtherForeignOrigin (isinPrefix i)
 
 lookupTagCI :: [Text] -> [(Text, Text)] -> Maybe Text
 lookupTagCI names tags =
@@ -140,7 +149,7 @@ lookupTagCI names tags =
 
 -- | Resolve the UK vs. foreign 'IncomeOrigin' of an income posting using the hierarchy:
 --
--- 1. Explicit @; country:@ tag (e.g. @GB@/@UK@ -> 'UkOrigin', @US@ -> @ForeignOrigin "US"@)
+-- 1. Explicit @; country:@ tag (e.g. @GB@/@UK@ -> 'UkOrigin', @US@ -> 'ForeignOrigin')
 -- 2. Explicit @; isin:@ tag (validated ISO 6166 ISIN domicile prefix)
 -- 3. @; ticker:@ / @; commodity:@ / @; symbol:@ tag looking up the declared @commodity@ @; isin:@
 -- 4. Leaf subaccount suffix (@:uk@ / @:gb@ -> 'UkOrigin'), else @UnclassifiedOrigin account@
@@ -150,8 +159,8 @@ classifyIncomeOrigin ::
   [(Text, Text)] ->
   IncomeOrigin
 classifyIncomeOrigin metaMap acct tags =
-  case lookupTagCI ["country"] tags >>= mkCountryCode of
-    Just cc -> countryToOrigin cc
+  case lookupTagCI ["country"] tags >>= parseCountry of
+    Just c -> countryToOrigin c
     Nothing ->
       case lookupTagCI ["isin"] tags >>= mkIsin of
         Just isinVal -> isinToOrigin isinVal
@@ -286,7 +295,7 @@ extractIncomeEntriesWithWarnings oracle opts metaMap journal = do
                           Nothing -> mTicker >>= (\sym -> Map.lookup sym metaMap >>= (.isin))
                         orig = classifyIncomeOrigin metaMap (paccount p) combinedTags
                         badCountryWarns = case mRawCountry of
-                          Just rawC | isNothing (mkCountryCode rawC) -> [MalformedCountryWarning txnDate desc rawC]
+                          Just rawC | isNothing (parseCountry rawC) -> [MalformedCountryWarning txnDate desc rawC]
                           _ -> []
                         badIsinWarns = case mRawIsin of
                           Just rawI | isNothing (mkIsin rawI) -> [MalformedIsinWarning (Just txnDate) ("'" <> desc <> "'") rawI]
@@ -386,6 +395,7 @@ aggregateTaxYearIncome entries eris =
             isUk UkOrigin = True
             isUk _ = False
             isForeign (ForeignOrigin _) = True
+            isForeign (OtherForeignOrigin _) = True
             isForeign _ = False
             isUnclass (UnclassifiedOrigin _) = True
             isUnclass _ = False

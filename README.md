@@ -1,21 +1,25 @@
 # `hledger-ukcgt`
 
-> **Disclaimer:** Provided "as is" without warranty (see [`LICENSE`](LICENSE))
+> **Disclaimer:** Provided "as is" without warranty (see
+> [`LICENSE`](https://github.com/dwoffinden/hledger-ukcgt/blob/main/LICENSE))
 > for educational and entertainment purposes, not tax or financial advice.
 > Output may contain errors or omit rules relevant to your circumstances; always
 > verify your figures against HMRC guidance before filing your Self Assessment.
 
-Calculate Capital Gains Tax due from a [hledger](https://hledger.org)
-([GitHub](https://github.com/simonmichael/hledger)) journal according to
-[UK rules](https://gov.uk/capital-gains-tax).
+Calculate Capital Gains Tax and HMRC Self Assessment figures (`SA108`, plus
+opt-in `--income` summaries for `SA100 TR3` and `SA106` Foreign) from a
+[hledger](https://hledger.org) ([GitHub](https://github.com/simonmichael/hledger))
+or [other Plain Text Accounting](#using-with-other-plain-text-accounting-tools)
+journal according to [UK rules](https://gov.uk/capital-gains-tax).
 
 This tool performs native UK CGT calculations directly across all non-currency
 assets in your taxable accounts (the default `text` output, covering per-asset
 [same-day matching](https://legislation.gov.uk/ukpga/1992/12/section/105),
 [30-day "Bed & Breakfast" matching](https://legislation.gov.uk/ukpga/1992/12/section/106A),
 [Section 104 pooling](https://legislation.gov.uk/ukpga/1992/12/section/104),
-stock splits/consolidations, corporate spin-offs/demergers, and cross-portfolio
-per-tax-year [Annual Exempt Amounts](https://gov.uk/capital-gains-tax/allowances)),
+stock splits/consolidations, corporate spin-offs/demergers, offshore reporting
+fund Excess Reported Income, and cross-portfolio per-tax-year
+[Annual Exempt Amounts](https://gov.uk/capital-gains-tax/allowances)),
 or outputs trade data compatible with external calculators:
 
 - Native plain-text UK CGT report (`hledger-ukcgt`, default)
@@ -38,9 +42,10 @@ or outputs trade data compatible with external calculators:
   with `--no-eri`). Any FX rates or market prices required for foreign trades,
   unpriced vests, spin-off apportionments, foreign-currency ERI conversions, or
   closing unrealised valuations must be present in your journal as `P` directives
-  (see [`examples/scripts/fx.py`](examples/scripts/fx.py) and
-  [`examples/scripts/tiingo.py`](examples/scripts/tiingo.py) for standalone
-  scripts to fetch [ECB FX rates](https://ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html)
+  (see [`examples/scripts/fx.py`](https://github.com/dwoffinden/hledger-ukcgt/blob/main/examples/scripts/fx.py)
+  and [`examples/scripts/tiingo.py`](https://github.com/dwoffinden/hledger-ukcgt/blob/main/examples/scripts/tiingo.py)
+  for standalone scripts to fetch
+  [ECB FX rates](https://ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html)
   and [Tiingo](https://tiingo.com/) stock prices).
 - **Your `hledger` journal is the single source of truth**: Rather than
   embedding broker CSV parsers inside the tool, broker export quirks live in
@@ -53,10 +58,11 @@ or outputs trade data compatible with external calculators:
 - **Exact rational arithmetic**: Section 104 pools, matching slices, splits,
   spin-offs, and ERI uplifts are calculated in exact rationals internally and
   only rounded to pence for display.
-- **CGT-focused**: Computes UK Capital Gains Tax (and reports offshore fund ERI
-  since ERI adjusts Section 104 cost basis), but does not calculate Income Tax
-  on dividends/interest, apply your income-tax band to CGT rates, or track
-  brought-forward losses from outside your journal.
+- **Self Assessment reporting, not a full tax-liability calculator**: Computes
+  UK Capital Gains (`SA108`), offshore fund ERI, and opt-in `--income` summaries
+  for dividends, foreign withholding tax, and interest (`SA100 TR3` & `SA106`),
+  but does not apply your marginal Income Tax band to compute final tax owed or
+  track brought-forward losses from outside your journal.
 
 ### Assumptions About Your Journal
 
@@ -137,7 +143,9 @@ nix run github:dwoffinden/hledger-ukcgt/v0.8.0.1 -- -f my.journal
 ### Options
 
 - `-f, --file FILE`
-  - Path to your hledger journal file.
+  - Path to your journal file (supports `-` for `stdin`, `.ledger` files, and
+    `hledger` `FORMAT:FILE` prefixes such as `journal:main.ledger`; see
+    [Using with Other Plain Text Accounting Tools](#using-with-other-plain-text-accounting-tools)).
   - Optional. Defaults to `LEDGER_FILE` env var or `~/.hledger.journal`.
 - `-c, --commodity SYMBOL`
   - Commodity symbol to calculate gains for (e.g. `-c GOOG`).
@@ -192,10 +200,12 @@ nix run github:dwoffinden/hledger-ukcgt/v0.8.0.1 -- -f my.journal
     interest across all tax years with activity (including the current tax year
     YTD), respecting `--account` to exclude ISA/LISA/JISA/SIPP wrappers and
     converting foreign-currency payments via `P` directives on the payment date.
-  - Classifies UK (`SA100`) vs. foreign dividends by country (`SA106`) using
-    the first matching source in order (see
+  - Classifies UK (`SA100`) vs. foreign dividends by country (`SA106`, mapped to
+    HMRC's 3-letter `SA106` country codes such as `IRL`, `USA`, `LUX`, and `ZZZ`)
+    using the first matching source in order (see
     [example](#dividends--foreign-withholding-tax)):
-    1. `; country:` tag on the transaction or posting (e.g. `GB`/`UK` vs. `US`),
+    1. `; country:` tag on the transaction or posting (validated 2-letter ISO
+       3166-1 alpha-2 code, normalising `UK` to `GB`, e.g. `GB` vs. `US`),
     1. `; isin:` tag on the transaction or posting (2-letter ISO 6166 domicile
        prefix, e.g. `GB` for UK vs. `IE`/`JE`/`US`/`DE`),
     1. `; ticker:` or `; commodity:` tag, looking up the `; isin:` declared on
@@ -279,6 +289,34 @@ nix run github:dwoffinden/hledger-ukcgt/v0.8.0.1 -- -f my.journal
     exported commodities declare `; isin:` tags), and streams `--prices-file`
     over a POSIX FIFO pipe (or temporary CSV file on Windows / `-f-fifo`) when
     priced spin-offs exist, unless overridden in `EXEC_ARGS`.
+
+### Using with Other Plain Text Accounting Tools
+
+Because `hledger-ukcgt` reads journals through `hledger-lib` (including `-f -`
+for `stdin`, `.ledger` extensions, and `hledger` 2.0 `{...}` acquisition lot
+cost basis & `type: G` capital-gain accounts), you can also use it alongside
+other [Plain Text Accounting](https://plaintextaccounting.org) tools:
+
+- **[`ledger`](https://ledger-cli.org/) (`ledger-cli`) &
+  [`goledger`](https://github.com/howeyc/ledger)**: Pass standard `.ledger`
+  journals directly, or pipe through `ledger print` to pre-evaluate C++ Ledger
+  value expressions and automated transactions:
+
+  ```shell
+  hledger-ukcgt -f main.ledger
+
+  # Or pre-evaluate C++ Ledger expressions first:
+  ledger -f main.ledger print | hledger-ukcgt -f -
+  ```
+
+- **[`beancount`](https://beancount.github.io/)**: Convert your ledger to
+  `hledger` format with
+  [`beancount2ledger`](https://github.com/beancount/beancount2ledger) and stream
+  over `stdin`:
+
+  ```shell
+  beancount2ledger -f hledger main.beancount | hledger-ukcgt -f -
+  ```
 
 ### Debugging
 
@@ -501,42 +539,50 @@ P 1971-02-15 GBX £0.01
 ### Broker Guides
 
 - **Freetrade (UK GIA)**:
-  - See [`examples/freetrade/`](examples/freetrade/README.md) for `hledger` CSV
-    import rules (handling `ORDER` buys/sells with UK stamp duty and US FX fees,
-    `FREESHARE_ORDER` referral shares, dividends, interest, and skipped
-    statement rows), a synthetic Activity Feed CSV, and an
-    [end-to-end integration test](test/integration/run-freetrade.sh)
+  - See
+    [`examples/freetrade/`](https://github.com/dwoffinden/hledger-ukcgt/blob/main/examples/freetrade/README.md)
+    for `hledger` CSV import rules (handling `ORDER` buys/sells with UK stamp
+    duty and US FX fees, `FREESHARE_ORDER` referral shares, dividends, interest,
+    and skipped statement rows), a synthetic Activity Feed CSV, and an
+    [end-to-end integration test](https://github.com/dwoffinden/hledger-ukcgt/blob/main/test/integration/run-freetrade.sh)
     cross-checked against `cgt-calc --freetrade-file`.
 - **Trading 212 (UK Invest / GIA)**:
-  - See [`examples/trading212/`](examples/trading212/README.md) for `hledger`
-    CSV import rules (handling `Market`/`Limit` buys & sells in `GBX`/`EUR`/
-    `USD`/`GBP`, UK SDRT, FX conversion fees, `Stock split close`/`open` pairs,
-    `Free Shares Promotion`, dividends, interest, and `Result adjustment` stamp
-    duty refunds), a synthetic export CSV, and an
-    [end-to-end integration test](test/integration/run-trading212.sh)
+  - See
+    [`examples/trading212/`](https://github.com/dwoffinden/hledger-ukcgt/blob/main/examples/trading212/README.md)
+    for `hledger` CSV import rules (handling `Market`/`Limit` buys & sells in
+    `GBX`/`EUR`/ `USD`/`GBP`, UK SDRT, FX conversion fees,
+    `Stock split close`/`open` pairs, `Free Shares Promotion`, dividends,
+    interest, and `Result adjustment` stamp duty refunds), a synthetic export
+    CSV, and an
+    [end-to-end integration test](https://github.com/dwoffinden/hledger-ukcgt/blob/main/test/integration/run-trading212.sh)
     cross-checked against `cgt-calc --trading212-dir`.
 - **Vanguard UK Personal Investor (ISA, GIA & SIPP)**:
-  - See [`examples/vanguard/`](examples/vanguard/README.md) for a zero-dependency
-    Python 3 converter ([`vanguard_import.py`](examples/vanguard/vanguard_import.py))
+  - See
+    [`examples/vanguard/`](https://github.com/dwoffinden/hledger-ukcgt/blob/main/examples/vanguard/README.md)
+    for a zero-dependency Python 3 converter
+    ([`vanguard_import.py`](https://github.com/dwoffinden/hledger-ukcgt/blob/main/examples/vanguard/vanguard_import.py))
     turning Vanguard UK's multi-sheet `LoadDocstore.Xlsx` export into a strict
     `hledger` journal with `=*` balance assertions across `:ISA`, `:GIA`, and
     `:SIPP` wrappers, a daily GBP fund/ETF price fetcher
-    ([`vanguard_prices.py`](examples/vanguard/vanguard_prices.py)), a synthetic
-    workbook, and an
-    [end-to-end integration test](test/integration/run-vanguard.sh)
+    ([`vanguard_prices.py`](https://github.com/dwoffinden/hledger-ukcgt/blob/main/examples/vanguard/vanguard_prices.py)),
+    a synthetic workbook, and an
+    [end-to-end integration test](https://github.com/dwoffinden/hledger-ukcgt/blob/main/test/integration/run-vanguard.sh)
     cross-checked against `cgt-calc --vanguard-file`.
 - **UK Googlers using Morgan Stanley**:
-  - See [`examples/mssb/`](examples/mssb/README.md) for ready-to-use `hledger`
-    CSV import rules, notes on Alphabet's July 2022 `20:1` stock split, US
-    dividend withholding and monthly 30-day "Bed & Breakfast" matching, and an
-    idempotent pre-split vest fixer
-    ([`fix_presplit_vests.py`](examples/mssb/fix_presplit_vests.py)).
+  - See
+    [`examples/mssb/`](https://github.com/dwoffinden/hledger-ukcgt/blob/main/examples/mssb/README.md)
+    for ready-to-use `hledger` CSV import rules, notes on Alphabet's July 2022
+    `20:1` stock split, US dividend withholding and monthly 30-day "Bed &
+    Breakfast" matching, and an idempotent pre-split vest fixer
+    ([`fix_presplit_vests.py`](https://github.com/dwoffinden/hledger-ukcgt/blob/main/examples/mssb/fix_presplit_vests.py)).
   - Also contains synthetic example exports and an
-    [end-to-end integration test](test/integration/run-mssb.sh).
+    [end-to-end integration test](https://github.com/dwoffinden/hledger-ukcgt/blob/main/test/integration/run-mssb.sh).
 - **Standalone price & FX helpers (`examples/scripts/`)**:
-  - [`fx.py`](examples/scripts/fx.py) fetches daily ECB FX rates (`€`/`$` and
-    `€`/`£`) and [`tiingo.py`](examples/scripts/tiingo.py) fetches daily USD
-    stock prices as `hledger` `P` directives, usable with any broker.
+  - [`fx.py`](https://github.com/dwoffinden/hledger-ukcgt/blob/main/examples/scripts/fx.py)
+    fetches daily ECB FX rates (`€`/`$` and `€`/`£`) and
+    [`tiingo.py`](https://github.com/dwoffinden/hledger-ukcgt/blob/main/examples/scripts/tiingo.py)
+    fetches daily USD stock prices as `hledger` `P` directives, usable with any
+    broker.
 
 ## Development
 

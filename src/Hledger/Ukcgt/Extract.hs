@@ -1,3 +1,5 @@
+{-# LANGUAGE CPP #-}
+
 -- | Extract normalized 'CgtRow' events (acquisitions, disposals, splits/consolidations,
 -- and corporate spin-offs) from a parsed @hledger@ 'Journal'.
 module Hledger.Ukcgt.Extract
@@ -23,6 +25,7 @@ where
 import Control.Applicative ((<|>))
 import Control.Monad (guard)
 import Control.Monad.Trans.Except (runExceptT)
+import Country.Identifier (ireland, luxembourg)
 import Data.Bifunctor (second)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Decimal (roundTo)
@@ -92,9 +95,39 @@ import Hledger.Ukcgt.Types
     isinCountry,
     mkIsin,
     mkMarket,
-    unCountryCode,
     unIsin,
   )
+#if MIN_VERSION_hledger_lib(2,0,0)
+import Hledger.Data.Types
+  ( AccountType (Gain),
+    acostbasis,
+    cbCost,
+    jaccounttypes,
+  )
+#endif
+
+-- | Per-unit lot cost basis (@{...}@) on @hledger-lib >= 2.0@ ('Nothing' on @1.x@).
+amountLotUnitBasis :: Amount -> Maybe Amount
+#if MIN_VERSION_hledger_lib(2,0,0)
+amountLotUnitBasis amt = acostbasis amt >>= cbCost
+#else
+amountLotUnitBasis _ = Nothing
+#endif
+
+-- | Whether a journal classifies @acct@ as a realised capital-gain account ('Gain', @type: G@)
+-- on @hledger-lib >= 2.0@.
+isJournalGainAccount :: Journal -> Text -> Bool
+#if MIN_VERSION_hledger_lib(2,0,0)
+isJournalGainAccount journal acct = Map.lookup acct (jaccounttypes journal) == Just Gain
+#else
+isJournalGainAccount _ _ = False
+#endif
+
+hasGainTypeTag :: Posting -> Bool
+hasGainTypeTag p =
+  any
+    (\(k, v) -> T.toLower (T.strip k) == "type" && T.toLower (T.strip v) `elem` ["g", "gain"])
+    (ptags p)
 
 -- | Extracted portfolio data from a @hledger@ 'Journal': resolved target commodities,
 -- chronological CGT events, latest @P@-directive valuations, declared @commodity@
@@ -345,9 +378,10 @@ extractJournalPortfolioWithEri opts eriRecords rawJournal =
       extractionComms = expandSpinOffFamilies opts journal resolvedComms
       optsExtraction = opts {commodities = extractionComms}
       oracle = journalPriceOracle False journal
+      isGainAcct = isJournalGainAccount journal
       relevantTxns = sortOn tdate (jtxns journal)
       step (bals, revAcc, revWarns) txn =
-        let (bals', newRows, newWarns) = processTxnStepWithWarnings oracle optsExtraction bals txn
+        let (bals', newRows, newWarns) = processTxnStepWithGainCheck isGainAcct oracle optsExtraction bals txn
          in (bals', reverse newRows ++ revAcc, reverse newWarns ++ revWarns)
       (_, revRows, revTxnWarns) =
         if null resolvedComms
@@ -370,7 +404,7 @@ extractJournalPortfolioWithEri opts eriRecords rawJournal =
                  | not (null eriRecords),
                    comm <- resolvedComms,
                    Just isinVal <- [Map.lookup comm commodityMeta >>= (.isin)],
-                   unCountryCode (isinCountry isinVal) `elem` ["IE", "LU"],
+                   isinCountry isinVal `elem` [Just ireland, Just luxembourg],
                    not (Set.member (unIsin isinVal) eriIsinSet)
                  ]
       allWarns = nubOrd (metaWarns ++ reverse revTxnWarns ++ strictWarns)
@@ -556,6 +590,7 @@ lookupMarketValue oracle d comm target =
 -- | Pre-computed per-transaction context shared across commodity legs.
 data TxnContext = TxnContext
   { oracle :: PriceOracle,
+    isGainAcct :: Text -> Bool,
     targetCurrency :: CommoditySymbol,
     txn :: Transaction,
     toTarget :: Amount -> Quantity,
@@ -572,8 +607,8 @@ data TxnContext = TxnContext
     spinOffPricesByParent :: Map CommoditySymbol (Quantity, Map CommoditySymbol Quantity)
   }
 
-buildTxnContext :: PriceOracle -> Options -> Transaction -> TxnContext
-buildTxnContext oracle opts txn =
+buildTxnContext :: (Text -> Bool) -> PriceOracle -> Options -> Transaction -> TxnContext
+buildTxnContext isGainAcct oracle opts txn =
   let txnDate = tdate txn
       desc = tdescription txn
       toTargetChecked = amountToTargetCurrencyChecked oracle txnDate opts.targetCurrency
@@ -624,6 +659,7 @@ buildTxnContext oracle opts txn =
           ]
    in TxnContext
         { oracle = oracle,
+          isGainAcct = isGainAcct,
           targetCurrency = opts.targetCurrency,
           txn = txn,
           toTarget = toTarget,
@@ -660,12 +696,18 @@ classifyCommodityLeg ctx bals comm =
       currentBal = Map.findWithDefault 0 comm bals
       newBal = currentBal + netChange
       mSpinParent = detectSpinOffParent ctx.isSplit ctx.txn commPostings comm
-      costAmountOf amt = case acost amt of
+      -- On acquisitions (netChange > 0), fall back to hledger 2 {...} lot cost basis
+      -- when no @/@@ transacted cost is present; on disposals, {...} is a historical
+      -- lot selector rather than the selling price so only @/@@ is used.
+      effectiveCost amt
+        | netChange > 0 = acost amt <|> (UnitCost <$> amountLotUnitBasis amt)
+        | otherwise = acost amt
+      costAmountOf amt = case effectiveCost amt of
         Just (TotalCost costAmt) -> Just costAmt
         Just (UnitCost costAmt) -> Just costAmt
         Nothing -> Nothing
       signedAmountCost amt = do
-        cost <- acost amt
+        cost <- effectiveCost amt
         pure $ case cost of
           TotalCost costAmt -> abs (ctx.toTarget costAmt) * signum (aquantity amt)
           UnitCost costAmt -> abs (ctx.toTarget costAmt) * aquantity amt
@@ -678,12 +720,14 @@ classifyCommodityLeg ctx bals comm =
           Just costAmt <- [costAmountOf amt],
           Left sym <- [ctx.toTargetChecked costAmt]
         ]
+      isGainPosting p = ctx.isGainAcct (paccount p) || hasGainTypeTag p
       balancingPostings =
         [ p
         | p <- tpostings ctx.txn,
           p `notElem` commPostings,
           p `notElem` ctx.feePostings,
-          p `notElem` ctx.stampDutyPostings
+          p `notElem` ctx.stampDutyPostings,
+          not (netChange < 0 && isGainPosting p)
         ]
       balancingAmts = concatMap postingAmounts balancingPostings
       valueFromBalancingPostings =
@@ -825,16 +869,15 @@ finalizePendingLeg txn (leg, legFees, legTax) =
                     notes = desc
                   }
 
--- | Process a single @hledger@ 'Transaction', returning updated running share balances,
--- newly emitted 'CgtRow's, and any 'JournalWarning's for this transaction.
-processTxnStepWithWarnings ::
+processTxnStepWithGainCheck ::
+  (Text -> Bool) ->
   PriceOracle ->
   Options ->
   Map CommoditySymbol Quantity ->
   Transaction ->
   (Map CommoditySymbol Quantity, [CgtRow], [JournalWarning])
-processTxnStepWithWarnings oracle opts balMap txn =
-  let ctx = buildTxnContext oracle opts txn
+processTxnStepWithGainCheck isGainAcct oracle opts balMap txn =
+  let ctx = buildTxnContext isGainAcct oracle opts txn
       step (bs, revLegs, revWarns) comm =
         let (bs', mLeg, legWarns) = classifyCommodityLeg ctx bs comm
          in (bs', maybe revLegs (: revLegs) mLeg, reverse legWarns ++ revWarns)
@@ -845,6 +888,16 @@ processTxnStepWithWarnings oracle opts balMap txn =
         map (finalizePendingLeg txn) chargedLegs,
         ctx.chargeWarnings ++ reverse revLegWarns
       )
+
+-- | Process a single @hledger@ 'Transaction', returning updated running share balances,
+-- newly emitted 'CgtRow's, and any 'JournalWarning's for this transaction.
+processTxnStepWithWarnings ::
+  PriceOracle ->
+  Options ->
+  Map CommoditySymbol Quantity ->
+  Transaction ->
+  (Map CommoditySymbol Quantity, [CgtRow], [JournalWarning])
+processTxnStepWithWarnings = processTxnStepWithGainCheck (const False)
 
 -- | Process a single @hledger@ 'Transaction', returning updated running share balances
 -- and any newly emitted 'CgtRow's for this transaction.

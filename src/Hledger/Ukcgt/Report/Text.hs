@@ -66,7 +66,13 @@ import Hledger.Ukcgt.TaxYear
     taxYearOf,
     taxYearStart,
   )
-import Hledger.Ukcgt.Types (CgtRow, JournalWarning, formatHmrcCountry, formatJournalWarning)
+import Hledger.Ukcgt.Types
+  ( CgtRow,
+    JournalWarning,
+    formatHmrcCountry,
+    formatJournalWarning,
+    formatOtherHmrcCountry,
+  )
 import Prettyprinter
   ( Doc,
     LayoutOptions (..),
@@ -872,12 +878,17 @@ renderIncomeSummarySection targetCurrency True entries eris =
             [ dimNoteLine "(Note: foreign dividends <= £500 with no WHT can go in SA100 TR3 Box 6 if SA106 is not otherwise needed)"
             | sterling && any eligibleBox6 summaries
             ]
+          foreignLabel (ForeignOrigin c) = Just (formatHmrcCountry c)
+          foreignLabel (OtherForeignOrigin prefix) = Just (formatOtherHmrcCountry prefix)
+          foreignLabel _ = Nothing
           foreignDivRows =
-            [ (s.taxYear, code, b)
-            | s <- summaries,
-              b <- s.dividendBuckets,
-              ForeignOrigin code <- [b.origin]
-            ]
+            sortOn
+              (\(ty, label, _) -> (ty, label))
+              [ (s.taxYear, label, b)
+              | s <- summaries,
+                b <- s.dividendBuckets,
+                Just label <- [foreignLabel b.origin]
+              ]
           foreignDivSection
             | null foreignDivRows = []
             | otherwise =
@@ -891,21 +902,23 @@ renderIncomeSummarySection targetCurrency True entries eris =
                     [ map
                         plainCell
                         [ formatTaxYear ty,
-                          formatHmrcCountry code,
+                          label,
                           formatMoney targetCurrency b.cashAmount,
                           formatMoney targetCurrency b.eriAmount,
                           formatMoney targetCurrency (b.cashAmount + b.eriAmount),
                           formatMoney targetCurrency b.withholdingTax
                         ]
-                    | (ty, code, b) <- foreignDivRows
+                    | (ty, label, b) <- foreignDivRows
                     ]
                     Nothing
           foreignIntRows =
-            [ (s.taxYear, code, b)
-            | s <- summaries,
-              b <- s.interestBuckets,
-              ForeignOrigin code <- [b.origin]
-            ]
+            sortOn
+              (\(ty, label, _) -> (ty, label))
+              [ (s.taxYear, label, b)
+              | s <- summaries,
+                b <- s.interestBuckets,
+                Just label <- [foreignLabel b.origin]
+              ]
           eligibleBox3 s =
             let intWht = sum [roundToPence b.withholdingTax | b <- s.interestBuckets]
              in roundToPence s.totalForeignInterest > 0 && s.totalForeignInterest <= 2000 && intWht == 0
@@ -922,11 +935,11 @@ renderIncomeSummarySection targetCurrency True entries eris =
                     [ map
                         plainCell
                         [ formatTaxYear ty,
-                          formatHmrcCountry code,
+                          label,
                           formatMoney targetCurrency b.cashAmount,
                           formatMoney targetCurrency b.withholdingTax
                         ]
-                    | (ty, code, b) <- foreignIntRows
+                    | (ty, label, b) <- foreignIntRows
                     ]
                     Nothing
                   ++ [ dimNoteLine "(Note: untaxed foreign interest <= £2,000 can go in SA100 TR3 Box 3 if SA106 is not otherwise needed)"
@@ -937,8 +950,8 @@ renderIncomeSummarySection targetCurrency True entries eris =
              in gross > 0 && roundToPence b.withholdingTax > roundToPence (gross * (15 / 100)) + (1 / 100)
           highWhtCountries =
             nubOrd
-              [ formatHmrcCountry code
-              | (_, code, b) <- foreignDivRows ++ foreignIntRows,
+              [ label
+              | (_, label, b) <- foreignDivRows ++ foreignIntRows,
                 exceeds15Pct b
               ]
           highWhtNote
