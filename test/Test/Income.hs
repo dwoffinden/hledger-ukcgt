@@ -36,7 +36,6 @@ import Hledger.Ukcgt.Types
     Market (..),
     countryAlpha2,
     formatHmrcCountry,
-    formatOtherHmrcCountry,
     isUkCountry,
     isinCountry,
     isinPrefix,
@@ -82,8 +81,6 @@ testDomainNewtypes =
     assertEqual "Maps DE -> DEU" (Just "DEU") (toHmrcCountryCode <$> parseCountry "DE")
     assertEqual "Maps JE -> JEY" (Just "JEY") (toHmrcCountryCode <$> parseCountry "JE")
     assertEqual "Formats ISO IE -> IRL (IE)" (Just "IRL (IE)") (formatHmrcCountry <$> parseCountry "IE")
-    assertEqual "Formats non-ISO XS (Euroclear) -> ZZZ (XS)" "ZZZ (XS)" (formatOtherHmrcCountry "XS")
-    assertEqual "Formats non-ISO XK (Kosovo) -> XKX (XK)" "XKX (XK)" (formatOtherHmrcCountry "XK")
     assertEqual "Rejects non-ISO 2-letter code ZZ" Nothing (parseCountry "ZZ")
     assertEqual "Rejects supranational XS as country: tag" Nothing (parseCountry "XS")
     assertEqual "Rejects 3-letter code" Nothing (parseCountry "USA")
@@ -116,8 +113,8 @@ testClassifyIncomeOrigin =
       (ForeignOrigin jersey)
       (classifyIncomeOrigin meta "income:dividends:taxable" [("isin", "JE00BF5FX167"), ("ticker", "3IN")])
     assertEqual
-      "Supranational Euroclear isin: XS maps to OtherForeignOrigin XS"
-      (OtherForeignOrigin "XS")
+      "Supranational Euroclear isin: XS (clearing prefix, not issuer domicile) falls through to UnclassifiedOrigin unless country: is set"
+      (UnclassifiedOrigin "income:dividends:taxable")
       (classifyIncomeOrigin meta "income:dividends:taxable" [("isin", "XS0000000009")])
     assertEqual
       "ticker: tag resolves declared commodity ISIN (IE)"
@@ -377,21 +374,10 @@ testRenderIncomeAndEri =
               withholdingTax = 2638 / 100,
               description = "German 26.375% WHT div"
             }
-        xsDiv =
-          cashEntry
-            { origin = OtherForeignOrigin "XS",
-              isin = mkIsin "XS0000000009",
-              grossAmount = 15,
-              withholdingTax = 0,
-              description = "Euroclear ETC distribution"
-            }
     mixedOut <-
       either assertFailure pure $
-        renderPortfolioTextReportWithIncome [] "£" Map.empty [] True [ukIntEntry, usIntEntry, usDiv15, deDiv26, xsDiv] []
+        renderPortfolioTextReportWithIncome [] "£" Map.empty [] True [ukIntEntry, usIntEntry, usDiv15, deDiv26] []
     let mixedNorm = T.unwords (T.words (T.unlines mixedOut))
-    assertBool
-      "Renders supranational Euroclear XS distribution under ZZZ (XS) on SA106 Page F2"
-      ("2024/25 ZZZ (XS) £15.00 £0.00 £15.00 £0.00" `T.isInfixOf` mixedNorm)
     assertBool
       "Splits UK Interest and Foreign Interest columns when foreign interest exists"
       ("UK Interest Foreign Interest" `T.isInfixOf` mixedNorm)

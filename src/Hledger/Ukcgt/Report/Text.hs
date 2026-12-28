@@ -72,7 +72,6 @@ import Hledger.Ukcgt.Types
     JournalWarning,
     formatHmrcCountry,
     formatJournalWarning,
-    formatOtherHmrcCountry,
   )
 import Prettyprinter
   ( Doc,
@@ -879,16 +878,13 @@ renderIncomeSummarySection targetCurrency True entries eris =
             [ dimNoteLine "(Note: foreign dividends <= £500 with no WHT can go in SA100 TR3 Box 6 if SA106 is not otherwise needed)"
             | sterling && any eligibleBox6 summaries
             ]
-          foreignLabel (ForeignOrigin c) = Just (formatHmrcCountry c)
-          foreignLabel (OtherForeignOrigin prefix) = Just (formatOtherHmrcCountry prefix)
-          foreignLabel _ = Nothing
           foreignDivRows =
             sortOn
               (\(ty, label, _) -> (ty, label))
-              [ (s.taxYear, label, b)
+              [ (s.taxYear, formatHmrcCountry c, b)
               | s <- summaries,
                 b <- s.dividendBuckets,
-                Just label <- [foreignLabel b.origin]
+                ForeignOrigin c <- [b.origin]
               ]
           foreignDivSection
             | null foreignDivRows = []
@@ -915,10 +911,10 @@ renderIncomeSummarySection targetCurrency True entries eris =
           foreignIntRows =
             sortOn
               (\(ty, label, _) -> (ty, label))
-              [ (s.taxYear, label, b)
+              [ (s.taxYear, formatHmrcCountry c, b)
               | s <- summaries,
                 b <- s.interestBuckets,
-                Just label <- [foreignLabel b.origin]
+                ForeignOrigin c <- [b.origin]
               ]
           eligibleBox3 s =
             let intWht = sum [roundToPence b.withholdingTax | b <- s.interestBuckets]

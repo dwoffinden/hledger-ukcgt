@@ -55,7 +55,6 @@ import Hledger.Ukcgt.Types
     JournalWarning (..),
     isUkCountry,
     isinCountry,
-    isinPrefix,
     mkIsin,
     parseCountry,
   )
@@ -69,13 +68,11 @@ data IncomeKind
 
 -- | Tax domicile / origin of a dividend or interest payment for UK Self Assessment:
 -- 'UkOrigin' maps to @SA100@, 'ForeignOrigin' maps to @SA106@ by validated ISO 3166-1
--- 'Country', 'OtherForeignOrigin' maps supranational or user-assigned ISIN prefixes
--- (such as Euroclear @"XS"@ or Kosovo @"XK"@) to @SA106@ (@"ZZZ"@ / @"XKX"@), and
--- 'UnclassifiedOrigin' preserves the matched account when no domicile metadata is present.
+-- 'Country', and 'UnclassifiedOrigin' preserves the matched account when no domicile
+-- metadata is present.
 data IncomeOrigin
   = UkOrigin
   | ForeignOrigin Country
-  | OtherForeignOrigin Text
   | UnclassifiedOrigin Text
   deriving (Show, Eq, Ord)
 
@@ -129,14 +126,11 @@ countryToOrigin c
   | isUkCountry c = UkOrigin
   | otherwise = ForeignOrigin c
 
--- | Derive UK vs. foreign 'IncomeOrigin' from a validated 'Isin', falling back to
--- 'OtherForeignOrigin' for supranational or user-assigned 2-letter ISIN prefixes
--- (such as Euroclear @"XS"@ or Kosovo @"XK"@).
-isinToOrigin :: Isin -> IncomeOrigin
-isinToOrigin i =
-  case isinCountry i of
-    Just c -> countryToOrigin c
-    Nothing -> OtherForeignOrigin (isinPrefix i)
+-- | Derive UK vs. foreign 'IncomeOrigin' from a validated 'Isin', returning
+-- 'Nothing' for non-ISO-3166-1 ISIN prefixes (such as Euroclear @"XS"@, which
+-- identifies the depository rather than the issuer's tax domicile).
+isinToOrigin :: Isin -> Maybe IncomeOrigin
+isinToOrigin = fmap countryToOrigin . isinCountry
 
 lookupTagCI :: [Text] -> [(Text, Text)] -> Maybe Text
 lookupTagCI names tags =
@@ -163,11 +157,11 @@ classifyIncomeOrigin metaMap acct tags =
   case lookupTagCI ["country"] tags >>= parseCountry of
     Just c -> countryToOrigin c
     Nothing ->
-      case lookupTagCI ["isin"] tags >>= mkIsin of
-        Just isinVal -> isinToOrigin isinVal
+      case lookupTagCI ["isin"] tags >>= mkIsin >>= isinToOrigin of
+        Just orig -> orig
         Nothing ->
-          case lookupTagCI ["ticker", "commodity", "symbol"] tags >>= lookupCommodityIsin of
-            Just isinVal -> isinToOrigin isinVal
+          case lookupTagCI ["ticker", "commodity", "symbol"] tags >>= lookupCommodityIsin >>= isinToOrigin of
+            Just orig -> orig
             Nothing ->
               let leaf = T.toLower (snd (T.breakOnEnd ":" acct))
                in if leaf `elem` ["uk", "gb"]
@@ -378,7 +372,7 @@ aggregateTaxYearIncome entries eris =
         Map TaxYear (Map IncomeOrigin IncomeBucket, Map IncomeOrigin IncomeBucket)
       addEri acc e =
         let ty = taxYearOf e.distributionDate
-            orig = maybe (UnclassifiedOrigin e.commodity) isinToOrigin (mkIsin e.isin)
+            orig = fromMaybe (UnclassifiedOrigin e.commodity) (mkIsin e.isin >>= isinToOrigin)
             bucket =
               (emptyBucket orig)
                 { eriAmount = e.totalEri,
@@ -396,7 +390,6 @@ aggregateTaxYearIncome entries eris =
             isUk UkOrigin = True
             isUk _ = False
             isForeign (ForeignOrigin _) = True
-            isForeign (OtherForeignOrigin _) = True
             isForeign _ = False
             isUnclass (UnclassifiedOrigin _) = True
             isUnclass _ = False

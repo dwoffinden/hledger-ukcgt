@@ -201,7 +201,7 @@ nix run github:dwoffinden/hledger-ukcgt/v0.8.0.1 -- -f my.journal
     YTD), respecting `--account` to exclude ISA/LISA/JISA/SIPP wrappers and
     converting foreign-currency payments via `P` directives on the payment date.
   - Classifies UK (`SA100`) vs. foreign dividends by country (`SA106`, mapped to
-    HMRC's 3-letter `SA106` country codes such as `IRL`, `USA`, `LUX`, and `ZZZ`)
+    HMRC's 3-letter `SA106` country codes such as `IRL`, `USA`, `LUX`, and `DEU`)
     using the first matching source in order (see
     [example](#dividends--foreign-withholding-tax)):
     1. `; country:` tag on the transaction or posting (validated 2-letter ISO

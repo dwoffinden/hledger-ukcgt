@@ -6,7 +6,6 @@ module Hledger.Ukcgt.Types
     isUkCountry,
     toHmrcCountryCode,
     formatHmrcCountry,
-    formatOtherHmrcCountry,
     Isin,
     unIsin,
     mkIsin,
@@ -67,14 +66,6 @@ toHmrcCountryCode = Country.alphaThreeUpper
 formatHmrcCountry :: Country -> Text
 formatHmrcCountry c =
   toHmrcCountryCode c <> " (" <> countryAlpha2 c <> ")"
-
--- | Render a non-ISO-3166-1 2-letter ISIN prefix (such as Euroclear @"XS"@, @"EU"@,
--- or user-assigned Kosovo @"XK"@) for @SA106@ tables as @"XKX (XK)"@ or @"ZZZ (AA)"@.
-formatOtherHmrcCountry :: Text -> Text
-formatOtherHmrcCountry rawPrefix =
-  let prefix = T.toUpper (T.strip rawPrefix)
-      hmrc = if prefix == "XK" then "XKX" else "ZZZ"
-   in hmrc <> " (" <> prefix <> ")"
 
 -- | Validated 12-character ISO 6166 International Securities Identification Number (ISIN)
 -- with verified Luhn check digit (e.g. @"IE00BF4RFH31"@).
