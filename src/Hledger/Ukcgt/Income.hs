@@ -14,6 +14,7 @@ module Hledger.Ukcgt.Income
   )
 where
 
+import qualified Data.Foldable as F
 import Data.List (sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -386,7 +387,7 @@ aggregateTaxYearIncome entries eris =
             upsert (dMap, iMap) = (Map.insertWith mergeBucket orig bucket dMap, iMap)
          in Map.alter (Just . upsert . fromMaybe (Map.empty, Map.empty)) ty acc
 
-      byYear = foldl' addEri (foldl' addEntry Map.empty entries) eris
+      byYear = F.foldl' addEri (F.foldl' addEntry Map.empty entries) eris
 
       buildSummary (ty, (dMap, iMap)) =
         let dBuckets = Map.elems dMap

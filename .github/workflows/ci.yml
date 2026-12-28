@@ -55,6 +55,8 @@ jobs:
           - "9.10.3"
         include:
           - os: ubuntu-26.04
+            ghc: "9.8.4"
+          - os: ubuntu-26.04
             ghc: "9.12.4"
     steps:
       - name: Checkout

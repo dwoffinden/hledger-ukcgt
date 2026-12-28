@@ -20,6 +20,7 @@ module Hledger.Ukcgt.Calc
 where
 
 import Data.Containers.ListUtils (nubOrd)
+import qualified Data.Foldable as F
 import Data.Function (on)
 import Data.List (groupBy, sortOn)
 import Data.Map.Strict (Map)
@@ -531,7 +532,7 @@ stepSpinOffBatch st d parentComm spinItems =
                           }
                     nextSt = recordPoolState s.commodity d childPool' curSt
                  in nextSt {revActions = act : nextSt.revActions}
-           in Right (foldl' applyChild st1 (zip spinItems apportionedCosts))
+           in Right (F.foldl' applyChild st1 (zip spinItems apportionedCosts))
 
 stepEri :: WalkState -> ResolvedEri -> Either CalcError WalkState
 stepEri st eri =
@@ -579,7 +580,7 @@ walkPortfolioS104 allEvents = do
   let sortedEvents = sortOn (\e -> (eventDate e, eventSeq e)) allEvents
       byDay = groupBy ((==) `on` eventDate) sortedEvents
       walkItems = concatMap planDayWalkItems byDay
-  finalSt <- foldl' step (Right emptyWalkState) walkItems
+  finalSt <- F.foldl' step (Right emptyWalkState) walkItems
   Right
     ( finalSt.history,
       reverse finalSt.revDisposals,
@@ -606,7 +607,7 @@ poolAtOrBefore cutoff dayHistory =
 -- | Compute the physical share balance held as of the end of the given date.
 physicalQtyAtOrBefore :: Day -> [TimelineEvent] -> Rational
 physicalQtyAtOrBefore cutoff =
-  foldl' step 0 . filter (\e -> eventDate e <= cutoff)
+  F.foldl' step 0 . filter (\e -> eventDate e <= cutoff)
   where
     step q (AcqEvent a) = q + a.remQty
     step q (DispEvent d) = q - d.totalQty

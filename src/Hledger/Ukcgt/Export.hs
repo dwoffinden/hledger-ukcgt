@@ -23,6 +23,7 @@ import Control.Concurrent (forkIO, newEmptyMVar, putMVar, rtsSupportsBoundThread
 import Control.Exception (catchJust, finally)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Decimal (roundTo)
+import qualified Data.Foldable as F
 import Data.List (intercalate, isPrefixOf, sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -290,7 +291,7 @@ approximateSpinOffs rows
                 | SpinOffAction s <- report.corporateActions
                 ]
           baseRows = map (spinOffToBuyRow childCostMap) rows
-      Right (foldl' scaleParentHistory ([], baseRows) parentEvents)
+      Right (F.foldl' scaleParentHistory ([], baseRows) parentEvents)
 
 formatWebCgtCalculatorRow :: CgtRow -> [Text]
 formatWebCgtCalculatorRow (Trade tr) =

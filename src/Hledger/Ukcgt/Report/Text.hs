@@ -13,6 +13,7 @@ where
 
 import Data.Char (isAlpha)
 import Data.Containers.ListUtils (nubOrd)
+import qualified Data.Foldable as F
 import Data.Function (on)
 import Data.List (groupBy, sortOn, transpose)
 import Data.Map.Strict (Map)
@@ -313,7 +314,7 @@ styledCell st t = StyledCell {text = t, style = st}
 
 joinWithGap :: [Doc TextStyle] -> Doc TextStyle
 joinWithGap [] = mempty
-joinWithGap (d : ds) = foldl' (\acc x -> acc <> plain "   " <> x) d ds
+joinWithGap (d : ds) = F.foldl' (\acc x -> acc <> plain "   " <> x) d ds
 
 renderAlignedTableWithIndent ::
   Text ->
@@ -325,7 +326,7 @@ renderAlignedTableWithIndent ::
 renderAlignedTableWithIndent indent aligns headers rows mFooterRow =
   let headerCells = map plainCell headers
       allRows = headerCells : rows ++ maybeToList mFooterRow
-      colWidths = map (foldl' max 0 . map (T.length . (.text))) (transpose allRows)
+      colWidths = map (F.foldl' max 0 . map (T.length . (.text))) (transpose allRows)
       totalRuleWidth
         | null colWidths = 0
         | otherwise = sum colWidths + 3 * (length colWidths - 1)
@@ -336,7 +337,7 @@ renderAlignedTableWithIndent indent aligns headers rows mFooterRow =
          in case nonEmptyIdxs of
               [] -> mempty
               _ ->
-                let lastIdx = foldl' max 0 nonEmptyIdxs
+                let lastIdx = F.foldl' max 0 nonEmptyIdxs
                     active = take lastIdx indexed
                     renderCol (idx, (isRight, w, c))
                       | isRight = pad <> body
@@ -542,7 +543,7 @@ renderPortfolioTaxYear targetCurrency allActions allEris ptys =
       preLossVal = formatMoney targetCurrency (portfolioLossesBeforeAutumnBudget2024 ptys)
       postLossVal = formatMoney targetCurrency (portfolioLossesFromAutumnBudget2024 ptys)
       valWidth =
-        foldl'
+        F.foldl'
           max
           9
           ( map

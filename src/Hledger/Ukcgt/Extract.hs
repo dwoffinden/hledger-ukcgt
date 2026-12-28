@@ -30,6 +30,7 @@ import Data.Bifunctor (second)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Decimal (roundTo)
 import Data.Either (fromRight)
+import qualified Data.Foldable as F
 import Data.List (sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -248,7 +249,7 @@ expandSpinOffFamilies opts journal startComms
     edges = concatMap (txnSpinOffEdges opts isNonCurrency) (jtxns journal)
     adjMap :: Map CommoditySymbol (Set CommoditySymbol)
     adjMap =
-      foldl'
+      F.foldl'
         ( \m (a, b) ->
             Map.insertWith Set.union a (Set.singleton b) $
               Map.insertWith Set.union b (Set.singleton a) m
@@ -386,7 +387,7 @@ extractJournalPortfolioWithEri opts eriRecords rawJournal =
       (_, revRows, revTxnWarns) =
         if null resolvedComms
           then (Map.empty, [], [])
-          else foldl' step (Map.empty, [], []) relevantTxns
+          else F.foldl' step (Map.empty, [], []) relevantTxns
       rows = coalesceRestructurings (reverse revRows)
       valuations = extractLatestPrices oracle opts journal resolvedComms rows
       (commodityMeta, metaWarns) = extractCommodityMetaWithWarnings journal
@@ -881,7 +882,7 @@ processTxnStepWithGainCheck isGainAcct oracle opts balMap txn =
       step (bs, revLegs, revWarns) comm =
         let (bs', mLeg, legWarns) = classifyCommodityLeg ctx bs comm
          in (bs', maybe revLegs (: revLegs) mLeg, reverse legWarns ++ revWarns)
-      (finalBals, revPendingLegs, revLegWarns) = foldl' step (balMap, [], []) ctx.activeComms
+      (finalBals, revPendingLegs, revLegWarns) = F.foldl' step (balMap, [], []) ctx.activeComms
       pendingLegs = reverse revPendingLegs
       chargedLegs = attachTxnCharges ctx.totalFees ctx.totalStampDuty pendingLegs
    in ( finalBals,
