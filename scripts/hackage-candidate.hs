@@ -76,7 +76,7 @@ optionsParser =
           ( long "pass"
               <> short 'p'
               <> metavar "ENTRY"
-              <> help "pass(1) entry containing Hackage auth token (default: hackage/token)"
+              <> help "pass(1) entry containing Hackage auth token (default: hackage.haskell.org/token)"
           )
       )
 
@@ -168,7 +168,7 @@ resolveToken :: Maybe String -> IO String
 resolveToken mCliEntry = do
   mEnvTok <- lookupEnv "HACKAGE_TOKEN"
   mEnvEntry <- lookupEnv "HACKAGE_PASS_ENTRY"
-  let entry = fromMaybe (fromMaybe "hackage/token" mEnvEntry) mCliEntry
+  let entry = fromMaybe (fromMaybe "hackage.haskell.org/token" mEnvEntry) mCliEntry
   rawTok <- case mEnvTok of
     Just t | not (null (trim t)) -> pure t
     _ -> readProcess "pass" ["show", entry] ""
