@@ -4,6 +4,20 @@ All notable changes to `hledger-ukcgt` will be documented in this file.
 This project adheres to the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/):
 `A.B` increments when existing CLI flags change calculation results, piped export formats, or structural report sections; `C` increments for backwards-compatible CLI features and flags; `D` increments for bug, build, or documentation fixes.
 
+<a id="v0.8.1"></a>
+
+## [0.8.1](https://github.com/dwoffinden/hledger-ukcgt/compare/v0.8.0.1...v0.8.1) — 2026-12-28
+
+### Features
+
+- **`hledger-lib 2.0` dual support (`>=1.41 && <2.1`)**: support `hledger` 2.0 `{...}` acquisition lot cost basis (`acostbasis` / `cbCost` fallback when `@`/`@@` is omitted) and ignore `AccountType.Gain` (`type: G`) capital-gain balancing postings on disposals without `@`.
+- **ISO 3166-1 `; country:` validation**: replace the internal `CountryCode` wrapper with [`Country`](https://hackage.haskell.org/package/country) so unassigned 2-letter `; country:` codes (e.g. `ZZ`) emit `MalformedCountryWarning`, and non-ISO ISIN depository prefixes (such as Euroclear `XS`) fall through to unclassified unless disambiguated via `; country:`.
+
+### Build & Documentation
+
+- Support GHC `9.8`–`9.14` (`base >=4.19 && <4.23`, `template-haskell >=2.21 && <2.25`) so Hackage's GHC `9.8.4` builder resolves and builds cleanly, and add `Console` to Cabal `category:`.
+- Expand Cabal `synopsis`/`description` for Hackage, convert relative repository file links in `README.md` and `CHANGELOG.md` to absolute GitHub URLs, and document [`ledger-cli`](https://ledger-cli.org/), [`goledger`](https://github.com/howeyc/ledger), and [`beancount2ledger`](https://github.com/beancount/beancount2ledger) workflows.
+
 <a id="v0.8.0.1"></a>
 
 ## [0.8.0.1](https://github.com/dwoffinden/hledger-ukcgt/compare/v0.8.0...v0.8.0.1) — 2026-12-17
