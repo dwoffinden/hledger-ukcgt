@@ -4,6 +4,14 @@ All notable changes to `hledger-ukcgt` will be documented in this file.
 This project adheres to the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/) for its CLI interface (`Hledger.Ukcgt.*` library modules are internal and exposed only for testing/inspection):
 `A.B` increments when existing CLI flags change calculation results, piped export formats, or structural report sections; `C` increments for backwards-compatible CLI features and flags; `D` increments for bug, build, or documentation fixes.
 
+<a id="v0.8.1.1"></a>
+
+## [0.8.1.1](https://github.com/dwoffinden/hledger-ukcgt/compare/v0.8.1...v0.8.1.1) — 2026-12-30
+
+### Build & Documentation
+
+- Switch from the internal `hledger-ukcgt-lib` sub-library to a standard unnamed `library` stanza (with a CLI-only PVP stability note) so Hackage's `v1-install` documentation builder registers and publishes Haddock documentation cleanly.
+
 <a id="v0.8.1"></a>
 
 ## [0.8.1](https://github.com/dwoffinden/hledger-ukcgt/compare/v0.8.0.1...v0.8.1) — 2026-12-28

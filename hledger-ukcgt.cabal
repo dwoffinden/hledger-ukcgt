@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name: hledger-ukcgt
-version: 0.8.1
+version: 0.8.1.1
 synopsis: UK Capital Gains Tax and Self Assessment calculator for hledger journals
 description:
   Calculate UK Capital Gains Tax (CGT) and HMRC Self Assessment figures
