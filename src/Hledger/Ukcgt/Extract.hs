@@ -115,7 +115,7 @@ amountLotUnitBasis amt = acostbasis amt >>= cbCost
 amountLotUnitBasis _ = Nothing
 #endif
 
--- | Whether a journal classifies @acct@ as a realised capital-gain account ('Gain', @type: G@)
+-- | Whether a journal classifies @acct@ as a realised capital-gain account (@Gain@, @type: G@)
 -- on @hledger-lib >= 2.0@.
 isJournalGainAccount :: Journal -> Text -> Bool
 #if MIN_VERSION_hledger_lib(2,0,0)

@@ -1,4 +1,8 @@
--- | Top-level entry point and public facade for @hledger-ukcgt@.
+-- | Top-level entry point and facade for @hledger-ukcgt@.
+--
+-- __Stability__: @hledger-ukcgt@ is primarily a command-line application; its
+-- @Hledger.Ukcgt.*@ modules are exposed for testing and inspection, and only
+-- the CLI interface is covered by the package's PVP versioning contract.
 module Hledger.Ukcgt
   ( -- * Entry Points
     main,

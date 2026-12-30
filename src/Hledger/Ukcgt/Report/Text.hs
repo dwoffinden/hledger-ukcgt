@@ -97,7 +97,7 @@ import Text.Printf (printf)
 -- Kept deliberately subtle and strictly within standard 16-colour + intensity attributes
 -- (including theme-safe 'FaintIntensity' dim) so light and dark terminal themes remain legible.
 --
--- TODO: Switch from our custom 'renderAnsiStrict' 'SimpleDocStream' interpreter to
+-- TODO: Switch from our custom @renderAnsiStrict@ 'SimpleDocStream' interpreter to
 -- @prettyprinter-ansi-terminal@ once upstream @AnsiStyle@ supports @FaintIntensity@ (@SGR 2@).
 data TextStyle
   = StyleBold

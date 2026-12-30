@@ -24,6 +24,11 @@ description:
     calculators (@cgt-calc@, @cgtcalc@, @LateGenXer\/finance@, and
     @cgtcalculator.com@) for independent cross-checking.
 
+  __Library API stability__: @hledger-ukcgt@ is primarily a command-line
+  application. Its @Hledger.Ukcgt.*@ modules are exposed for testing and
+  inspection, and only the CLI interface is covered by the package's
+  [PVP](https://pvp.haskell.org/) versioning contract.
+
 license: GPL-3.0-or-later
 license-file: LICENSE
 author: Daniel Woffinden
@@ -88,7 +93,7 @@ common shared
     OverloadedStrings
     StrictData
 
-library hledger-ukcgt-lib
+library
   import: shared
   exposed-modules:
     Hledger.Ukcgt
@@ -141,7 +146,7 @@ executable hledger-ukcgt
   ghc-options: -threaded
   build-depends:
     base >=4.19 && <4.23,
-    hledger-ukcgt-lib,
+    hledger-ukcgt,
 
 test-suite hledger-ukcgt-test
   import: shared
@@ -165,7 +170,7 @@ test-suite hledger-ukcgt-test
     country >=0.2 && <0.3,
     filepath >=1.4 && <1.6,
     hledger-lib >=1.41 && <2.1,
-    hledger-ukcgt-lib,
+    hledger-ukcgt,
     optparse-applicative >=0.18 && <0.20,
     tasty >=1.5 && <1.6,
     tasty-golden >=2.3 && <2.4,
