@@ -22,6 +22,8 @@ import Hledger.Data.Types (CommoditySymbol)
 tickerPriorityCurrencyCodes :: Set Text
 tickerPriorityCurrencyCodes = Set.fromList ["AZN"]
 
+-- | Uppercase ISO 4217 currency codes from @hledger@ (plus @GBX@) treated as
+-- currencies during automatic commodity discovery, minus 'tickerPriorityCurrencyCodes'.
 hledgerCurrencyCodes :: Set Text
 hledgerCurrencyCodes =
   Set.difference
@@ -31,6 +33,8 @@ hledgerCurrencyCodes =
     )
     tickerPriorityCurrencyCodes
 
+-- | Non-uppercase currency symbols from @hledger@ (e.g. @kr@, @zł@) treated as
+-- currencies without colliding with uppercase equity tickers.
 nonTickerCurrencySymbols :: Set Text
 nonTickerCurrencySymbols =
   Set.fromList
@@ -64,7 +68,7 @@ isSterling curr =
   let stripped = T.strip curr
    in stripped == "£" || T.toUpper stripped == "GBP"
 
--- | Normalize a target currency symbol or code (such as @"£"@, @"$"@, @"€"@, or @"GBP"@)
+-- | Normalize a target currency symbol or code (such as @\"£\"@, @\"$\"@, @\"€\"@, or @\"GBP\"@)
 -- to a 3-letter ISO 4217 currency code for CSV export formats that require an ISO code.
 targetCurrencyIsoCode :: Text -> Text
 targetCurrencyIsoCode curr =
@@ -73,7 +77,7 @@ targetCurrencyIsoCode curr =
     stripped -> maybe (T.toUpper stripped) T.toUpper (HC.currencySymbolToCode stripped)
 
 -- | Candidate commodity symbols for an ISO 4217 currency code when looking up FX @P@
--- directives in a @hledger@ journal (e.g. @"USD"@ -> @["USD", "$"]@, @"GBP"@ -> @["GBP", "£"]@).
+-- directives in a @hledger@ journal (e.g. @\"USD\"@ -> @[\"USD\", \"$\"]@, @\"GBP\"@ -> @[\"GBP\", \"£\"]@).
 currencyCodeAliases :: Text -> [Text]
 currencyCodeAliases code =
   let upper = T.toUpper (T.strip code)

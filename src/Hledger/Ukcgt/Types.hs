@@ -41,12 +41,12 @@ import Hledger.Data.Types (Quantity)
 import Hledger.Ukcgt.Printf ()
 import Text.Printf (printf)
 
--- | Render a validated ISO 3166-1 'Country' as its uppercase 2-letter alpha-2 code (e.g. @"GB"@, @"US"@).
+-- | Render a validated ISO 3166-1 'Country' as its uppercase 2-letter alpha-2 code (e.g. @\"GB\"@, @\"US\"@).
 countryAlpha2 :: Country -> Text
 countryAlpha2 = Country.alphaTwoUpper
 
 -- | Parse a 2-letter ISO 3166-1 alpha-2 country code (case-insensitive,
--- normalising @"UK"@ to 'unitedKingdomOfGreatBritainAndNorthernIreland') into a validated 'Country'.
+-- normalising @\"UK\"@ to 'unitedKingdomOfGreatBritainAndNorthernIreland') into a validated 'Country'.
 parseCountry :: Text -> Maybe Country
 parseCountry raw =
   case T.toUpper (T.strip raw) of
@@ -58,17 +58,17 @@ isUkCountry :: Country -> Bool
 isUkCountry = (== unitedKingdomOfGreatBritainAndNorthernIreland)
 
 -- | Map a validated ISO 3166-1 'Country' to HMRC's 3-letter @SA106@ country code
--- ('Country.alphaThreeUpper', e.g. @"IRL"@, @"USA"@, @"LUX"@).
+-- ('Country.alphaThreeUpper', e.g. @\"IRL\"@, @\"USA\"@, @\"LUX\"@).
 toHmrcCountryCode :: Country -> Text
 toHmrcCountryCode = Country.alphaThreeUpper
 
--- | Render a validated 'Country' for @SA106@ tables as @"AAA (AA)"@ (e.g. @"IRL (IE)"@, @"USA (US)"@).
+-- | Render a validated 'Country' for @SA106@ tables as @\"AAA (AA)\"@ (e.g. @\"IRL (IE)\"@, @\"USA (US)\"@).
 formatHmrcCountry :: Country -> Text
 formatHmrcCountry c =
   toHmrcCountryCode c <> " (" <> countryAlpha2 c <> ")"
 
 -- | Validated 12-character ISO 6166 International Securities Identification Number (ISIN)
--- with verified Luhn check digit (e.g. @"IE00BF4RFH31"@).
+-- with verified Luhn check digit (e.g. @\"IE00BF4RFH31\"@).
 newtype Isin = Isin Text
   deriving (Eq, Ord, Show)
 
@@ -107,13 +107,13 @@ validIsinLuhn chars =
         | otherwise = d
    in sum (zipWith step [0 ..] digitsRev) `mod` 10 == 0
 
--- | Extract the raw 2-letter uppercase prefix of a validated 'Isin' (e.g. @"IE"@ or @"XS"@).
+-- | Extract the raw 2-letter uppercase prefix of a validated 'Isin' (e.g. @\"IE\"@ or @\"XS\"@).
 isinPrefix :: Isin -> Text
 isinPrefix (Isin s) = T.take 2 s
 
 -- | Resolve the ISO 3166-1 issuer domicile 'Country' of a validated 'Isin', returning
--- 'Nothing' for supranational or user-assigned ISIN prefixes (such as Euroclear @"XS"@,
--- @"EU"@, or Kosovo @"XK"@).
+-- 'Nothing' for supranational or user-assigned ISIN prefixes (such as Euroclear @\"XS\"@,
+-- @\"EU\"@, or Kosovo @\"XK\"@).
 isinCountry :: Isin -> Maybe Country
 isinCountry = Country.decodeAlphaTwo . isinPrefix
 
@@ -133,7 +133,7 @@ mkMarket raw =
     "US" -> Just MarketUs
     other -> Just (MarketOther other)
 
--- | Render a 'Market' code as uppercase text (e.g. @"LSE"@ or @"US"@).
+-- | Render a 'Market' code as uppercase text (e.g. @\"LSE\"@ or @\"US\"@).
 formatMarket :: Market -> Text
 formatMarket MarketLse = "LSE"
 formatMarket MarketUs = "US"
@@ -142,7 +142,7 @@ formatMarket (MarketOther m) = m
 -- | Optional security metadata extracted from @hledger@ @commodity@ directive tags
 -- (@; isin: ...@, @; market: ...@).
 data CommodityMeta = CommodityMeta
-  { -- | Validated ISO 6166 ISIN identifier (e.g. @"IE00BF4RFH31"@), if declared via an @isin:@ tag.
+  { -- | Validated ISO 6166 ISIN identifier (e.g. @\"IE00BF4RFH31\"@), if declared via an @isin:@ tag.
     isin :: Maybe Isin,
     -- | Listing exchange/market (e.g. 'MarketLse' or 'MarketUs'), if declared via a @market:@ tag.
     market :: Maybe Market
@@ -222,7 +222,7 @@ data TradeRow = TradeRow
     date :: Day,
     -- | Whether shares/units were acquired ('Buy') or disposed of ('Sell').
     tradeType :: TradeType,
-    -- | Security or asset symbol (e.g. @"GOOG"@ or @"TOKENG"@).
+    -- | Security or asset symbol (e.g. @\"GOOG\"@ or @\"TOKENG\"@).
     commodity :: Text,
     -- | Positive number of shares/units acquired or disposed of.
     qty :: Quantity,
@@ -285,9 +285,9 @@ instance Show RestructuringRow where
 data SpinOffRow = SpinOffRow
   { -- | Effective date of the corporate spin-off / demerger.
     date :: Day,
-    -- | Child security received in the spin-off (e.g. @"GEHC"@).
+    -- | Child security received in the spin-off (e.g. @\"GEHC\"@).
     commodity :: Text,
-    -- | Parent security from which shares were spun off (e.g. @"GE"@).
+    -- | Parent security from which shares were spun off (e.g. @\"GE\"@).
     parentCommodity :: Text,
     -- | Quantity of child shares received.
     qty :: Quantity,

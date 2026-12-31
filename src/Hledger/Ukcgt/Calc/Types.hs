@@ -104,10 +104,11 @@ data RestructuringDetails = RestructuringDetails
 -- | Corporate spin-off / demerger cost-basis apportionment applied across parent and child pools
 -- (TCGA 1992 s.127, s.129–s.130).
 data SpinOffDetails = SpinOffDetails
-  { date :: Day,
-    -- | Child security received (e.g. @"GEHC"@).
+  { -- | Effective date of the corporate spin-off / demerger.
+    date :: Day,
+    -- | Child security received (e.g. @\"GEHC\"@).
     commodity :: Text,
-    -- | Parent security from which cost was apportioned (e.g. @"GE"@).
+    -- | Parent security from which cost was apportioned (e.g. @\"GE\"@).
     parentCommodity :: Text,
     -- | Quantity of child shares received.
     qty :: Rational,
@@ -148,15 +149,15 @@ data EriDetails = EriDetails
     -- | Statutory fund distribution date (6 calendar months after 'reportingPeriodEnd';
     -- determines the UK tax year in which the notional income is reportable).
     distributionDate :: Day,
-    -- | Commodity symbol in the journal (e.g. @"VANGMSI"@ or @"WLDS"@).
+    -- | Commodity symbol in the journal (e.g. @\"VANGMSI\"@ or @\"WLDS\"@).
     commodity :: Text,
-    -- | Fund ISIN (e.g. @"IE00B3X1LS57"@).
+    -- | Fund ISIN (e.g. @\"IE00B3X1LS57\"@).
     isin :: Text,
     -- | Units held in the Section 104 pool at the end of 'reportingPeriodEnd'.
     unitsHeld :: Rational,
     -- | Excess reported income per unit in 'originalCurrency'.
     eriPerUnitOriginal :: Rational,
-    -- | ISO 4217 currency code of 'eriPerUnitOriginal' (e.g. @"GBP"@ or @"USD"@).
+    -- | ISO 4217 currency code of 'eriPerUnitOriginal' (e.g. @\"GBP\"@ or @\"USD\"@).
     originalCurrency :: Text,
     -- | Excess reported income per unit converted to the target currency.
     eriPerUnitTarget :: Rational,

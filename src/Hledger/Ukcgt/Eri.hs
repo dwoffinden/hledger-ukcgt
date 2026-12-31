@@ -61,11 +61,11 @@ resolveEriFiles mDefault disableDefault explicitPaths
 
 -- | A raw Excess Reported Income (ERI) entry parsed from a @cgt-calc@-compatible CSV.
 data EriRecord = EriRecord
-  { -- | Uppercased fund ISIN (e.g. @"IE00B3X1LS57"@).
+  { -- | Uppercased fund ISIN (e.g. @\"IE00B3X1LS57\"@).
     isin :: Text,
     -- | End date of the fund's accounting / reporting period.
     reportingPeriodEnd :: Day,
-    -- | Uppercased ISO 4217 currency code of 'eriPerUnit' (e.g. @"GBP"@ or @"USD"@).
+    -- | Uppercased ISO 4217 currency code of 'eriPerUnit' (e.g. @\"GBP\"@ or @\"USD\"@).
     currency :: Text,
     -- | Excess of reportable income over distributions per unit in 'currency'.
     eriPerUnit :: Rational

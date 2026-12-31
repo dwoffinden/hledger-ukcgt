@@ -127,7 +127,7 @@ countryToOrigin c
   | otherwise = ForeignOrigin c
 
 -- | Derive UK vs. foreign 'IncomeOrigin' from a validated 'Isin', returning
--- 'Nothing' for non-ISO-3166-1 ISIN prefixes (such as Euroclear @"XS"@, which
+-- 'Nothing' for non-ISO-3166-1 ISIN prefixes (such as Euroclear @\"XS\"@, which
 -- identifies the depository rather than the issuer's tax domicile).
 isinToOrigin :: Isin -> Maybe IncomeOrigin
 isinToOrigin = fmap countryToOrigin . isinCountry
